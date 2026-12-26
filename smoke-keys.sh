@@ -1,22 +1,8 @@
 #!/usr/bin/env bash
 # Key hints, and the user's own Zed keymap.
 set -euo pipefail
-unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID
-cd "$(dirname "$0")"
-binary=$PWD/target/debug/zedlib
-work=$(mktemp -d)
-session=zedlib-keys-$$
-tmux_() { tmux -L "$session" "$@"; }
-trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
+source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
-screen() { tmux_ capture-pane -p "$@"; }
-keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.08; done; }
-fail() { echo "FAILED: $1"; screen; cat "$work/err"; exit 1; }
-expect() {
-  for _ in $(seq 80); do [[ $(screen) == *"$1"* ]] && { echo "ok: $2"; return; }; sleep 0.1; done
-  fail "$2 (no '$1')"
-}
-without() { sleep 0.3; [[ $(screen) != *"$1"* ]] || fail "$2"; echo "ok: $2"; }
 start() { # start <settings> <rows>
   tmux_ kill-server 2>/dev/null || true; rm -rf "$work/state"
   echo "$1" >"$work/config/zed/settings.json"
@@ -26,7 +12,7 @@ start() { # start <settings> <rows>
 mkdir -p "$work/config/zed" "$work/project"
 git init -q "$work/project"
 seq -f 'line %g' 30 >"$work/project/a.txt"; echo other >"$work/project/b.txt"
-git -C "$work/project" add .; git -C "$work/project" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm i
+commit_all "$work/project"
 sed -i 's/^line 5$/five/; s/^line 15$/fifteen/; /^line 20$/d; s/^line 25$/twentyfive/' "$work/project/a.txt"
 hunks() {
   sleep 1

@@ -1,0 +1,32 @@
+# Shared by the test scripts, which source it after `set -euo pipefail`.
+# Leaves the real clipboard and herdr alone.
+unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID
+# tmux runs commands in this shell, and fish expands $PATH in its own way.
+export SHELL=/bin/sh
+cd "$(dirname "${BASH_SOURCE[0]}")"
+binary=${BINARY:-$PWD/target/debug/zedlib}
+work=$(mktemp -d)
+session=zedlib-$(basename "$0" .sh)-$$
+tmux_() { tmux -L "$session" "$@"; }
+trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
+screen() { tmux_ capture-pane -p "$@"; }
+keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.08; done; }
+type_() { tmux_ send-keys -l "$1"; }
+fail() { echo "FAILED: $1"; screen; cat "$work/err" 2>/dev/null || true; exit 1; }
+# expect <text> <what it shows> [tenths of a second] [capture-pane flag]
+expect() {
+  for _ in $(seq "${3:-100}"); do
+    # Compared in the shell: `grep -q` can close the pipe early, which pipefail reports as failure.
+    [[ $(screen ${4:-}) == *"$1"* ]] && { echo "ok: $2"; return; }
+    sleep 0.1
+  done
+  fail "$2 (no '$1')"
+}
+without() { sleep 0.4; [[ $(screen) != *"$1"* ]] || fail "$2"; echo "ok: $2"; }
+# Cells count from 0 here: mouse <button> <column> <row> <M for down, m for up>
+mouse() { type_ $'\e'"[<$1;$(($2 + 1));$(($3 + 1))$4"; sleep 0.05; }
+click() { mouse 0 "$1" "$2" M; mouse 0 "$1" "$2" m; }
+commit_all() { # commit_all <repository>
+  git -C "$1" add .
+  git -C "$1" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm init
+}

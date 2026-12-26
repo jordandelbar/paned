@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
 # Checks language server features with the rust-analyzer on PATH.
 set -euo pipefail
-unset WAYLAND_DISPLAY DISPLAY # Leaves the real clipboard alone.
-cd "$(dirname "$0")"
-binary=$PWD/target/debug/zedlib
-work=$(mktemp -d)
-session=zedlib-lsp-$$
-tmux_() { tmux -L "$session" "$@"; }
-trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
+source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data" XDG_STATE_HOME="$work/.data/state"
 
 mkdir -p "$work/src" "$XDG_CONFIG_HOME/zed"
@@ -52,15 +46,6 @@ git -C "$work" init -q
 # Opened through `..` and a symlink, as cargo reports errors under the real path.
 mkdir "$work/elsewhere"; ln -s "$work" "$work/link"; echo link >>"$work/.gitignore"
 
-screen() { tmux_ capture-pane -p "$@"; }
-keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.08; done; }
-expect() {
-  for _ in $(seq "${3:-100}"); do
-    if [[ $(screen) == *"$1"* ]]; then echo "ok: $2"; return; fi
-    sleep 0.1
-  done
-  echo "FAILED: $2 (wanted '$1')"; screen; exit 1
-}
 tmux_ -f /dev/null new-session -d -x 110 -y 24 -c "$work/elsewhere" "$binary ../link/src/main.rs 2>'$work/err'; cat '$work/err'; sleep 60"
 
 expect 'NORMAL | src/main.rs' 'opens'
@@ -72,7 +57,7 @@ else
 fi
 keys ':' 6 Enter
 expect 'expected u32' 'the cursor line shows its diagnostic'
-keys ':' 4 Enter / ; tmux_ send-keys -l 'double_it'; keys Enter
+keys ':' 4 Enter / ; type_ 'double_it'; keys Enter
 expect '4:34' 'the cursor is on the call'
 # Hover stays empty until the server has indexed the project.
 for _ in $(seq 60); do
@@ -95,13 +80,13 @@ keys g r
 expect 'src/helper.rs:21' 'g r lists the references'
 keys Escape Space S
 expect 'symbols' 'space S opens the project symbols'
-tmux_ send-keys -l 'doub'
+type_ 'doub'
 expect 'fn double_it  src/helper.rs:21' 'and finds a function in another file'
 keys Enter; expect 'src/helper.rs | 21:8' 'enter goes to it'
 keys C-o; expect 'src/main.rs | 4:34' 'and ctrl-o returns'
 keys Space r
 expect 'rename to: double_it' 'space r asks for a name'
-tmux_ send-keys -l '_twice'; keys Enter
+type_ '_twice'; keys Enter
 expect 'helper::double_it_twice(21)' 'the rename changes this file'
 expect 'changed 2 files' 'and the other one'
 keys ':' w a Enter
@@ -109,7 +94,7 @@ sleep 2
 grep -q 'fn double_it_twice' "$work/src/helper.rs"
 grep -q 'double_it_twice' "$work/src/main.rs"
 echo 'ok: :wa saves both'
-keys ':' 5 Enter o; tmux_ send-keys -l 'helper::dou'
+keys ':' 5 Enter o; type_ 'helper::dou'
 expect 'double_it_twice(' 'completion opens while typing'
 expect 'double_it_twice(u32) -> u32' 'and shows the signature'
 expect '╭─' 'in a round box'
@@ -121,11 +106,11 @@ echo 'ok: in color'
 echo 'ok: with the typed letters in bold'
 keys Enter Escape
 expect 'helper::double_it_twice(value)' 'enter accepts it'
-keys u ':' 4 Enter /; tmux_ send-keys -l 'double_it'; keys Enter Space a
+keys u ':' 4 Enter /; type_ 'double_it'; keys Enter Space a
 expect 'Inline `helper::double_it_twice`' 'space a lists code actions'
 keys Enter
 expect 'changed 1 file' 'enter applies one'
-keys ':' 1 Enter o; tmux_ send-keys -l 'wwoeur'; keys Escape
+keys ':' 1 Enter o; type_ 'wwoeur'; keys Escape
 for _ in $(seq 100); do
   if [[ $(screen -e) =~ 58\;2\;[0-9\;]+mwwoeu ]]; then break; fi
   sleep 0.1
@@ -134,7 +119,7 @@ if [[ ! $(screen -e) =~ 58\;2\;[0-9\;]+mwwoeu ]]; then echo 'FAILED: a point err
 echo 'ok: an error at a single point marks its whole word'
 keys u
 if [[ $(screen) == *wwoeur* ]]; then echo 'FAILED: undo'; screen; exit 1; fi
-keys ':' 1 Enter O; tmux_ send-keys -l 'use missing::x;'; keys Escape ':' w Enter
+keys ':' 1 Enter O; type_ 'use missing::x;'; keys Escape ':' w Enter
 expect 'unresolved import `missing`' 'errors from cargo check show after saving' 300
 
 # The error box.
@@ -172,11 +157,11 @@ echo 'ok: rust-analyzer and cargo count once'
 [[ $(screen -e) =~ 38\;2\;([0-9;]+)merror:.\[38\;2\;([0-9;]+)m && ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]] || { echo 'FAILED: colors'; screen -e; exit 1; }
 echo 'ok: with errors in their own color'
 keys Escape; printf 'pub fn fine() {}\n' >"$work/src/fine.rs"
-keys Space f; sleep 0.3; tmux_ send-keys -l 'fine.rs'; expect '> src/fine.rs' 'a new file is listed'; keys Enter; expect 'src/fine.rs | 1:1' 'opens a file without errors'
+keys Space f; sleep 0.3; type_ 'fine.rs'; expect '> src/fine.rs' 'a new file is listed'; keys Enter; expect 'src/fine.rs | 1:1' 'opens a file without errors'
 sleep 0.5; [[ $(screen | tail -1) != *'✘'* ]] || { echo 'FAILED: the bar only counts this file'; screen; exit 1; }
 echo 'ok: the bar only counts this file'
 keys Space e; expect 'src/other.rs:3  error: ' 'the list still has the others'
-tmux_ send-keys -l 'other.rs:3'; sleep 0.3; keys Enter
+type_ 'other.rs:3'; sleep 0.3; keys Enter
 expect 'src/other.rs' 'enter opens it'
 expect 'error: mismatched types' 'and shows the error in full'
 keys ':' 'q' '!' Enter

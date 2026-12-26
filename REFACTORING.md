@@ -7,7 +7,7 @@ Nothing here changes what zedlib does, except the bug marked below.
 
 Each step is one or more small commits. All suites and reference screens must pass after each one.
 
-- [ ] 0. Characterization tests
+- [x] 0. Characterization tests
 - [ ] 1. Small types: prompt, vim mode, positions, problem kind
 - [ ] 2. Picker: one enum for its kinds, and real fields for its entries
 - [ ] 3. Split `render::frame`: first work out what to show, then draw it
@@ -16,12 +16,14 @@ Each step is one or more small commits. All suites and reference screens must pa
 
 ## 0. Characterization tests
 
-The suites check that some text appears, so a wrong color or a shifted box can slip through.
-Record full screens, colors included, from the version before refactoring, for about 40
-situations: every list, box, prompt and mode, in wide and narrow panes. They must stay identical.
+`./test.sh` runs everything at once: the unit tests, the 8 suites, and `./screens.sh`.
 
-The 8 scripts also each have their own copy of the same helpers, with slightly different waits.
-Move those to one shared file.
+`screens.sh` compares whole screens, with their colors and cursor, to the ones in `screens/`:
+every list, box, prompt and mode, the lists and boxes also in a narrow pane. They were recorded
+from the version before refactoring and must stay identical. After a change that is meant to be
+seen, `./screens.sh record` replaces them, and `jj diff` shows what changed.
+
+The suites share their helpers in `smoke-lib.sh`. `BINARY=<path>` tests another build.
 
 ## Worst smells
 

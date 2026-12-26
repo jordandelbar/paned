@@ -1,23 +1,9 @@
 #!/usr/bin/env bash
 # Symbols, :s, the welcome screen, and what comes back after quitting.
 set -euo pipefail
-unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID
-cd "$(dirname "$0")"
-binary=$PWD/target/debug/zedlib
-work=$(mktemp -d)
-session=zedlib-session-$$
-tmux_() { tmux -L "$session" "$@"; }
-trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
+source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
-screen() { tmux_ capture-pane -p "$@"; }
-keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.08; done; }
-fail() { echo "FAILED: $1"; screen; cat "$work/err"; exit 1; }
-expect() {
-  for _ in $(seq 80); do [[ $(screen) == *"$1"* ]] && { echo "ok: $2"; return; }; sleep 0.1; done
-  fail "$2 (no '$1')"
-}
-without() { sleep 0.4; [[ $(screen) != *"$1"* ]] || fail "$2"; echo "ok: $2"; }
-command_() { keys ':'; tmux_ send-keys -l "$1"; keys Enter; }
+command_() { keys ':'; type_ "$1"; keys Enter; }
 start() { # start <argument...>
   tmux_ kill-server 2>/dev/null || true
   tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$work/project" "$binary $* 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
@@ -37,13 +23,13 @@ expect '│   fn grow ' 'over the code'
 expect '│ Search symbols ' 'with room to type'
 [[ $(screen -e) =~ │[^│]*38\;2\;([0-9;]+)mfn[^│]*38\;2\;([0-9;]+)mgrow && ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]] || fail 'in color'
 echo 'ok: in color'
-tmux_ send-keys -l 'end'; expect '49 fn at_the_end' 'the code moves to the selected symbol'
+type_ 'end'; expect '49 fn at_the_end' 'the code moves to the selected symbol'
 expect '1 symbols' 'which typing narrows down'
 backgrounds=$(screen -e | grep -E '  (49|50) ' | grep -oE '48;2;[0-9;]+m' | sort -u | wc -l)
 [[ $backgrounds == 2 ]] || fail 'and highlights only that'; echo 'ok: and highlights only that'
 keys Escape; expect '    1 struct Shelf {' 'esc goes back'
 expect 'src/shelf.rs | 6:1' 'and leaves the cursor alone'
-keys Space s; tmux_ send-keys -l 'end'; sleep 0.3; keys Enter
+keys Space s; type_ 'end'; sleep 0.3; keys Enter
 expect 'src/shelf.rs | 49:4' 'enter goes to one'
 without 'Search symbols' 'and closes the list'
 
@@ -80,13 +66,13 @@ expect 'Find a file ' 'without a file there is a welcome screen'
 [[ $(tmux_ display-message -p '#{pane_title}') == Zedlib ]] || fail 'names its pane'; echo 'ok: names its pane'
 expect 'space f' 'with keys to press'
 keys Space f; expect 'files' 'which work'
-tmux_ send-keys -l 'shelf'; sleep 0.4; keys Enter; expect 'src/shelf.rs | 1:1' 'opens a file'
+type_ 'shelf'; sleep 0.4; keys Enter; expect 'src/shelf.rs | 1:1' 'opens a file'
 without 'Find a file' 'the welcome screen is gone'
 command_ 30; expect '30:1' 'moves the cursor'
-keys Space m; tmux_ send-keys -l 'why filler'; keys Enter; expect '💬 1' 'comments'
+keys Space m; type_ 'why filler'; keys Enter; expect '💬 1' 'comments'
 sleep 0.5; [[ $(saved) == *'why filler'* ]] || fail 'comments are saved at once'; echo 'ok: comments are saved at once'
 [[ $(stat -c %a "$work"/state/zedlib/*project.json) == 600 ]] || fail 'privately'; echo 'ok: privately'
-keys Space f; sleep 0.3; tmux_ send-keys -l 'colors'; sleep 0.4; keys Enter; expect 'colors.txt | 1:1' 'opens another'
+keys Space f; sleep 0.3; type_ 'colors'; sleep 0.4; keys Enter; expect 'colors.txt | 1:1' 'opens another'
 keys j j; expect '3:1' 'moves there too'
 keys ':' q Enter; expect QUIT 'quits'
 sed -i '1i // new first line\n// and second' "$work/project/src/shelf.rs"
@@ -111,7 +97,7 @@ start
 expect 'src/shelf.rs | 30:1' 'the rest of the session is intact, without a deleted file'
 [[ ! -e $work/project/colors.txt ]] || fail 'which stays deleted'; echo 'ok: which stays deleted'
 command_ bc; expect 'Find a file' 'closing the last file shows the welcome screen'
-keys i; tmux_ send-keys -l 'typed'; expect 'typed' 'typing there starts a new text'
+keys i; type_ 'typed'; expect 'typed' 'typing there starts a new text'
 keys Escape; command_ 'q!'; expect QUIT 'quits'
 printf '{ broken' >"$(command ls "$work"/state/zedlib/*project.json)"
 start; expect 'saved session ignored' 'a damaged session is reported, not fatal'

@@ -1,0 +1,13 @@
+[1m[38;2;36;37;41m[48;2;250;250;250mzedlib                                      
+[0m[38;2;88;88;90m[48;2;250;250;250m/tmp/tmp.0123456789/project                 
+[39m                                            
+[38;2;88;88;90mGET STARTED ────────────────────────────────
+[38;2;36;37;41mFind a file                            [38;2;92;120;226mspace
+[38;2;36;37;41mSearch the project                     [38;2;92;120;226mspace
+[38;2;36;37;41mSee what changed                       [38;2;92;120;226mspace
+[38;2;36;37;41mList errors and warnings               [38;2;92;120;226mspace
+[38;2;36;37;41mFollow an agent's changes              [38;2;92;120;226mspace
+[39m                                            
+[38;2;88;88;90mIN A FILE ──────────────────────────────────
+[38;2;36;37;41m[48;2;220;220;221m NORMAL | [no file] | 1:1                   
+cursor 44,11 default visible:0

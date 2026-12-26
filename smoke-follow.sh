@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
 # Plays an agent that edits files on disk while zedlib follows.
 set -euo pipefail
-unset WAYLAND_DISPLAY DISPLAY # Leaves the real clipboard alone.
+source "$(dirname "$0")/smoke-lib.sh"
 # Polling only sees one edit per second to a file, so a quick second one is lost.
 unset ZED_FILE_WATCHER_MODE
-cd "$(dirname "$0")"
-binary=$PWD/target/debug/zedlib
-work=$(mktemp -d)
-session=zedlib-follow-$$
-tmux_() { tmux -L "$session" "$@"; }
-trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
 export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data" XDG_STATE_HOME="$work/.data/state"
 mkdir -p "$XDG_CONFIG_HOME/zed" "$XDG_DATA_HOME" "$work/src" "$work/many"
 echo '{ "helix_mode": true }' >"$XDG_CONFIG_HOME/zed/settings.json"
@@ -17,18 +11,8 @@ printf '.config\n.data\nignored\n' >"$work/.gitignore"
 seq -f 'line %g' 1 200 >"$work/a.txt"
 seq -f 'other %g' 1 200 >"$work/src/b.txt"
 git -C "$work" init -q
-git -C "$work" add .
-git -C "$work" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm init
+commit_all "$work"
 
-screen() { tmux_ capture-pane -p "$@"; }
-keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.08; done; }
-expect() {
-  for _ in $(seq 100); do
-    if [[ $(screen) == *"$1"* ]]; then echo "ok: $2"; return; fi
-    sleep 0.1
-  done
-  echo "FAILED: $2 (wanted '$1')"; screen; exit 1
-}
 unchanged() {
   local before; before=$(screen)
   "${@:2}"
@@ -93,7 +77,7 @@ keys Space F
 sed -i 's/^other 180$/seen again/' "$work/src/b.txt"
 expect 'FOLLOWING | src/b.txt | 180:1' 'space F resumes with new changes only'
 keys Escape; sleep 0.6
-keys o; tmux_ send-keys -l 'mine'; keys Escape; sleep 0.6
+keys o; type_ 'mine'; keys Escape; sleep 0.6
 keys Space F
 sed -i 's/^other 20$/theirs/' "$work/src/b.txt"
 expect 'src/b.txt has unsaved edits here, and changed on disk' 'unsaved edits are never replaced'

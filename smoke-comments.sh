@@ -1,21 +1,9 @@
 #!/usr/bin/env bash
 # Comments for the agent, with a stand-in for herdr's hc so that no real agent gets them.
 set -euo pipefail
-unset WAYLAND_DISPLAY DISPLAY
-cd "$(dirname "$0")"
-binary=$PWD/target/debug/zedlib
-work=$(mktemp -d)
-session=zedlib-comments-$$
-tmux_() { tmux -L "$session" "$@"; }
-trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
-screen() { tmux_ capture-pane -p; }
-keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.05; done; }
+source "$(dirname "$0")/smoke-lib.sh"
 fail() { echo "FAILED: $1"; cat "$work/sent" 2>/dev/null || true; screen; exit 1; }
-expect() {
-  for _ in $(seq 50); do [[ $(screen) == *"$1"* ]] && { echo "ok: $2"; return; }; sleep 0.1; done
-  fail "$2 (no '$1')"
-}
-comment() { keys Space m; sleep 0.2; tmux_ send-keys -l "$1"; keys Enter; }
+comment() { keys Space m; sleep 0.2; type_ "$1"; keys Enter; }
 
 mkdir -p "$work/bin" "$work/config/zed" "$work/src"
 echo '{ "helix_mode": true }' > "$work/config/zed/settings.json"
@@ -49,10 +37,10 @@ expect 'line 1  💬 handle zero' 'the comment shows after its line'
 expect '1 comment to send' 'and is counted'
 keys j j x x; comment 'merge these'
 expect 'line 4   💬 merge these' 'a comment on several lines shows on the last'
-keys g g O; tmux_ send-keys -l 'new top'; keys Escape; sleep 0.7
+keys g g O; type_ 'new top'; keys Escape; sleep 0.7
 expect '    2 line 1  💬 handle zero' 'comments move with their lines'
 keys j Space m; expect '💬 handle zero' 'the prompt opens with the existing comment'
-tmux_ send-keys -l ' too'; keys Enter; expect 'line 1  💬 handle zero too' 'which can be changed'
+type_ ' too'; keys Enter; expect 'line 1  💬 handle zero too' 'which can be changed'
 keys g e; comment 'oops'; expect '3 comments' 'a third comment'
 keys Space m C-u Enter; expect '2 comments' 'emptying a comment removes it'
 keys k; expect ' 💬 2' 'the bottom bar keeps counting them'
@@ -85,9 +73,9 @@ T
 echo 'ok: with file, lines, code and comment'
 touch "$work/two"; comment 'for codex'; keys Space M
 expect '2 agents, choose' 'with several agents it asks'
-tmux_ send-keys -l codex; keys Enter; expect 'sent 1 comment to codex' 'and sends to the chosen one'
+type_ codex; keys Enter; expect 'sent 1 comment to codex' 'and sends to the chosen one'
 [[ $(cat "$work/to") == 'to t4' ]] || fail 'the chosen terminal'; echo 'ok: the chosen terminal'
-keys Space m; tmux_ send-keys -l "$(printf 'word %.0s' $(seq 20))end"; expect 'word end' 'a long comment shows its end while typing'
+keys Space m; type_ "$(printf 'word %.0s' $(seq 20))end"; expect 'word end' 'a long comment shows its end while typing'
 keys Enter; sleep 0.3; [[ $(screen | wc -l) == 20 && $(screen) == '    1 new top'* || $(screen) == *'line 30'* ]] || fail 'and does not break the screen'; echo 'ok: and does not break the screen'
 keys ':' q '!' Enter; expect 'QUIT' 'quits'
 

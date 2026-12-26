@@ -1,26 +1,12 @@
 #!/usr/bin/env bash
 # Mouse and clipboard, in helix and vim mode. Stand-ins for wl-copy and wl-paste keep the real clipboard out of it.
 set -euo pipefail
-cd "$(dirname "$0")"
-binary=$PWD/target/debug/zedlib
-work=$(mktemp -d)
-session=zedlib-mouse-$$
-tmux_() { tmux -L "$session" "$@"; }
-trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
-screen() { tmux_ capture-pane -p "$@"; }
-keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.05; done; }
+source "$(dirname "$0")/smoke-lib.sh"
 fail() { echo "FAILED: $1"; echo "clipboard: $(cat "$work/clip" 2>/dev/null)"; screen; exit 1; }
-expect() {
-  for _ in $(seq 50); do [[ $(screen) == *"$1"* ]] && { echo "ok: $2"; return; }; sleep 0.1; done
-  fail "$2 (no '$1')"
-}
 copied() {
   for _ in $(seq 30); do [[ $(cat "$work/clip"; echo .) == "$1." ]] && { echo "ok: $2"; return; }; sleep 0.1; done
   fail "$2"
 }
-# Cells count from 0 here: mouse <button> <column> <row> <M for down, m for up>
-mouse() { tmux_ send-keys -l $'\e'"[<$1;$(($2 + 1));$(($3 + 1))$4"; sleep 0.05; }
-click() { mouse 0 "$1" "$2" M; mouse 0 "$1" "$2" m; }
 
 mkdir -p "$work/bin" "$work/config/zed" "$work/src"
 cat > "$work/bin/wl-copy" <<F
@@ -78,9 +64,9 @@ keys Escape; sleep 0.7
 
 # Following
 keys Space F; expect 'FOLLOWING' 'following starts'
-tmux_ send-keys -l $'\e[O'; sleep 0.1; click 8 4; tmux_ send-keys -l $'\e[I'; sleep 0.4
+type_ $'\e[O'; sleep 0.1; click 8 4; type_ $'\e[I'; sleep 0.4
 expect 'FOLLOWING' 'a click that comes just before focus only focuses'
-tmux_ send-keys -l $'\e[O'; sleep 0.1; tmux_ send-keys -l $'\e[I'; click 8 4; sleep 0.4
+type_ $'\e[O'; sleep 0.1; type_ $'\e[I'; click 8 4; sleep 0.4
 expect 'FOLLOWING' 'and so does one just after'
 click 8 4; expect 'stopped following' 'any other click stops following'
 keys Space F; expect 'FOLLOWING' 'following again'; mouse 65 8 4 M; expect 'stopped following' 'the wheel stops it too'
@@ -95,7 +81,7 @@ keys y; sleep 0.3; echo "drag copied: $(cat "$work/clip")"
 keys g g y y; copied $'line 1 has words\n' 'yy copies the line'
 keys j p; expect '  3 line 1 has words' 'and p pastes it as a line'
 echo -n 'OUTSIDE' > "$work/clip"; keys g g '"' + P; expect 'OUTSIDEline 1' 'the + register is the system clipboard'
-keys i; click 6 1; tmux_ send-keys -l 'typed '; expect 'typed line 2' 'a click in insert mode keeps typing there'
+keys i; click 6 1; type_ 'typed '; expect 'typed line 2' 'a click in insert mode keeps typing there'
 
 start '{ "vim_mode": true, "vim": { "use_system_clipboard": "never" } }' a.txt
 expect 'NORMAL | a.txt | 1:1' 'vim starts without the system clipboard'
