@@ -11,16 +11,29 @@ use serde_json::{Value, json};
 use settings::{KeymapFile, KeymapFileLoadResult, SettingsStore};
 use theme::{ActiveTheme as _, ThemeRegistry};
 
-/// Loads settings and themes, returning whether helix mode is on and any problem worth showing.
-pub fn init(cell_height: f32, cx: &mut App) -> Result<(bool, String)> {
+/// The user's settings and keymap, as last read.
+#[derive(PartialEq)]
+pub struct Files([Option<String>; 2]);
+
+impl Files {
+    pub fn read() -> Self {
+        Self(
+            [paths::settings_file(), paths::keymap_file()]
+                .map(|path| std::fs::read_to_string(path).ok()),
+        )
+    }
+}
+
+/// What has to exist before settings can be applied.
+pub fn init(cx: &mut App) {
+    let store = SettingsStore::new(cx, &settings::default_settings());
+    cx.set_global(store);
+    theme_settings::init(theme::LoadThemes::All(Box::new(assets::Assets)), cx);
+}
+
+/// Applies settings and themes, returning whether helix mode is on and any problem worth showing.
+pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (bool, String) {
     let mut notice = String::new();
-    let mut user = match read_settings(paths::settings_file()) {
-        Ok(user) => user,
-        Err(error) => {
-            notice = format!("Zed settings ignored: {error:#}");
-            json!({})
-        }
-    };
     // Vim is the fallback, as quitting and saving need a modal editor's `:` prompt.
     let helix = user["helix_mode"] == json!(true);
     merge(&mut user, overrides(helix, cell_height));
@@ -33,8 +46,6 @@ pub fn init(cell_height: f32, cx: &mut App) -> Result<(bool, String)> {
         user["theme"]["mode"] = json!("dark");
     }
 
-    let store = SettingsStore::new(cx, &settings::default_settings());
-    cx.set_global(store);
     let user_text = user.to_string();
     let applied = SettingsStore::update_global(cx, |store, cx| {
         store.set_user_settings(&user_text, cx).result()
@@ -43,7 +54,6 @@ pub fn init(cell_height: f32, cx: &mut App) -> Result<(bool, String)> {
         notice = format!("Zed settings: {error:#}");
     }
 
-    theme_settings::init(theme::LoadThemes::All(Box::new(assets::Assets)), cx);
     let registry = ThemeRegistry::global(cx);
     for path in theme_files() {
         let loaded = std::fs::read(&path)
@@ -64,10 +74,11 @@ pub fn init(cell_height: f32, cx: &mut App) -> Result<(bool, String)> {
     {
         notice = format!("theme not found: {wanted}");
     }
-    Ok((helix, notice))
+    (helix, notice)
 }
 
-fn read_settings(path: &Path) -> Result<Value> {
+pub fn settings() -> Result<Value> {
+    let path = paths::settings_file();
     if !path.exists() {
         return Ok(json!({}));
     }

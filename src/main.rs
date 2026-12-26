@@ -48,8 +48,9 @@ use zed::clipboard;
 
 const USAGE: &str = "usage: zedlib [file | directory]
 
-  Settings, theme, key bindings and vim or helix mode come from Zed's own config, but the keys
-  below stay as they are. Pause after space, g, ] or [ to see what can come next.
+  Settings, theme, key bindings and vim or helix mode come from Zed's own config, also when it
+  changes while zedlib runs, but the keys below stay as they are. Pause after space, g, ] or [ to
+  see what can come next.
 
   Without a file, the files, cursors and unsent comments from last time in this project come back.
   Unsaved edits do too if the terminal was closed, and undo takes them out again.

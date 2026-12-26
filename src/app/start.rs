@@ -1,6 +1,6 @@
 //! Sets up Zed, and opens the project.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use client::{Client, UserStore};
@@ -33,14 +33,72 @@ use crate::{
     },
 };
 
+/// How often to look for changes to Zed's config.
+const CONFIG_INTERVAL: Duration = Duration::from_secs(1);
+
 /// Returns what to tell first, such as a mistake in Zed's config.
 pub fn init(cx: &mut App) -> Result<String> {
     release_channel::init(semver::Version::new(0, 1, 0), cx);
-    let (helix, notice) = config::init(CELL_HEIGHT, cx)?;
+    config::init(cx);
+    let (settings, unread) = match config::settings() {
+        Ok(settings) => (settings, None),
+        Err(error) => (
+            serde_json::json!({}),
+            Some(format!("Zed settings ignored: {error:#}")),
+        ),
+    };
+    let (helix, notice) = config::apply(settings, CELL_HEIGHT, cx);
+    let mut notice = unread.unwrap_or(notice);
     problems::init(cx);
     editor::init(cx);
     vim::init(cx);
-    Ok(keys::bind(helix, cx)?.unwrap_or(notice))
+    let keymap = config::keymap(cx).unwrap_or_else(|error| {
+        notice = format!("Zed keymap ignored: {error:#}");
+        Vec::new()
+    });
+    keys::bind(helix, keymap, cx)?;
+    Ok(notice)
+}
+
+impl Root {
+    // ponytail: reads two small files each second, as they are often links that get replaced, which
+    // file watchers miss. Changes to theme files are only seen together with one of those.
+    fn watch_config(&self, cx: &mut Context<Self>) {
+        let mut applied = config::Files::read();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CONFIG_INTERVAL).await;
+                let files = config::Files::read();
+                if files == applied {
+                    continue;
+                }
+                applied = files;
+                let updated = this.update(cx, |this, cx| {
+                    this.notice = match this.apply_config(cx) {
+                        Ok(notice) if notice.is_empty() => "Zed's new settings are in use".into(),
+                        Ok(notice) => notice,
+                        Err(error) => format!("Zed's new settings are not in use: {error:#}"),
+                    };
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Changes nothing if a file has a mistake, as someone may be in the middle of editing it.
+    fn apply_config(&mut self, cx: &mut Context<Self>) -> Result<String> {
+        let settings = config::settings().context("settings.json")?;
+        let keymap = config::keymap(cx).context("keymap.json")?;
+        let (helix, notice) = config::apply(settings, CELL_HEIGHT, cx);
+        keys::bind(helix, keymap, cx)?;
+        let languages = self.project.read(cx).languages().clone();
+        languages.set_theme(cx.theme().clone());
+        Ok(notice)
+    }
 }
 
 /// `reserved` rows hold the buffer line and the status line.
@@ -241,6 +299,7 @@ pub async fn open(
                 _subscriptions: subscriptions,
             };
             root.restore_session(cx);
+            root.watch_config(cx);
             root
         })
     })

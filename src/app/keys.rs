@@ -146,9 +146,9 @@ impl Render for Root {
     }
 }
 
-/// Returns what is wrong with the user's own keymap.
-pub fn bind(helix: bool, cx: &mut App) -> Result<Option<String>> {
-    let mut problem = None;
+/// Replaces all key bindings.
+pub fn bind(helix: bool, user: Vec<KeyBinding>, cx: &mut App) -> Result<()> {
+    cx.clear_key_bindings();
     let mut keymaps = vec!["keymaps/default-linux.json", "keymaps/vim.json"];
     if helix {
         keymaps.push("keymaps/helix.json");
@@ -166,15 +166,13 @@ pub fn bind(helix: bool, cx: &mut App) -> Result<Option<String>> {
             binding
         }));
     }
-    match config::keymap(cx) {
-        Ok(bindings) if helix => {
-            let bindings = bindings.into_iter();
-            let bindings = bindings.map(|binding| config::after_brackets(binding, cx));
-            let bindings = bindings.collect::<Vec<_>>();
-            cx.bind_keys(bindings);
-        }
-        Ok(bindings) => cx.bind_keys(bindings),
-        Err(error) => problem = Some(format!("Zed keymap ignored: {error:#}")),
+    if helix {
+        let user = user.into_iter();
+        let user = user.map(|binding| config::after_brackets(binding, cx));
+        let user = user.collect::<Vec<_>>();
+        cx.bind_keys(user);
+    } else {
+        cx.bind_keys(user);
     }
     // These come last, so that they stay what the welcome screen and `--help` say they are.
     let normal = "Editor && (vim_mode == normal || vim_mode == helix_normal)";
@@ -200,5 +198,5 @@ pub fn bind(helix: bool, cx: &mut App) -> Result<Option<String>> {
         KeyBinding::new("shift-l", ActivateNextItem::default(), Some(normal)),
         KeyBinding::new("shift-h", ActivatePreviousItem::default(), Some(normal)),
     ]);
-    Ok(problem)
+    Ok(())
 }
