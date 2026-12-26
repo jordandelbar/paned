@@ -4,7 +4,7 @@ use gpui::{Context, Entity, TaskExt as _, Window};
 use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
 
-use super::Root;
+use super::{Root, tabs::Tab};
 use crate::features::substitute;
 
 #[derive(Default)]
@@ -77,7 +77,9 @@ impl Root {
             })
             .map(|(_, tab)| tab)
             .collect::<Vec<_>>();
-        if tabs.iter().any(|tab| tab.path.is_none()) {
+        let unnamed = |tab: &Tab| tab.path.is_none() && tab.is_dirty(cx);
+        let left_out = how.all && self.tabs.iter().any(unnamed);
+        if tabs.iter().any(|tab| tab.path.is_none()) || tabs.is_empty() && left_out {
             self.notice = "no file to save to (space f opens one)".into();
             return;
         }
@@ -102,7 +104,11 @@ impl Root {
             })
             .collect::<Vec<_>>();
         cx.spawn(async move |this, cx| {
-            let mut notice = String::from("saved");
+            let mut notice = String::from(if left_out {
+                "saved all but [no file]"
+            } else {
+                "saved"
+            });
             let mut failed = false;
             for (save, buffer) in saves {
                 if let Err(error) = save.await {

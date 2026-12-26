@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use editor::{Direction, Editor};
-use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
+use gpui::{App, AppContext as _, Context, Entity, Subscription, TaskExt as _, Window};
 use language::{Buffer, BufferEvent, Point};
 use project::Project;
 
@@ -78,6 +78,10 @@ impl Tab {
 
     pub fn is_dirty(&self, cx: &App) -> bool {
         self.buffer.read(cx).is_dirty()
+    }
+
+    pub fn is_blank(&self, cx: &App) -> bool {
+        self.path.is_none() && !self.is_dirty(cx)
     }
 
     pub fn dirty_mark(&self, cx: &App) -> &'static str {
@@ -158,8 +162,7 @@ impl Tabs {
     }
 
     fn open(&mut self, tab: Tab, cx: &App) {
-        let current = self.current();
-        if current.path.is_none() && !current.is_dirty(cx) {
+        if self.current().is_blank(cx) {
             self.all[self.active] = tab;
         } else {
             self.all.push(tab);
@@ -281,6 +284,13 @@ impl Root {
         });
         // Going back must not bring a discarded version of the file to life again.
         self.jumps.retain(|(buffer, _)| *buffer != closed.buffer);
+        // Nor must opening the file again, as a comment or an open change can keep it loaded.
+        if closed.is_dirty(cx) && closed.path.is_some() {
+            let buffers = [closed.buffer].into_iter().collect();
+            self.project
+                .update(cx, |project, cx| project.reload_buffers(buffers, false, cx))
+                .detach_and_log_err(cx);
+        }
         self.focus_active(window, cx);
     }
 

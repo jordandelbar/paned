@@ -17,7 +17,10 @@ impl Root {
             Event::Mouse(event) => self.mouse_event(event, window, cx),
             Event::FocusGained => self.mouse.focus_changed(true),
             Event::FocusLost => self.mouse.focus_changed(false),
-            Event::Paste(text) => self.paste(&text, window, cx),
+            Event::Paste(text) => {
+                self.interrupt(cx);
+                self.paste(&text, window, cx);
+            }
             _ => {}
         }
     }

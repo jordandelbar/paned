@@ -131,6 +131,10 @@ impl Root {
     }
 
     pub fn remember_position(&mut self, cx: &mut Context<Self>) {
+        // The first file takes its place, so there is nothing to go back to.
+        if self.tab().is_blank(cx) {
+            return;
+        }
         let (buffer, point) = self.cursor(cx);
         let anchor = buffer.read(cx).anchor_before(point);
         self.jumps.push((buffer, anchor));
