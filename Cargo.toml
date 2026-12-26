@@ -1,0 +1,61 @@
+[package]
+name = "zedlib"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+crossterm = "0.29"
+futures = "0.3"
+regex = "1"
+serde_json = "1"
+semver = "1"
+unicode-width = "0.2"
+assets = { path = "../zed/crates/assets" }
+buffer_diff = { path = "../zed/crates/buffer_diff" }
+clock = { path = "../zed/crates/clock" }
+client = { path = "../zed/crates/client" }
+editor = { path = "../zed/crates/editor" }
+extension = { path = "../zed/crates/extension" }
+extension_host = { path = "../zed/crates/extension_host" }
+fs = { path = "../zed/crates/fs" }
+fuzzy_nucleo = { path = "../zed/crates/fuzzy_nucleo" }
+git = { path = "../zed/crates/git" }
+gpui_tokio = { path = "../zed/crates/gpui_tokio" }
+language = { path = "../zed/crates/language" }
+language_extension = { path = "../zed/crates/language_extension" }
+languages = { path = "../zed/crates/languages", features = ["load-grammars"] }
+lsp = { path = "../zed/crates/lsp" }
+managed_resources = { path = "../zed/crates/managed_resources" }
+paths = { path = "../zed/crates/paths" }
+project = { path = "../zed/crates/project" }
+settings = { path = "../zed/crates/settings" }
+theme = { path = "../zed/crates/theme" }
+theme_settings = { path = "../zed/crates/theme_settings" }
+# Embed keymaps, themes and grammars so debug builds run outside the Zed checkout.
+util = { path = "../zed/crates/util", features = ["debug-embed"] }
+vim = { path = "../zed/crates/vim" }
+workspace = { path = "../zed/crates/workspace" }
+release_channel = { path = "../zed/crates/release_channel" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e", default-features = false }
+
+# Copied from ../zed/Cargo.toml: patches do not carry over through path dependencies.
+[patch.crates-io]
+tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "80e2aa24464f4388d5436f9f13cd02bb46f0ff9c" }
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "38a7dba2fd347920788adf3d7b69e87b393af757" }
+calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
+notify = { git = "https://github.com/zed-industries/notify", rev = "d842f16b2716bd60f09caf3ae3a894237ab38f54" }
+notify-types = { git = "https://github.com/zed-industries/notify", rev = "d842f16b2716bd60f09caf3ae3a894237ab38f54" }
+khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
+
+[profile.dev]
+debug = false
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 1
