@@ -93,7 +93,13 @@ keys C-o
 expect 'src/main.rs | 4:34' 'ctrl-o returns'
 keys g r
 expect 'src/helper.rs:21' 'g r lists the references'
-keys Escape Space r
+keys Escape Space S
+expect 'symbols' 'space S opens the project symbols'
+tmux_ send-keys -l 'doub'
+expect 'fn double_it  src/helper.rs:21' 'and finds a function in another file'
+keys Enter; expect 'src/helper.rs | 21:8' 'enter goes to it'
+keys C-o; expect 'src/main.rs | 4:34' 'and ctrl-o returns'
+keys Space r
 expect 'rename to: double_it' 'space r asks for a name'
 tmux_ send-keys -l '_twice'; keys Enter
 expect 'helper::double_it_twice(21)' 'the rename changes this file'
@@ -107,6 +113,12 @@ keys ':' 5 Enter o; tmux_ send-keys -l 'helper::dou'
 expect 'double_it_twice(' 'completion opens while typing'
 expect 'double_it_twice(u32) -> u32' 'and shows the signature'
 expect '╭─' 'in a round box'
+expect 'f double_it_twice' 'with a letter for its kind'
+row=$(screen -e | grep 'ble_it_twice' | tail -1)
+(( $(grep -o '38;2;[0-9;]*m' <<<"${row#*│}" | sort -u | wc -l) >= 4 )) || { echo 'FAILED: in color'; cat -v <<<"$row"; exit 1; }
+echo 'ok: in color'
+[[ $row =~ \[1m[^m]*dou || $row =~ \[1\;[0-9\;]*mdou ]] || { echo 'FAILED: typed letters are bold'; cat -v <<<"$row"; exit 1; }
+echo 'ok: with the typed letters in bold'
 keys Enter Escape
 expect 'helper::double_it_twice(value)' 'enter accepts it'
 keys u ':' 4 Enter /; tmux_ send-keys -l 'double_it'; keys Enter Space a

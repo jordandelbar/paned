@@ -1,6 +1,8 @@
 //! The contents of the boxes next to the cursor: errors, docs and long comments.
 
+use editor::styled_runs_for_code_label;
 use gpui::{App, FontStyle, FontWeight, HighlightStyle, Hsla};
+use language::CodeLabel;
 use markdown::{
     ParsedMarkdown,
     parser::{CodeBlockKind, MarkdownEvent, MarkdownTag, MarkdownTagEnd},
@@ -48,6 +50,27 @@ impl From<HighlightStyle> for Look {
 
 pub fn text(text: &str, look: Look) -> Text {
     text.chars().map(|character| (character, look)).collect()
+}
+
+/// A name from a language server in the theme's colors, with the typed characters in bold.
+pub fn label(label: &CodeLabel, matched: &[usize], cx: &App) -> Text {
+    let theme = cx.theme();
+    let player = theme.players().local();
+    let runs = styled_runs_for_code_label(label, theme.syntax(), &player).collect::<Vec<_>>();
+    let look = |at: usize| {
+        let run = runs.iter().find(|(range, _)| range.contains(&at));
+        let mut look = run.map_or_else(Look::default, |(_, style)| (*style).into());
+        if let Some(fade) = run.and_then(|(_, style)| style.fade_out) {
+            let color = look.color.unwrap_or(theme.colors().text);
+            look.color = Some(color.opacity(1. - fade));
+        }
+        look.bold |= matched.contains(&at);
+        look
+    };
+    let characters = label.text.char_indices();
+    characters
+        .map(|(at, character)| (character, look(at)))
+        .collect()
 }
 
 /// Shows text between backticks as code, without them.

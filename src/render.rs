@@ -734,6 +734,23 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         )?;
     }
 
+    if root.prompt.is_none() && root.picker.is_none() {
+        let width = columns.saturating_sub(4).min(MAX_POPUP_WIDTH);
+        let room = (text_rows as usize).saturating_sub(2).min(MAX_POPUP_ROWS);
+        if let Some(hints) = root.hints(window, width, room, cx) {
+            // In the corner, from the bottom up.
+            draw_popup(
+                &mut out,
+                &hints,
+                0,
+                (columns, text_rows),
+                bar_rows,
+                (columns, text_rows),
+                &colors,
+            )?;
+        }
+    }
+
     let mut cursor = match &root.prompt {
         Some((kind, prompt)) => Some((
             visible_prompt(*kind, prompt, left).width(),
@@ -1073,7 +1090,7 @@ fn welcome(folder: &std::path::Path, colors: &theme::ThemeColors) -> Vec<popup::
         (
             "IN A FILE",
             &[
-                ("Go to a symbol", "space s"),
+                ("Go to a symbol, in the project", "space s, space S"),
                 ("Docs, or the full error", "space k, space d"),
                 ("Comment for the agent, send", "space m, space M"),
                 ("Save, quit", ":w, :q"),
@@ -1290,7 +1307,11 @@ fn picker_frame(
             Print(if selected { "> " } else { "  " })
         )?;
         let mut painted = 2;
-        if let Some(found) = picker.matches.get(index) {
+        let found = picker.matches.get(index);
+        if let Some(text) = found.and_then(|found| found.text.as_ref()) {
+            let room = columns.saturating_sub(painted);
+            painted += draw_text(&mut out, text, room, (background, background), colors)?;
+        } else if let Some(found) = found {
             let path = found.name.split("  ").next().unwrap_or_default();
             let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
             // Narrow panes drop the start of a file's path, never its name. Details after a path

@@ -3,11 +3,11 @@
 
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use ::lsp::NumberOrString;
+use ::lsp::{CompletionItemKind, NumberOrString};
 use anyhow::Result;
 use editor::{
     Anchor, DiagnosticRenderer, Editor, EditorSnapshot,
-    code_context_menus::{CodeActionsItem, CodeContextMenu},
+    code_context_menus::{CodeActionsItem, CodeContextMenu, CompletionMenuEntry},
     display_map::BlockProperties,
     set_diagnostic_renderer,
 };
@@ -100,9 +100,9 @@ impl Root {
         let shown = path.strip_prefix(&self.search_root).unwrap_or(&path);
         Some(Match {
             name: format!("{}:{}  {}", shown.display(), point.row + 1, line.trim()),
-            positions: Vec::new(),
             path,
             location: Some((buffer, Some(point))),
+            ..Match::default()
         })
     }
 
@@ -470,6 +470,41 @@ fn explain(buffer: &MultiBufferSnapshot, row: u32, width: usize, cx: &App) -> Ve
     problems.collect::<Vec<_>>().join(&Line::Rule)
 }
 
+/// Zed's letters and colors for its `completion_menu_item_kind` setting, which are private there.
+fn completion_kind(kind: Option<CompletionItemKind>, cx: &App) -> (char, Hsla) {
+    let (letter, name) = match kind {
+        Some(CompletionItemKind::METHOD) => ('m', "function.method"),
+        Some(CompletionItemKind::FUNCTION) => ('f', "function"),
+        Some(CompletionItemKind::CONSTRUCTOR) => ('C', "constructor"),
+        Some(CompletionItemKind::FIELD) => ('f', "property"),
+        Some(CompletionItemKind::PROPERTY) => ('p', "property"),
+        Some(CompletionItemKind::VARIABLE) => ('v', "variable"),
+        Some(CompletionItemKind::CONSTANT) => ('c', "constant"),
+        Some(CompletionItemKind::CLASS) => ('c', "type"),
+        Some(CompletionItemKind::STRUCT) => ('S', "type"),
+        Some(CompletionItemKind::INTERFACE) => ('i', "type"),
+        Some(CompletionItemKind::TYPE_PARAMETER) => ('T', "type"),
+        Some(CompletionItemKind::ENUM) => ('e', "enum"),
+        Some(CompletionItemKind::ENUM_MEMBER) => ('e', "variant"),
+        Some(CompletionItemKind::MODULE) => ('M', "namespace"),
+        Some(CompletionItemKind::KEYWORD) => ('k', "keyword"),
+        Some(CompletionItemKind::SNIPPET) => ('s', "string"),
+        Some(CompletionItemKind::OPERATOR) => ('o', "operator"),
+        Some(CompletionItemKind::VALUE) => ('v', ""),
+        Some(CompletionItemKind::UNIT) => ('u', ""),
+        Some(CompletionItemKind::COLOR) => ('c', ""),
+        Some(CompletionItemKind::FILE) => ('F', ""),
+        Some(CompletionItemKind::FOLDER) => ('D', ""),
+        Some(CompletionItemKind::REFERENCE) => ('r', ""),
+        Some(CompletionItemKind::EVENT) => ('E', ""),
+        Some(CompletionItemKind::TEXT) => ('t', ""),
+        _ => (' ', ""),
+    };
+    let style = cx.theme().syntax().style_for_name(name);
+    let color = style.and_then(|style| style.color);
+    (letter, color.unwrap_or(cx.theme().colors().text_muted))
+}
+
 /// The completion menu, code action menu or hover text that Zed would show now, or else the problems
 /// on the `explained` line.
 pub fn popup(
@@ -485,17 +520,28 @@ pub fn popup(
                 let completions = menu.completions.borrow();
                 let entries = menu.entries.borrow();
                 let first = window_start(menu.selected_item, entries.len());
-                let lines: Vec<String> = entries
-                    .iter()
-                    .skip(first)
-                    .take(MENU_ROWS)
-                    .map(|entry| {
-                        entry
-                            .as_match()
-                            .and_then(|found| completions.get(found.candidate_id))
-                            .map_or_else(String::new, |completion| completion.label.text.clone())
-                    })
-                    .collect();
+                let line = |entry: &CompletionMenuEntry| {
+                    let found = entry.as_match()?;
+                    let completion = completions.get(found.candidate_id)?;
+                    // Some servers match on text that is not in the label.
+                    let start = completion.label.filter_range.start;
+                    let positions = found.positions.iter().map(|at| at + start);
+                    let positions = positions
+                        .filter(|_| found.string == completion.label.filter_text())
+                        .collect::<Vec<_>>();
+                    let (letter, color) = completion_kind(completion.kind(), cx);
+                    let look = Look {
+                        color: Some(color),
+                        ..Look::default()
+                    };
+                    let mut line = popup::text(&format!("{letter} "), look);
+                    line.extend(popup::label(&completion.label, &positions, cx));
+                    Some(line)
+                };
+                let shown = entries.iter().skip(first).take(MENU_ROWS);
+                let lines = shown
+                    .map(|entry| line(entry).unwrap_or_default())
+                    .collect::<Vec<_>>();
                 let cut = entries.len() > MENU_ROWS;
                 (lines, menu.selected_item - first, cut)
             }
@@ -505,13 +551,15 @@ pub fn popup(
                     .collect::<Vec<_>>();
                 let first = window_start(menu.selected_item, labels.len());
                 let cut = labels.len() > MENU_ROWS;
-                let lines = labels.into_iter().skip(first).take(MENU_ROWS).collect();
+                let shown = labels.into_iter().skip(first).take(MENU_ROWS);
+                let lines = shown
+                    .map(|label| popup::text(&label, Look::default()))
+                    .collect();
                 (lines, menu.selected_item - first, cut)
             }
         };
-        let line = |label: String| Line::Text(popup::text(&label, Look::default()));
         return Some(Popup {
-            lines: lines.into_iter().map(line).collect(),
+            lines: lines.into_iter().map(Line::Text).collect(),
             selected: Some(selected),
             border: cx.theme().colors().text_muted,
             cut,

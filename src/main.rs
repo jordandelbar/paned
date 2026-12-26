@@ -5,6 +5,7 @@ mod comments;
 mod config;
 mod extensions;
 mod follow;
+mod hints;
 mod lsp;
 mod mouse;
 mod picker;
@@ -33,11 +34,11 @@ use crossterm::{
     terminal,
 };
 use editor::{
-    Editor,
+    Direction, Editor,
     actions::{
         ConfirmCodeAction, ExpandAllDiffHunks, FindAllReferences, GoToDeclaration, GoToDefinition,
-        GoToDiagnostic, GoToImplementation, GoToPreviousDiagnostic, GoToTypeDefinition, Rename,
-        ToggleAllDiffHunks,
+        GoToDiagnostic, GoToHunk, GoToImplementation, GoToPreviousDiagnostic, GoToPreviousHunk,
+        GoToTypeDefinition, Rename, ToggleAllDiffHunks, ToggleSelectedDiffHunks,
     },
 };
 use futures::{StreamExt as _, channel::mpsc};
@@ -50,11 +51,12 @@ use language::{Buffer, BufferEvent, LanguageRegistry};
 use managed_resources::{
     ManagedResourceStore, ResourceCommand, ResourcePermission, ResourcePermissionRequest,
 };
+use multi_buffer::{MultiBuffer, MultiBufferRow};
 use project::{LocalProjectFlags, Project};
 use settings::{KeybindSource, KeymapFile};
 use theme::ActiveTheme as _;
 use workspace::{
-    ActivateNextItem, ActivatePreviousItem, DeploySearch,
+    ActivateNextItem, ActivatePreviousItem, CloseActiveItem, DeploySearch, ToggleFileFinder,
     item::{Item as _, SaveOptions},
 };
 
@@ -66,8 +68,10 @@ const CELL_HEIGHT: f32 = 10.;
 
 const USAGE: &str = "usage: zedlib [file | directory]
 
-  Settings, theme and vim or helix mode come from Zed's own config. Without a file, the files,
-  cursors and unsent comments from last time in this project come back.
+  Settings, theme, key bindings and vim or helix mode come from Zed's own config, but the keys
+  below stay as they are. Pause after space, g, ] or [ to see what can come next.
+
+  Without a file, the files, cursors and unsent comments from last time in this project come back.
 
   space f, ctrl-p             find a file (normal mode, anywhere)
   space b, g n, g p           pick a buffer, next, previous (shift-l and shift-h too)
@@ -77,7 +81,7 @@ const USAGE: &str = "usage: zedlib [file | directory]
   space k, space r, space a   docs, rename, code actions (helix mode)
   space d                     the full error or warning on this line, or else the next one
   ] d, [ d                    next and previous error or warning, in full
-  space s                     list the file's functions, types and so on
+  space s, space S            list the functions, types and so on in the file, or in the project
   space e                     list the project's errors and warnings
   / ? n N                     search with a regex, smart case (esc clears the highlights)
   *                           search for the word (vim) or the selection (helix)
@@ -92,10 +96,11 @@ const USAGE: &str = "usage: zedlib [file | directory]
   Changes since the last commit             helix        vim
   list the changed files                    space g      space g
   follow changes on disk, any key stops     space F      space F
-  clear the highlight on followed text      esc          esc
+  clear the highlight on followed text,
+  or hide the change shown by ] g           esc          esc
   show or hide every change in the file     space D      space D
   show or hide the change at the cursor     g o          d o
-  next / previous change                    ] g / [ g    ] c / [ c
+  next / previous change, shown in full     ] g / [ g    ] c / [ c
   stage or unstage it (saves the file)      g O          d O
   put the original text back                g R          d p";
 
@@ -110,6 +115,8 @@ gpui::actions!(
         PickProblem,
         /// Picks one of the active file's functions, types and so on.
         PickSymbol,
+        /// Picks one of the whole project's functions, types and so on.
+        PickProjectSymbol,
         /// Shows the errors and warnings on the cursor's line in full, or goes to the next ones.
         ShowProblem,
         /// Writes a comment for the agent on the selected lines.
@@ -152,6 +159,8 @@ pub struct Root {
     pub picker: Option<picker::Picker>,
     /// A file opened from the list of changes, whose hunks have not been shown yet.
     review: Option<Entity<Buffer>>,
+    /// The change whose old lines were shown by going to it.
+    open_change: Option<(Entity<MultiBuffer>, std::ops::Range<editor::Anchor>)>,
     /// Set while following changes on disk.
     pub follow: Option<follow::Follow>,
     mouse: mouse::Mouse,
@@ -169,6 +178,9 @@ pub struct Root {
     /// Shows the errors on the cursor's line in full, until the next key.
     pub explain: bool,
     popup: render::PopupArea,
+    /// Lists the keys that can come next.
+    show_hints: bool,
+    hint_timer: Option<Task<()>>,
     /// As last saved.
     session: session::Session,
     /// Started on a folder instead of a file.
@@ -186,9 +198,7 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &workspace::Save, window, cx| {
                 this.save(false, false, false, window, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &workspace::ToggleFileFinder, _, cx| this.open_picker(cx)),
-            )
+            .on_action(cx.listener(|this, _: &ToggleFileFinder, _, cx| this.open_picker(cx)))
             // Captured before the editor sees them: its own handlers need a workspace.
             .capture_action(cx.listener(|this, _: &GoToDefinition, _, cx| {
                 cx.stop_propagation();
@@ -218,6 +228,22 @@ impl Render for Root {
                 cx.stop_propagation();
                 this.confirm_code_action(action.item_ix, cx);
             }))
+            .capture_action(cx.listener(|this, _: &GoToHunk, window, cx| {
+                cx.stop_propagation();
+                this.go_to_change(Direction::Next, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &GoToPreviousHunk, window, cx| {
+                cx.stop_propagation();
+                this.go_to_change(Direction::Prev, window, cx);
+            }))
+            // From here on it is up to whoever pressed the key.
+            .capture_action(cx.listener(|this, _: &ToggleSelectedDiffHunks, _, _| {
+                this.open_change = None;
+            }))
+            // It hides all changes if one is open, which must be one that someone opened.
+            .capture_action(cx.listener(|this, _: &ToggleAllDiffHunks, _, cx| {
+                this.close_change(cx);
+            }))
             // Zed's own skip warnings about unused code, and stop at hints.
             .capture_action(cx.listener(|this, _: &GoToDiagnostic, window, cx| {
                 cx.stop_propagation();
@@ -231,6 +257,12 @@ impl Render for Root {
                 this.show_problem(window, cx);
             }))
             .on_action(cx.listener(|this, _: &PickSymbol, _, cx| this.pick_symbol(cx)))
+            .on_action(cx.listener(|this, _: &PickProjectSymbol, _, cx| {
+                this.pick_project_symbol(cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseActiveItem, window, cx| {
+                this.close_buffer(false, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &PickProblem, _, cx| this.pick_problem(cx)))
             .on_action(cx.listener(|this, action: &ActivateNextItem, window, cx| {
                 this.cycle(true, action.wrap_around, window, cx);
@@ -330,6 +362,53 @@ impl Root {
         });
     }
 
+    /// Goes to the next or previous change and shows its old lines, until the next one is shown.
+    fn go_to_change(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_change(cx);
+        let editor = self.tab().editor.clone();
+        self.open_change = editor.update(cx, |editor, cx| {
+            let snapshot = editor.snapshot(window, cx);
+            let from = editor
+                .selections
+                .newest::<language::Point>(&snapshot.display_snapshot);
+            editor.go_to_hunk_before_or_after_position(
+                &snapshot,
+                from.head(),
+                to,
+                true,
+                window,
+                cx,
+            );
+            let at = editor
+                .selections
+                .newest::<language::Point>(&snapshot.display_snapshot);
+            let row = MultiBufferRow(at.head().row);
+            let buffer = editor.buffer().clone();
+            let snapshot = buffer.read(cx).snapshot(cx);
+            let hunk = snapshot
+                .diff_hunks()
+                .find(|hunk| hunk.row_range.start == row)?;
+            let range = hunk.multi_buffer_range;
+            buffer.update(cx, |buffer, cx| {
+                // One that is open already stays open afterwards.
+                (!buffer.single_hunk_is_expanded(range.clone(), cx)).then(|| {
+                    buffer.toggle_single_diff_hunk(range.clone(), cx);
+                })
+            })?;
+            Some((buffer, range))
+        });
+    }
+
+    fn close_change(&mut self, cx: &mut Context<Self>) {
+        if let Some((buffer, range)) = self.open_change.take() {
+            buffer.update(cx, |buffer, cx| {
+                if buffer.single_hunk_is_expanded(range.clone(), cx) {
+                    buffer.toggle_single_diff_hunk(range, cx);
+                }
+            });
+        }
+    }
+
     fn show(
         &mut self,
         buffer: Entity<Buffer>,
@@ -398,9 +477,9 @@ impl Root {
             .iter()
             .map(|tab| picker::Match {
                 name: tab.label(&self.search_root, cx),
-                positions: Vec::new(),
                 path: tab.path.clone().unwrap_or_default(),
                 location: Some((tab.buffer.clone(), None)),
+                ..Default::default()
             })
             .collect();
         self.picker = Some(picker::Picker::locations(buffers));
@@ -643,6 +722,7 @@ impl Tab {
                 cx.observe_in(&editor, window, |this, _, window, cx| {
                     this.show_review(window, cx);
                     this.expand_followed(window, cx);
+                    this.pending_keys_changed(window, cx);
                     cx.notify();
                 }),
                 cx.subscribe(&buffer, move |this, buffer, event, cx| {
@@ -777,7 +857,7 @@ impl Drop for TerminalGuard {
 
 fn init(cx: &mut App) -> Result<String> {
     release_channel::init(semver::Version::new(0, 1, 0), cx);
-    let (helix, notice) = config::init(CELL_HEIGHT, cx)?;
+    let (helix, mut notice) = config::init(CELL_HEIGHT, cx)?;
     lsp::init(cx);
     editor::init(cx);
     vim::init(cx);
@@ -799,17 +879,17 @@ fn init(cx: &mut App) -> Result<String> {
             binding
         }));
     }
-    // Zed only binds this in helix mode.
-    cx.bind_keys([gpui::KeyBinding::new(
-        "space f",
-        workspace::ToggleFileFinder::default(),
-        Some("Editor && vim_mode == normal"),
-    )]);
-    cx.bind_keys([gpui::KeyBinding::new(
-        "space /",
-        DeploySearch::default(),
-        Some("Editor && vim_mode == normal"),
-    )]);
+    match config::keymap(cx) {
+        Ok(bindings) if helix => {
+            let bindings = bindings.into_iter();
+            let bindings = bindings.map(|binding| config::after_brackets(binding, cx));
+            let bindings = bindings.collect::<Vec<_>>();
+            cx.bind_keys(bindings);
+        }
+        Ok(bindings) => cx.bind_keys(bindings),
+        Err(error) => notice = format!("Zed keymap ignored: {error:#}"),
+    }
+    // These come last, so that they stay what the welcome screen and `--help` say they are.
     let normal = "Editor && (vim_mode == normal || vim_mode == helix_normal)";
     // As Zed also gives space a meaning of its own, `space f` would only work within a second.
     // In Helix space does nothing by itself, so it can wait for the next key.
@@ -822,7 +902,10 @@ fn init(cx: &mut App) -> Result<String> {
         gpui::KeyBinding::new("space b", PickBuffer, Some(normal)),
         gpui::KeyBinding::new("space g", PickChange, Some(normal)),
         gpui::KeyBinding::new("space d", ShowProblem, Some(normal)),
+        gpui::KeyBinding::new("space f", ToggleFileFinder::default(), Some(normal)),
+        gpui::KeyBinding::new("space /", DeploySearch::default(), Some(normal)),
         gpui::KeyBinding::new("space s", PickSymbol, Some(normal)),
+        gpui::KeyBinding::new("space shift-s", PickProjectSymbol, Some(normal)),
         gpui::KeyBinding::new("space e", PickProblem, Some(normal)),
         gpui::KeyBinding::new("space shift-f", Follow, Some(normal)),
         gpui::KeyBinding::new("space shift-d", ToggleAllDiffHunks, Some(normal)),
@@ -960,6 +1043,7 @@ async fn open(
             let focus_handle = gpui::Focusable::focus_handle(&tab.editor, cx);
             window.focus(&focus_handle, cx);
             let subscriptions = vec![
+                cx.observe_pending_input(window, Root::pending_keys_changed),
                 cx.observe_self(move |_, _| {
                     // The receiver only goes away while quitting, with nothing left to draw.
                     redraw.unbounded_send(Message::Redraw).ok();
@@ -1000,6 +1084,7 @@ async fn open(
                 search_root,
                 picker: None,
                 review: None,
+                open_change: None,
                 follow: None,
                 mouse: Default::default(),
                 comments: Vec::new(),
@@ -1011,6 +1096,8 @@ async fn open(
                 notice,
                 explain: false,
                 popup: Default::default(),
+                show_hints: false,
+                hint_timer: None,
                 session,
                 whole_session: is_directory,
                 restoring: false,
@@ -1095,6 +1182,7 @@ fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Con
                     }
                     let active = root.active;
                     root.tabs[active].fresh.clear();
+                    root.close_change(cx);
                 }
                 _ => {}
             }

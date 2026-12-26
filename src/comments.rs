@@ -280,9 +280,8 @@ impl Root {
                 agent.status,
                 agent.folder.display()
             ),
-            positions: Vec::new(),
             path: PathBuf::from(&agent.address),
-            location: None,
+            ..Default::default()
         });
         let mut picker = picker::Picker::locations(choices.collect());
         picker.agents = agents;

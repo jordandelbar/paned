@@ -11,11 +11,13 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fuzzy_nucleo::{MaxResults, StringMatchCandidate, StringMatchOptions};
 use gpui::{App, Context, Entity, Task, TaskExt as _, Window};
-use language::{Buffer, DiagnosticSeverity, Point, ToPoint as _};
+use language::{Bias, Buffer, DiagnosticSeverity, Point, ToPoint as _};
 use project::{
-    Candidates, PathMatchCandidateSet, git_store::StatusEntry,
-    lsp_store::rust_analyzer_ext::run_flycheck,
+    Candidates, PathMatchCandidateSet,
+    git_store::StatusEntry,
+    lsp_store::{SymbolLocation, rust_analyzer_ext::run_flycheck},
 };
 
 use git::status::StageStatus;
@@ -30,7 +32,7 @@ use crate::{
 
 const LIMIT: usize = 100;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Match {
     /// Relative to the project root, for display.
     pub name: String,
@@ -39,6 +41,10 @@ pub struct Match {
     pub path: PathBuf,
     /// Set for buffers that are already loaded, with the position to go to if there is one.
     pub location: Option<(Entity<Buffer>, Option<Point>)>,
+    /// Shown in place of `name`.
+    pub text: Option<popup::Text>,
+    /// Set for one of the project's symbols, whose file may not be loaded.
+    pub symbol: Option<project::Symbol>,
 }
 
 pub struct Symbol {
@@ -63,6 +69,8 @@ pub struct Picker {
     pub changes: bool,
     /// Lists errors and warnings, kept up to date while open.
     pub problems: bool,
+    /// Lists the symbols that language servers find in the whole project.
+    project_symbols: bool,
     /// The active file's symbols, by position. These are listed over the code, not in its place.
     pub symbols: BTreeMap<Point, Symbol>,
     /// The symbol that the code was last scrolled to.
@@ -109,14 +117,14 @@ impl Picker {
             "errors and warnings"
         } else if !self.agents.is_empty() {
             "agents, choose who gets the comments"
-        } else if !self.symbols.is_empty() {
+        } else if self.project_symbols || !self.symbols.is_empty() {
             "symbols"
         } else if self.locations.is_some() {
             "results"
         } else {
             "files"
         };
-        let more = if self.stream.is_some() {
+        let more = if self.stream.is_some() || (self.project_symbols && self.search.is_some()) {
             ", searching"
         } else if self.limited {
             ", more not shown"
@@ -211,9 +219,9 @@ impl Root {
                 texts.insert(point, symbol);
                 Match {
                     name: item.text.to_string(),
-                    positions: Vec::new(),
                     path: path.clone(),
                     location: Some((tab.buffer.clone(), Some(point))),
+                    ..Match::default()
                 }
             })
             .collect::<Vec<_>>();
@@ -329,9 +337,8 @@ impl Root {
                         let shown = path.strip_prefix(&self.search_root).unwrap_or(&path);
                         Match {
                             name: format!("{}  {}", shown.display(), describe(&entry)),
-                            positions: Vec::new(),
                             path,
-                            location: None,
+                            ..Match::default()
                         }
                     })
                 })
@@ -350,6 +357,10 @@ impl Root {
         let Some(picker) = self.picker.as_mut() else {
             return;
         };
+        if picker.project_symbols {
+            self.find_symbols(cx);
+            return;
+        }
         if changes.is_some() {
             picker.locations = changes;
         }
@@ -379,9 +390,8 @@ impl Root {
                 .flat_map(|worktree| {
                     worktree.files(false, 0).map(|entry| Match {
                         name: entry.path.as_unix_str().to_string(),
-                        positions: Vec::new(),
                         path: worktree.absolutize(&entry.path),
-                        location: None,
+                        ..Match::default()
                     })
                 })
                 .take(LIMIT)
@@ -423,23 +433,134 @@ impl Root {
                         name: found.path.as_unix_str().to_string(),
                         positions: found.positions,
                         path: worktree.absolutize(&found.path),
-                        location: None,
+                        ..Match::default()
                     })
                 })
                 .collect::<Vec<_>>();
+            this.update(cx, |this, cx| this.found(matches, cx)).ok();
+        }));
+    }
+
+    fn found(&mut self, matches: Vec<Match>, cx: &mut Context<Self>) {
+        if let Some(picker) = self.picker.as_mut() {
+            picker.selected = picker.selected.min(matches.len().saturating_sub(1));
+            picker.matches = matches;
+            picker.search = None;
+            if std::mem::take(&mut picker.confirm) {
+                self.confirm_picker(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn pick_project_symbol(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let project = self.project.read(cx);
+        if project.language_server_statuses(cx).next().is_none() {
+            self.notice = "no language server yet: open a file of the project first".into();
+            return;
+        }
+        let mut picker = Picker::default();
+        picker.project_symbols = true;
+        self.picker = Some(picker);
+        self.refresh_picker(cx);
+    }
+
+    fn find_symbols(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = self.picker.as_mut() else {
+            return;
+        };
+        let query = picker.query.clone();
+        let symbols = self
+            .project
+            .update(cx, |project, cx| project.symbols(&query, cx));
+        picker.search = Some(cx.spawn(async move |this, cx| {
+            let symbols = symbols.await;
             this.update(cx, |this, cx| {
-                if let Some(picker) = this.picker.as_mut() {
-                    picker.selected = picker.selected.min(matches.len().saturating_sub(1));
-                    picker.matches = matches;
-                    picker.search = None;
-                    if std::mem::take(&mut picker.confirm) {
-                        this.confirm_picker(cx);
-                    }
-                    cx.notify();
-                }
+                let symbols = symbols.unwrap_or_else(|error| {
+                    this.notice = format!("{error:#}");
+                    Vec::new()
+                });
+                let matches = this.symbol_matches(symbols, &query, cx);
+                this.found(matches, cx);
             })
             .ok();
         }));
+    }
+
+    /// The best matches first, as in Zed. Servers have an order of their own.
+    fn symbol_matches(&self, symbols: Vec<project::Symbol>, query: &str, cx: &App) -> Vec<Match> {
+        let project = self.project.read(cx);
+        let symbols = symbols
+            .into_iter()
+            .filter_map(|symbol| {
+                let SymbolLocation::InProject(path) = &symbol.path else {
+                    return None;
+                };
+                let entry = project.entry_for_path(path, cx)?;
+                let path = project.absolute_path(path, cx)?;
+                (!entry.is_ignored).then_some((symbol, path))
+            })
+            .collect::<Vec<_>>();
+        let candidates = symbols
+            .iter()
+            .enumerate()
+            .map(|(id, (symbol, _))| StringMatchCandidate::new(id, symbol.label.filter_text()))
+            .collect::<Vec<_>>();
+        // rust-analyzer takes paths, such as `stock::Item`, and returns names.
+        let name = query.rsplit("::").next().unwrap_or(query);
+        let options = StringMatchOptions {
+            max_results: MaxResults::limit::<LIMIT>(),
+            ..Default::default()
+        };
+        let muted = Look {
+            color: Some(cx.theme().colors().text_muted),
+            ..Look::default()
+        };
+        fuzzy_nucleo::match_strings(&candidates, name, options)
+            .into_iter()
+            .filter_map(|found| {
+                let (symbol, path) = symbols.get(found.candidate_id)?;
+                let start = symbol.label.filter_range.start;
+                let positions = found.positions.iter().map(|at| at + start);
+                let mut text = popup::label(&symbol.label, &positions.collect::<Vec<_>>(), cx);
+                let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
+                let row = symbol.range.start.0.row + 1;
+                let place = format!("  {}:{row}", shown.display());
+                text.extend(popup::text(&place, muted));
+                Some(Match {
+                    path: path.clone(),
+                    text: Some(text),
+                    symbol: Some(symbol.clone()),
+                    ..Match::default()
+                })
+            })
+            .collect()
+    }
+
+    fn open_symbol(&mut self, symbol: project::Symbol, path: PathBuf, cx: &mut Context<Self>) {
+        let buffer = self.project.update(cx, |project, cx| {
+            project.open_buffer_for_symbol(&symbol, cx)
+        });
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            let buffer = buffer.await;
+            window.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    match buffer {
+                        Ok(buffer) => {
+                            let text = buffer.read(cx);
+                            let start = text.clip_point_utf16(symbol.range.start, Bias::Left);
+                            let point = text.point_utf16_to_point(start);
+                            this.jump(buffer, path, Some(point), window, cx);
+                        }
+                        Err(error) => this.notice = format!("{error:#}"),
+                    }
+                    cx.notify();
+                })
+            })?
+        })
+        .detach_and_log_err(cx);
     }
 
     fn confirm_picker(&mut self, cx: &mut Context<Self>) {
@@ -451,13 +572,22 @@ impl Root {
             return;
         }
         if let Some(chosen) = picker.matches.get(picker.selected) {
-            let Match { path, location, .. } = chosen.clone();
+            let Match {
+                path,
+                location,
+                symbol,
+                ..
+            } = chosen.clone();
             let review = picker.changes;
             self.explain = picker.problems;
             let agents = std::mem::take(&mut picker.agents);
             self.picker = None;
             if !agents.is_empty() {
                 self.agent_picked(&agents, &path, cx);
+                return;
+            }
+            if let Some(symbol) = symbol {
+                self.open_symbol(symbol, path, cx);
                 return;
             }
             match location {
