@@ -91,10 +91,10 @@ impl Root {
                     self.picker_click(at, bar_rows + rows + 1, window, cx);
                 } else if event.row < bar_rows {
                     let columns = (window.viewport_size().width / px(CELL_WIDTH)).round() as usize;
-                    let labels = self.tab_labels(cx);
-                    let clicked = render::label_at(&labels, self.active, columns, at.x);
+                    let labels = self.tabs.labels(&self.search_root, cx);
+                    let clicked = render::label_at(&labels, self.tabs.active(), columns, at.x);
                     if let Some(index) = clicked {
-                        self.active = index;
+                        self.tabs.activate(index);
                         self.focus_active(window, cx);
                     }
                 } else if event.row < bar_rows + rows {

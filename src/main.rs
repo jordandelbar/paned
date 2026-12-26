@@ -1,5 +1,6 @@
 //! Zed's real `Editor` and `vim` crates, running in a headless gpui window and drawn to a terminal.
 
+mod changes;
 mod clipboard;
 mod comments;
 mod config;
@@ -16,6 +17,7 @@ mod render;
 mod search;
 mod session;
 mod substitute;
+mod tabs;
 
 use std::{
     io::{self, Write as _},
@@ -36,11 +38,11 @@ use crossterm::{
     terminal,
 };
 use editor::{
-    Direction, Editor,
+    Direction,
     actions::{
-        ConfirmCodeAction, ExpandAllDiffHunks, FindAllReferences, GoToDeclaration, GoToDefinition,
-        GoToDiagnostic, GoToHunk, GoToImplementation, GoToPreviousDiagnostic, GoToPreviousHunk,
-        GoToTypeDefinition, Rename, ToggleAllDiffHunks, ToggleSelectedDiffHunks,
+        ConfirmCodeAction, FindAllReferences, GoToDeclaration, GoToDefinition, GoToDiagnostic,
+        GoToHunk, GoToImplementation, GoToPreviousDiagnostic, GoToPreviousHunk, GoToTypeDefinition,
+        Rename, ToggleAllDiffHunks, ToggleSelectedDiffHunks,
     },
 };
 use futures::{StreamExt as _, channel::mpsc};
@@ -49,11 +51,10 @@ use gpui::{
     Keystroke, Modifiers, ParentElement as _, Render, Styled as _, Subscription, Task,
     TaskExt as _, Window, WindowBounds, WindowHandle, WindowOptions, div, px, size,
 };
-use language::{Buffer, BufferEvent, LanguageRegistry};
+use language::{Buffer, LanguageRegistry};
 use managed_resources::{
     ManagedResourceStore, ResourceCommand, ResourcePermission, ResourcePermissionRequest,
 };
-use multi_buffer::{MultiBuffer, MultiBufferRow};
 use project::{LocalProjectFlags, Project};
 use settings::{KeybindSource, KeymapFile};
 use theme::ActiveTheme as _;
@@ -64,8 +65,9 @@ use workspace::{
 
 use lsp::Goto;
 use mode::Mode;
-use picker::{Kind, Match, Picker, Target};
+use picker::{Kind, Picker};
 use prompt::{Prompt, PromptKind};
+use tabs::{Tab, Tabs};
 
 /// gpui's no-op text system advances every glyph by 0.6em, so a 10px font gives a 6x10 cell.
 const CELL_WIDTH: f32 = 6.;
@@ -139,33 +141,13 @@ pub enum Message {
     Redraw,
 }
 
-/// An open file. Tabs stay open so that undo history and unsaved changes survive switching.
-pub struct Tab {
-    pub editor: Entity<Editor>,
-    buffer: Entity<Buffer>,
-    /// `None` for the empty buffer shown before a file is picked.
-    pub path: Option<PathBuf>,
-    /// The version after the last reload, while following.
-    seen: clock::Global,
-    /// `fresh` has not been shown yet.
-    news: bool,
-    /// What the last followed change added, highlighted until escape or the next change.
-    fresh: Vec<std::ops::Range<language::Anchor>>,
-    _subscriptions: [Subscription; 2],
-}
-
 pub struct Root {
     project: Entity<Project>,
-    /// Never empty, and `active` is always in bounds.
-    tabs: Vec<Tab>,
-    active: usize,
+    tabs: Tabs,
     /// The directory the file picker searches.
     search_root: PathBuf,
     pub picker: Option<Picker>,
-    /// A file opened from the list of changes, whose hunks have not been shown yet.
-    review: Option<Entity<Buffer>>,
-    /// The change whose old lines were shown by going to it.
-    open_change: Option<(Entity<MultiBuffer>, std::ops::Range<editor::Anchor>)>,
+    changes: changes::Changes,
     /// Set while following changes on disk.
     pub follow: Option<follow::Follow>,
     mouse: mouse::Mouse,
@@ -174,22 +156,14 @@ pub struct Root {
     /// Positions to return to with ctrl-o.
     jumps: Vec<(Entity<Buffer>, language::Anchor)>,
     pub prompt: Option<Prompt>,
-    pub search: Option<search::Search>,
-    /// The selections and search from before `/` or `?`, restored by escape.
-    origin: Option<search::Origin>,
+    pub search: search::Search,
     extensions: Option<extensions::Extensions>,
     pub notice: String,
     /// Shows the errors on the cursor's line in full, until the next key.
     pub explain: bool,
     popup: render::PopupArea,
-    /// Lists the keys that can come next.
-    show_hints: bool,
-    hint_timer: Option<Task<()>>,
-    /// As last saved.
-    session: session::Session,
-    /// Started on a folder instead of a file.
-    whole_session: bool,
-    restoring: bool,
+    hints: hints::Hints,
+    pub session: session::Session,
     window: gpui::AnyWindowHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -240,9 +214,8 @@ impl Render for Root {
                 cx.stop_propagation();
                 this.go_to_change(Direction::Prev, window, cx);
             }))
-            // From here on it is up to whoever pressed the key.
             .capture_action(cx.listener(|this, _: &ToggleSelectedDiffHunks, _, _| {
-                this.open_change = None;
+                this.changes.forget_opened();
             }))
             // It hides all changes if one is open, which must be one that someone opened.
             .capture_action(cx.listener(|this, _: &ToggleAllDiffHunks, _, cx| {
@@ -293,16 +266,8 @@ impl Render for Root {
 }
 
 impl Root {
-    pub fn tab(&self) -> &Tab {
-        &self.tabs[self.active]
-    }
-
-    pub fn is_dirty(&self, cx: &App) -> bool {
-        self.tab().buffer.read(cx).is_dirty()
-    }
-
     fn quit(&mut self, cx: &mut Context<Self>) {
-        match self.tabs.iter().find(|tab| tab.buffer.read(cx).is_dirty()) {
+        match self.tabs.iter().find(|tab| tab.is_dirty(cx)) {
             Some(tab) => {
                 self.notice = format!(
                     "unsaved changes in {} (:q! discards them)",
@@ -322,124 +287,38 @@ impl Root {
         let open = self
             .project
             .update(cx, |project, cx| project.open_local_buffer(&path, cx));
+        self.after(open, cx, move |this, opened, window, cx| {
+            match opened {
+                Ok(buffer) => {
+                    this.remember_position(cx);
+                    this.show(buffer.clone(), Some(path), window, cx);
+                    if review {
+                        this.review(buffer, window, cx);
+                    }
+                }
+                Err(error) => this.notice = format!("cannot open {}: {error:#}", path.display()),
+            }
+            cx.notify();
+        })
+        .detach();
+    }
+
+    /// Runs `then` once `task` is done. A window that is gone by then needs nothing any more.
+    fn after<T: 'static>(
+        &self,
+        task: impl Future<Output = T> + 'static,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Task<()> {
         let window = self.window;
         cx.spawn(async move |this, cx| {
-            let result = open.await;
-            window.update(cx, |_, window, cx| {
-                this.update(cx, |this, cx| {
-                    match result {
-                        Ok(buffer) => {
-                            this.remember_position(cx);
-                            this.show(buffer.clone(), Some(path), window, cx);
-                            if review {
-                                this.review = Some(buffer);
-                                this.show_review(window, cx);
-                            }
-                        }
-                        Err(error) => {
-                            this.notice = format!("cannot open {}: {error:#}", path.display())
-                        }
-                    }
-                    cx.notify();
+            let result = task.await;
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| then(this, result, window, cx))
                 })
-            })?
+                .ok();
         })
-        .detach_and_log_err(cx);
-    }
-
-    /// Diffs load after their file does, so this runs again whenever the editor changes.
-    fn show_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.tab();
-        if self.review.as_ref() != Some(&tab.buffer) {
-            return;
-        }
-        let snapshot = tab.editor.read(cx).buffer().read(cx).snapshot(cx);
-        let Some(hunk) = snapshot.diff_hunks().next() else {
-            return;
-        };
-        let start = language::ToPoint::to_point(&hunk.buffer_range.start, tab.buffer.read(cx));
-        let editor = tab.editor.clone();
-        self.review = None;
-        editor.update(cx, |editor, cx| {
-            editor.expand_all_diff_hunks(&ExpandAllDiffHunks, window, cx);
-            editor.go_to_singleton_buffer_point(start, window, cx);
-        });
-    }
-
-    /// Goes to the next or previous change and shows its old lines, until the next one is shown.
-    fn go_to_change(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_change(cx);
-        let editor = self.tab().editor.clone();
-        self.open_change = editor.update(cx, |editor, cx| {
-            let snapshot = editor.snapshot(window, cx);
-            let from = editor
-                .selections
-                .newest::<language::Point>(&snapshot.display_snapshot);
-            editor.go_to_hunk_before_or_after_position(
-                &snapshot,
-                from.head(),
-                to,
-                true,
-                window,
-                cx,
-            );
-            let at = editor
-                .selections
-                .newest::<language::Point>(&snapshot.display_snapshot);
-            let row = MultiBufferRow(at.head().row);
-            let buffer = editor.buffer().clone();
-            let snapshot = buffer.read(cx).snapshot(cx);
-            let hunk = snapshot
-                .diff_hunks()
-                .find(|hunk| hunk.row_range.start == row)?;
-            let range = hunk.multi_buffer_range;
-            buffer.update(cx, |buffer, cx| {
-                // One that is open already stays open afterwards.
-                (!buffer.single_hunk_is_expanded(range.clone(), cx)).then(|| {
-                    buffer.toggle_single_diff_hunk(range.clone(), cx);
-                })
-            })?;
-            Some((buffer, range))
-        });
-    }
-
-    fn close_change(&mut self, cx: &mut Context<Self>) {
-        if let Some((buffer, range)) = self.open_change.take() {
-            buffer.update(cx, |buffer, cx| {
-                if buffer.single_hunk_is_expanded(range.clone(), cx) {
-                    buffer.toggle_single_diff_hunk(range, cx);
-                }
-            });
-        }
-    }
-
-    fn show(
-        &mut self,
-        buffer: Entity<Buffer>,
-        path: Option<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // The project returns the same buffer for a file that is already open.
-        let existing = self.tabs.iter().position(|tab| tab.buffer == buffer);
-        self.active = existing.unwrap_or_else(|| {
-            let tab = Tab::new(self.project.clone(), buffer, path, window, cx);
-            let current = self.tab();
-            if current.path.is_none() && !self.is_dirty(cx) {
-                self.tabs[self.active] = tab;
-                self.active
-            } else {
-                self.tabs.push(tab);
-                self.tabs.len() - 1
-            }
-        });
-        self.focus_active(window, cx);
-    }
-
-    fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus_handle = gpui::Focusable::focus_handle(&self.tab().editor, cx);
-        window.focus(&focus_handle, cx);
-        cx.notify();
     }
 
     /// Someone has started using the file: never move the cursor for them any more.
@@ -447,7 +326,7 @@ impl Root {
         self.notice.clear();
         self.explain = false;
         self.popup = Default::default();
-        self.review = None;
+        self.changes.stop_review();
         self.stop_follow();
         cx.notify();
     }
@@ -461,84 +340,6 @@ impl Root {
             .min(popup.hidden);
         cx.notify();
         popup.hidden > 0
-    }
-
-    fn cycle(&mut self, forward: bool, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.tabs.len() - 1;
-        self.active = match (forward, self.active) {
-            (true, active) if active < last => active + 1,
-            (true, _) if wrap => 0,
-            (false, active) if active > 0 => active - 1,
-            (false, _) if wrap => last,
-            (_, active) => active,
-        };
-        self.focus_active(window, cx);
-    }
-
-    fn pick_buffer(&mut self, cx: &mut Context<Self>) {
-        let buffers = self
-            .tabs
-            .iter()
-            .map(|tab| {
-                let target = Target::Buffer {
-                    buffer: tab.buffer.clone(),
-                    path: tab.path.clone().unwrap_or_default(),
-                    point: None,
-                };
-                Match::new(tab.label(&self.search_root, cx), target)
-            })
-            .collect();
-        self.picker = Some(Picker::new(Kind::Results, buffers));
-        cx.notify();
-    }
-
-    fn close_buffer(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !force && self.is_dirty(cx) {
-            self.notice = "unsaved changes (:bc! discards them)".into();
-            return;
-        }
-        let project = self.project.clone();
-        let closed = self.tabs.remove(self.active);
-        // Going back must not bring a discarded version of the file to life again.
-        self.jumps.retain(|(buffer, _)| *buffer != closed.buffer);
-        if self.tabs.is_empty() {
-            let buffer = cx.new(|cx| Buffer::local("", cx));
-            self.tabs.push(Tab::new(project, buffer, None, window, cx));
-        }
-        self.active = self.active.min(self.tabs.len() - 1);
-        self.focus_active(window, cx);
-    }
-
-    /// Names for the buffer line: file names, or paths where two files share a name.
-    pub fn tab_labels(&self, cx: &App) -> Vec<String> {
-        let file_name = |tab: &Tab| tab.path.as_ref()?.file_name().map(|name| name.to_owned());
-        self.tabs
-            .iter()
-            .map(|tab| {
-                let name = file_name(tab);
-                let shared = self
-                    .tabs
-                    .iter()
-                    .filter(|other| file_name(other) == name)
-                    .count()
-                    > 1;
-                match name {
-                    Some(name) if !shared => {
-                        format!("{}{}", name.display(), tab.dirty_mark(cx))
-                    }
-                    _ => tab.label(&self.search_root, cx),
-                }
-            })
-            .collect()
-    }
-
-    pub fn active_index(&self) -> usize {
-        self.active
-    }
-
-    /// Rows taken by the buffer line, which only appears when there is a choice of buffers.
-    pub fn bar_rows(&self) -> u16 {
-        u16::from(self.tabs.len() > 1)
     }
 
     /// Saves the active tab, or every changed one, formatting first when Zed's settings say so.
@@ -557,9 +358,9 @@ impl Root {
             .enumerate()
             .filter(|(index, tab)| {
                 if all {
-                    tab.path.is_some() && tab.buffer.read(cx).is_dirty()
+                    tab.path.is_some() && tab.is_dirty(cx)
                 } else {
-                    *index == self.active
+                    *index == self.tabs.active()
                 }
             })
             .map(|(_, tab)| tab)
@@ -636,93 +437,14 @@ impl Root {
                 cx.quit();
             }
             other => match other.parse::<u32>() {
-                Ok(line) => self.tab().editor.clone().update(cx, |editor, cx| {
-                    editor.go_to_singleton_buffer_point(
-                        language::Point::new(line.saturating_sub(1), 0),
-                        window,
-                        cx,
-                    )
-                }),
+                Ok(line) => {
+                    let point = language::Point::new(line.saturating_sub(1), 0);
+                    self.tab().go_to(point, window, cx);
+                }
                 Err(_) => self.notice = format!("not a zedlib command: {other}"),
             },
         }
         cx.notify();
-    }
-}
-
-impl Tab {
-    fn new(
-        project: Entity<Project>,
-        buffer: Entity<Buffer>,
-        path: Option<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Root>,
-    ) -> Self {
-        let editor = cx.new(|cx| {
-            let mut editor = Editor::for_buffer(buffer.clone(), Some(project), window, cx);
-            editor.set_show_gutter(false, cx);
-            editor.disable_scrollbars_and_minimap(window, cx);
-            editor
-        });
-        let language = |buffer: &Entity<Buffer>, cx: &App| Some(buffer.read(cx).language()?.name());
-        if let Some(language) = language(&buffer, cx) {
-            // `Root` may still be under construction here.
-            let root = cx.weak_entity();
-            cx.defer(move |cx| {
-                root.update(cx, |this, cx| this.start_extensions(&language, cx))
-                    .ok();
-            });
-        }
-        Self {
-            _subscriptions: [
-                cx.observe_in(&editor, window, |this, _, window, cx| {
-                    this.show_review(window, cx);
-                    this.expand_followed(window, cx);
-                    this.pending_keys_changed(window, cx);
-                    cx.notify();
-                }),
-                cx.subscribe(&buffer, move |this, buffer, event, cx| {
-                    if matches!(event, BufferEvent::LanguageChanged(_))
-                        && let Some(language) = language(&buffer, cx)
-                    {
-                        this.start_extensions(&language, cx);
-                    }
-                    if matches!(event, BufferEvent::Reloaded) {
-                        this.reloaded(&buffer, cx);
-                    }
-                }),
-            ],
-            editor,
-            seen: buffer.read(cx).version(),
-            news: false,
-            fresh: Vec::new(),
-            buffer,
-            path,
-        }
-    }
-
-    fn dirty_mark(&self, cx: &App) -> &'static str {
-        if self.buffer.read(cx).is_dirty() {
-            " [+]"
-        } else {
-            ""
-        }
-    }
-
-    fn label(&self, root: &Path, cx: &App) -> String {
-        format!("{}{}", self.name(root), self.dirty_mark(cx))
-    }
-
-    pub fn name(&self, root: &Path) -> String {
-        self.path.as_ref().map_or_else(
-            || "[no file]".into(),
-            |path| {
-                path.strip_prefix(root)
-                    .unwrap_or(path)
-                    .display()
-                    .to_string()
-            },
-        )
     }
 }
 
@@ -979,7 +701,7 @@ async fn open(
         (buffer, Some(path))
     };
 
-    let session = session::Session::load(&search_root).unwrap_or_else(|error| {
+    let saved = session::Saved::load(&search_root).unwrap_or_else(|error| {
         notice = format!("saved session ignored: {error:#}");
         Default::default()
     });
@@ -1039,28 +761,22 @@ async fn open(
             ];
             let mut root = Root {
                 project,
-                tabs: vec![tab],
-                active: 0,
+                tabs: Tabs::new(tab),
                 search_root,
                 picker: None,
-                review: None,
-                open_change: None,
+                changes: Default::default(),
                 follow: None,
                 mouse: Default::default(),
                 comments: Vec::new(),
                 jumps: Vec::new(),
                 prompt: None,
-                search: None,
-                origin: None,
+                search: Default::default(),
                 extensions,
                 notice,
                 explain: false,
                 popup: Default::default(),
-                show_hints: false,
-                hint_timer: None,
-                session,
-                whole_session: is_directory,
-                restoring: false,
+                hints: Default::default(),
+                session: session::Session::new(saved, is_directory),
                 window: window.window_handle(),
                 _subscriptions: subscriptions,
             };
@@ -1123,7 +839,7 @@ fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Con
                 }
                 KeyCode::Char(repeat @ ('n' | 'N'))
                     if (normal || mode.is_selecting())
-                        && root.search.is_some()
+                        && root.search.is_set()
                         && !window.has_pending_keystrokes()
                         && !key
                             .modifiers
@@ -1141,11 +857,8 @@ fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Con
                     return;
                 }
                 KeyCode::Esc if normal => {
-                    if let Some(search) = root.search.as_mut() {
-                        search.highlight = false;
-                    }
-                    let active = root.active;
-                    root.tabs[active].fresh.clear();
+                    root.search.hide();
+                    root.tabs.current_mut().news.clear();
                     root.close_change(cx);
                 }
                 _ => {}

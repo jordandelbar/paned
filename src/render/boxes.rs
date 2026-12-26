@@ -98,7 +98,7 @@ pub fn draw_popups(
     }
     let width = canvas.columns.saturating_sub(4).min(MAX_WIDTH);
     let rows = canvas.text_rows.saturating_sub(2).min(MAX_ROWS);
-    if let Some(hints) = root.hints(window, width, rows, cx) {
+    if let Some(hints) = root.hint_box(window, width, rows, cx) {
         // In the corner, from the bottom up.
         let corner = point(canvas.columns, canvas.text_rows);
         draw_popup(canvas, &hints, 0, corner)?;

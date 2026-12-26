@@ -48,8 +48,7 @@ pub struct Marks {
 impl Marks {
     pub fn new(root: &mut Root, view: &View, window: &mut Window, cx: &mut Context<Root>) -> Self {
         let hunks = view.snapshot.buffer_snapshot().diff_hunks();
-        let highlight = root.search.as_ref().is_some_and(|search| search.highlight);
-        let found = if highlight {
+        let found = if root.search.is_shown() {
             visible_matches(&root.matches(cx), view)
         } else {
             Vec::new()

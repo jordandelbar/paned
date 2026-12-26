@@ -22,18 +22,42 @@ const LIMIT: usize = 1000;
 
 type Matches = Rc<Vec<Range<usize>>>;
 
-pub struct Search {
-    pub text: String,
-    query: SearchQuery,
+struct Query {
+    text: String,
+    compiled: SearchQuery,
     backwards: bool,
     /// Escape hides the highlights, while `n` still repeats the search.
-    pub highlight: bool,
+    highlight: bool,
     /// Matches in one version of one buffer.
     cache: Option<(Entity<Buffer>, clock::Global, Matches)>,
 }
 
-/// The selections and search from before the prompt, as typing previews matches.
-pub type Origin = (Vec<Selection<Anchor>>, Option<Search>);
+#[derive(Default)]
+pub struct Search {
+    query: Option<Query>,
+    /// The selections and search from before the prompt, as typing previews matches.
+    origin: Option<(Vec<Selection<Anchor>>, Option<Query>)>,
+}
+
+impl Search {
+    pub fn is_set(&self) -> bool {
+        self.query.is_some()
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        self.query.as_ref().map(|query| query.text.as_str())
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.query.as_ref().is_some_and(|query| query.highlight)
+    }
+
+    pub fn hide(&mut self) {
+        if let Some(query) = self.query.as_mut() {
+            query.highlight = false;
+        }
+    }
+}
 
 fn build(pattern: &str, case_sensitive: bool, one_match_per_line: bool) -> Result<SearchQuery> {
     SearchQuery::regex(
@@ -89,11 +113,11 @@ impl Root {
     // background if typing lags in huge files.
     pub fn matches(&mut self, cx: &App) -> Matches {
         let buffer = self.tab().buffer.clone();
-        let Some(search) = self.search.as_mut() else {
+        let Some(query) = self.search.query.as_mut() else {
             return Rc::default();
         };
         let snapshot = buffer.read(cx).snapshot();
-        if let Some((cached, version, matches)) = &search.cache
+        if let Some((cached, version, matches)) = &query.cache
             && *cached == buffer
             && version == snapshot.version()
         {
@@ -101,19 +125,20 @@ impl Root {
         }
         let found = cx
             .foreground_executor()
-            .block_on(search.query.search(&snapshot, None));
+            .block_on(query.compiled.search(&snapshot, None));
         let matches = Rc::new(found);
-        search.cache = Some((buffer, snapshot.version().clone(), matches.clone()));
+        query.cache = Some((buffer, snapshot.version().clone(), matches.clone()));
         matches
     }
 
     /// How many matches there are, and which one the cursor is on.
     pub fn match_count(&mut self, cx: &App) -> Option<String> {
-        self.search.as_ref().filter(|search| search.highlight)?;
+        if !self.search.is_shown() {
+            return None;
+        }
         let matches = self.matches(cx);
         let tab = self.tab();
-        let head = render::buffer_head(tab.editor.read(cx), cx);
-        let head = tab.buffer.read(cx).point_to_offset(head);
+        let head = tab.buffer.read(cx).point_to_offset(tab.cursor(cx));
         let current = matches.iter().position(|found| found.contains(&head));
         Some(match current {
             Some(index) => format!("match {} of {}", index + 1, matches.len()),
@@ -124,10 +149,10 @@ impl Root {
 
     pub fn set_search(&mut self, text: &str, backwards: bool, case_sensitive: bool) -> bool {
         match build(text, case_sensitive || has_capital(text), false) {
-            Ok(query) => {
-                self.search = Some(Search {
+            Ok(compiled) => {
+                self.search.query = Some(Query {
                     text: text.into(),
-                    query,
+                    compiled,
                     backwards,
                     highlight: true,
                     cache: None,
@@ -147,12 +172,12 @@ impl Root {
     pub fn start_search(&mut self, cx: &App) {
         let editor = self.tab().editor.read(cx);
         let selections = editor.selections.disjoint_anchors().to_vec();
-        self.origin = Some((selections, self.search.take()));
+        self.search.origin = Some((selections, self.search.query.take()));
     }
 
     /// Undoes what previewing a search did to the selections.
     fn restore_selections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((selections, _)) = &self.origin else {
+        let Some((selections, _)) = &self.search.origin else {
             return;
         };
         let selections = selections.clone();
@@ -167,8 +192,8 @@ impl Root {
     /// Returns to the state from before the search prompt opened.
     pub fn restore_origin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.restore_selections(window, cx);
-        if let Some((_, search)) = self.origin.take() {
-            self.search = search;
+        if let Some((_, query)) = self.search.origin.take() {
+            self.search.query = query;
         }
     }
 
@@ -182,7 +207,7 @@ impl Root {
             return;
         };
         self.restore_selections(window, cx);
-        self.search = None;
+        self.search.query = None;
         // Half typed patterns are often invalid, which only matters once Enter is pressed.
         if !text.is_empty() && self.set_search(&text, backwards, false) {
             self.find_next(false, window, cx);
@@ -192,12 +217,12 @@ impl Root {
 
     pub fn find_next(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
         let matches = self.matches(cx);
-        let Some(search) = self.search.as_mut() else {
+        let Some(query) = self.search.query.as_mut() else {
             return;
         };
-        search.highlight = true;
-        let backwards = search.backwards != reverse;
-        let text = search.text.clone();
+        query.highlight = true;
+        let backwards = query.backwards != reverse;
+        let text = query.text.clone();
         cx.notify();
 
         let editor = self.tab().editor.clone();

@@ -11,7 +11,7 @@ Each step is one or more small commits. All suites and reference screens must pa
 - [x] 1. Small types: prompt, vim mode, positions, problem kind
 - [x] 2. Picker: one enum for its kinds, and real fields for its entries
 - [x] 3. Split `render::frame`: first work out what to show, then draw it
-- [ ] 4. Take `Root` apart, one feature at a time
+- [x] 4. Take `Root` apart, one feature at a time
 - [ ] 5. Move files into the target shape
 
 ## 0. Characterization tests
@@ -52,6 +52,11 @@ split, but the code is not modular. These fields only make sense together:
 
 Fix: Extract Class.
 
+Step 4 did this with `Tabs`, `Changes`, `Search`, `Hints` and `Session`, each with private fields
+in the file of its feature. `Root` now has 19 fields. It still holds what many features share: the
+project, the open list, the prompt and the message in the status line. Features are still written
+as methods on `Root`, as they need those.
+
 ### Flags instead of kinds: `Picker` (`src/picker.rs`)
 
 One struct serves eight lists, told apart by `changes`, `problems`, `project_symbols`, or whether
@@ -85,15 +90,16 @@ because list entries were split on them.
 
 - Long Method: `open` (`src/main.rs:928`, 185 lines), `picker_frame` (124), `draw_popup` (121),
   `popup::markdown` (114), `handle_event` (107).
-- Duplicated Code: waiting and then updating the window (about 8 places), names and colors of
+- Duplicated Code: waiting and then updating the window (done, `Root::after`), names and colors of
   errors and warnings (3), the "bad pattern" message (2), box borders in `draw_popup` and
   `draw_symbols`.
 - Data Clumps: `out`, `colors`, `columns`, `text_rows` and `bar_rows` go through the drawing code
   together. Introduce a `Canvas`.
 - Flag Arguments: `save(all, force, quit)`, `set_search`, `search_selection`.
-- Temporary Field: `seen`, `news` and `fresh` are on every tab, only follow mode uses them.
+- Temporary Field: `seen`, `news` and `fresh` are on every tab, only follow mode uses them (done,
+  `follow::News` owns them).
 - Feature Envy: substitute, search and mouse mostly work on the active tab's editor. `Tab` should
-  offer `cursor()`, `go_to()` and so on.
+  offer `cursor()`, `go_to()` and so on (done for these two).
 
 ## Leave alone
 

@@ -634,25 +634,19 @@ impl Root {
         let buffer = self.project.update(cx, |project, cx| {
             project.open_buffer_for_symbol(&symbol, cx)
         });
-        let window = self.window;
-        cx.spawn(async move |this, cx| {
-            let buffer = buffer.await;
-            window.update(cx, |_, window, cx| {
-                this.update(cx, |this, cx| {
-                    match buffer {
-                        Ok(buffer) => {
-                            let text = buffer.read(cx);
-                            let start = text.clip_point_utf16(symbol.range.start, Bias::Left);
-                            let point = text.point_utf16_to_point(start);
-                            this.jump(buffer, path, Some(point), window, cx);
-                        }
-                        Err(error) => this.notice = format!("{error:#}"),
-                    }
-                    cx.notify();
-                })
-            })?
+        self.after(buffer, cx, move |this, buffer, window, cx| {
+            match buffer {
+                Ok(buffer) => {
+                    let text = buffer.read(cx);
+                    let start = text.clip_point_utf16(symbol.range.start, Bias::Left);
+                    let point = text.point_utf16_to_point(start);
+                    this.jump(buffer, path, Some(point), window, cx);
+                }
+                Err(error) => this.notice = format!("{error:#}"),
+            }
+            cx.notify();
         })
-        .detach_and_log_err(cx);
+        .detach();
     }
 
     fn confirm_picker(&mut self, cx: &mut Context<Self>) {
@@ -679,14 +673,11 @@ impl Root {
                 path,
                 point,
             } => {
-                let window = self.window;
                 // The window is already being updated while a key is handled.
-                cx.spawn(async move |this, cx| {
-                    window.update(cx, |_, window, cx| {
-                        this.update(cx, |this, cx| this.jump(buffer, path, point, window, cx))
-                    })?
+                self.after(async {}, cx, move |this, (), window, cx| {
+                    this.jump(buffer, path, point, window, cx);
                 })
-                .detach_and_log_err(cx);
+                .detach();
             }
         }
     }

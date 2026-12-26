@@ -1,0 +1,282 @@
+//! The open files, and the buffer line that lists them.
+
+use std::path::{Path, PathBuf};
+
+use editor::Editor;
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
+use language::{Buffer, BufferEvent, Point};
+use project::Project;
+
+use crate::{
+    Root,
+    follow::News,
+    picker::{Kind, Match, Picker, Target},
+    render,
+};
+
+/// An open file. Tabs stay open so that undo history and unsaved changes survive switching.
+pub struct Tab {
+    pub editor: Entity<Editor>,
+    pub buffer: Entity<Buffer>,
+    /// `None` for the empty buffer shown before a file is picked.
+    pub path: Option<PathBuf>,
+    /// What followed changes brought.
+    pub news: News,
+    _subscriptions: [Subscription; 2],
+}
+
+impl Tab {
+    pub fn new(
+        project: Entity<Project>,
+        buffer: Entity<Buffer>,
+        path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Root>,
+    ) -> Self {
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::for_buffer(buffer.clone(), Some(project), window, cx);
+            editor.set_show_gutter(false, cx);
+            editor.disable_scrollbars_and_minimap(window, cx);
+            editor
+        });
+        let language = |buffer: &Entity<Buffer>, cx: &App| Some(buffer.read(cx).language()?.name());
+        if let Some(language) = language(&buffer, cx) {
+            // `Root` may still be under construction here.
+            let root = cx.weak_entity();
+            cx.defer(move |cx| {
+                root.update(cx, |this, cx| this.start_extensions(&language, cx))
+                    .ok();
+            });
+        }
+        Self {
+            _subscriptions: [
+                cx.observe_in(&editor, window, |this, _, window, cx| {
+                    this.show_review(window, cx);
+                    this.expand_followed(window, cx);
+                    this.pending_keys_changed(window, cx);
+                    cx.notify();
+                }),
+                cx.subscribe(&buffer, move |this, buffer, event, cx| {
+                    if matches!(event, BufferEvent::LanguageChanged(_))
+                        && let Some(language) = language(&buffer, cx)
+                    {
+                        this.start_extensions(&language, cx);
+                    }
+                    if matches!(event, BufferEvent::Reloaded) {
+                        this.reloaded(&buffer, cx);
+                    }
+                }),
+            ],
+            editor,
+            news: News::new(buffer.read(cx)),
+            buffer,
+            path,
+        }
+    }
+
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        self.buffer.read(cx).is_dirty()
+    }
+
+    pub fn dirty_mark(&self, cx: &App) -> &'static str {
+        if self.is_dirty(cx) { " [+]" } else { "" }
+    }
+
+    /// The cursor's position in the file.
+    pub fn cursor(&self, cx: &App) -> Point {
+        render::buffer_head(self.editor.read(cx), cx)
+    }
+
+    pub fn go_to(&self, point: Point, window: &mut Window, cx: &mut App) {
+        self.editor.update(cx, |editor, cx| {
+            editor.go_to_singleton_buffer_point(point, window, cx)
+        });
+    }
+
+    fn label(&self, root: &Path, cx: &App) -> String {
+        format!("{}{}", self.name(root), self.dirty_mark(cx))
+    }
+
+    pub fn name(&self, root: &Path) -> String {
+        self.path.as_ref().map_or_else(
+            || "[no file]".into(),
+            |path| {
+                path.strip_prefix(root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string()
+            },
+        )
+    }
+}
+
+/// Never empty, and one of them is on screen.
+pub struct Tabs {
+    all: Vec<Tab>,
+    active: usize,
+}
+
+impl Tabs {
+    pub fn new(first: Tab) -> Self {
+        Self {
+            all: vec![first],
+            active: 0,
+        }
+    }
+
+    pub fn current(&self) -> &Tab {
+        &self.all[self.active]
+    }
+
+    pub fn current_mut(&mut self) -> &mut Tab {
+        &mut self.all[self.active]
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, Tab> {
+        self.all.iter()
+    }
+
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, Tab> {
+        self.all.iter_mut()
+    }
+
+    pub fn active(&self) -> usize {
+        self.active
+    }
+
+    pub fn activate(&mut self, index: usize) {
+        self.active = index.min(self.all.len() - 1);
+    }
+
+    pub fn has(&self, buffer: &Entity<Buffer>) -> bool {
+        self.all.iter().any(|tab| tab.buffer == *buffer)
+    }
+
+    /// Adds one without showing it.
+    pub fn add(&mut self, tab: Tab) {
+        self.all.push(tab);
+    }
+
+    /// Shows a new one, in place of an empty one.
+    fn open(&mut self, tab: Tab, cx: &App) {
+        let current = self.current();
+        if current.path.is_none() && !current.is_dirty(cx) {
+            self.all[self.active] = tab;
+        } else {
+            self.all.push(tab);
+            self.active = self.all.len() - 1;
+        }
+    }
+
+    fn cycle(&mut self, forward: bool, wrap: bool) {
+        let last = self.all.len() - 1;
+        self.active = match (forward, self.active) {
+            (true, active) if active < last => active + 1,
+            (true, _) if wrap => 0,
+            (false, active) if active > 0 => active - 1,
+            (false, _) if wrap => last,
+            (_, active) => active,
+        };
+    }
+
+    /// Closes the current one. `empty` takes its place if it was the only one.
+    fn close(&mut self, empty: impl FnOnce() -> Tab) -> Tab {
+        let closed = self.all.remove(self.active);
+        if self.all.is_empty() {
+            self.all.push(empty());
+        }
+        self.activate(self.active);
+        closed
+    }
+
+    /// Names for the buffer line: file names, or paths where two files share a name.
+    pub fn labels(&self, root: &Path, cx: &App) -> Vec<String> {
+        let file_name = |tab: &Tab| Some(tab.path.as_ref()?.file_name()?.to_owned());
+        let label = |tab: &Tab| {
+            let name = file_name(tab);
+            let same = self.all.iter().filter(|other| file_name(other) == name);
+            match &name {
+                Some(name) if same.count() == 1 => {
+                    format!("{}{}", name.display(), tab.dirty_mark(cx))
+                }
+                _ => tab.label(root, cx),
+            }
+        };
+        self.all.iter().map(label).collect()
+    }
+}
+
+impl Root {
+    pub fn tab(&self) -> &Tab {
+        self.tabs.current()
+    }
+
+    pub fn show(
+        &mut self,
+        buffer: Entity<Buffer>,
+        path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The project returns the same buffer for a file that is already open.
+        match self.tabs.iter().position(|tab| tab.buffer == buffer) {
+            Some(index) => self.tabs.activate(index),
+            None => {
+                let tab = Tab::new(self.project.clone(), buffer, path, window, cx);
+                self.tabs.open(tab, cx);
+            }
+        }
+        self.focus_active(window, cx);
+    }
+
+    pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus_handle = gpui::Focusable::focus_handle(&self.tab().editor, cx);
+        window.focus(&focus_handle, cx);
+        cx.notify();
+    }
+
+    pub fn cycle(
+        &mut self,
+        forward: bool,
+        wrap: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tabs.cycle(forward, wrap);
+        self.focus_active(window, cx);
+    }
+
+    pub fn pick_buffer(&mut self, cx: &mut Context<Self>) {
+        let entry = |tab: &Tab| {
+            let target = Target::Buffer {
+                buffer: tab.buffer.clone(),
+                path: tab.path.clone().unwrap_or_default(),
+                point: None,
+            };
+            Match::new(tab.label(&self.search_root, cx), target)
+        };
+        let buffers = self.tabs.iter().map(entry).collect();
+        self.picker = Some(Picker::new(Kind::Results, buffers));
+        cx.notify();
+    }
+
+    pub fn close_buffer(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !force && self.tab().is_dirty(cx) {
+            self.notice = "unsaved changes (:bc! discards them)".into();
+            return;
+        }
+        let project = self.project.clone();
+        let closed = self.tabs.close(|| {
+            let buffer = cx.new(|cx| Buffer::local("", cx));
+            Tab::new(project, buffer, None, window, cx)
+        });
+        // Going back must not bring a discarded version of the file to life again.
+        self.jumps.retain(|(buffer, _)| *buffer != closed.buffer);
+        self.focus_active(window, cx);
+    }
+
+    /// Rows taken by the buffer line, which only appears when there is a choice of buffers.
+    pub fn bar_rows(&self) -> u16 {
+        u16::from(self.tabs.all.len() > 1)
+    }
+}

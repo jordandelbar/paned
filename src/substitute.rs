@@ -159,9 +159,9 @@ impl Root {
     pub fn substitute(&mut self, substitute: Substitute, cx: &mut Context<Self>) -> Result<()> {
         let mut pattern = substitute.pattern.clone();
         if pattern.is_empty()
-            && let Some(search) = &self.search
+            && let Some(text) = self.search.text()
         {
-            pattern = search.text.clone();
+            pattern = text.to_string();
         }
         if pattern.is_empty() {
             bail!("nothing to replace: no pattern and no earlier search");

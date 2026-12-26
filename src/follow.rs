@@ -3,7 +3,7 @@
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use editor::actions::ExpandAllDiffHunks;
-use gpui::{App, Context, Entity, Task, TaskExt as _, Window};
+use gpui::{App, Context, Entity, Task, Window};
 use language::{Buffer, ToOffset as _, ToPoint as _};
 use project::{PathChange, UpdatedEntriesSet, WorktreeId};
 
@@ -24,12 +24,53 @@ pub struct Follow {
     shown: Vec<Range<language::Anchor>>,
 }
 
+/// What changes on disk brought to an open file.
+pub struct News {
+    /// The version after the last reload.
+    seen: clock::Global,
+    /// `added` has not been shown yet.
+    unread: bool,
+    /// What the last change added, highlighted until escape or the next change.
+    added: Vec<Range<language::Anchor>>,
+}
+
+impl News {
+    pub fn new(buffer: &Buffer) -> Self {
+        Self {
+            seen: buffer.version(),
+            unread: false,
+            added: Vec::new(),
+        }
+    }
+
+    /// Only what changes from here on is news.
+    fn restart(&mut self, buffer: &Buffer) {
+        self.seen = buffer.version();
+        self.unread = false;
+    }
+
+    fn reloaded(&mut self, buffer: &Buffer) {
+        let added = buffer
+            .edits_since::<usize>(&self.seen)
+            .map(|edit| buffer.anchor_after(edit.new.start)..buffer.anchor_before(edit.new.end))
+            .collect::<Vec<_>>();
+        self.seen = buffer.version();
+        if !added.is_empty() {
+            self.added = added;
+            self.unread = true;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.added.clear();
+    }
+}
+
 impl Root {
     pub fn start_follow(&mut self, cx: &mut Context<Self>) {
         self.remember_position(cx);
-        for tab in &mut self.tabs {
-            tab.seen = tab.buffer.read(cx).version();
-            tab.news = false;
+        for tab in self.tabs.iter_mut() {
+            tab.news.restart(tab.buffer.read(cx));
         }
         self.follow = Some(Follow::default());
         self.notice = "waiting for changes, any key stops".into();
@@ -46,7 +87,8 @@ impl Root {
     pub fn fresh(&self, cx: &App) -> Vec<Range<usize>> {
         let tab = self.tab();
         let buffer = tab.buffer.read(cx);
-        tab.fresh
+        tab.news
+            .added
             .iter()
             .map(|range| range.start.to_offset(buffer)..range.end.to_offset(buffer))
             .filter(|range| !range.is_empty())
@@ -85,22 +127,12 @@ impl Root {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.buffer == *buffer) else {
             return;
         };
-        let buffer = buffer.read(cx);
-        let fresh = buffer
-            .edits_since::<usize>(&tab.seen)
-            .map(|edit| buffer.anchor_after(edit.new.start)..buffer.anchor_before(edit.new.end))
-            .collect::<Vec<_>>();
-        tab.seen = buffer.version();
-        if !fresh.is_empty() {
-            tab.fresh = fresh;
-            tab.news = true;
-        }
+        tab.news.reloaded(buffer.read(cx));
         let path = tab.path.clone();
         self.files_changed(path.into_iter().collect(), cx);
     }
 
     pub fn files_changed(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let window = self.window;
         let Some(follow) = self.follow.as_mut() else {
             return;
         };
@@ -112,14 +144,13 @@ impl Root {
         if follow.changed.is_empty() || follow.timer.is_some() {
             return;
         }
-        follow.timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(DELAY).await;
-            window
-                .update(cx, |_, window, cx| {
-                    this.update(cx, |this, cx| this.follow_latest(window, cx))
-                })
-                .ok();
-        }));
+        let delay = cx.background_executor().timer(DELAY);
+        let timer = self.after(delay, cx, |this, (), window, cx| {
+            this.follow_latest(window, cx);
+        });
+        if let Some(follow) = self.follow.as_mut() {
+            follow.timer = Some(timer);
+        }
     }
 
     fn follow_latest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -145,12 +176,11 @@ impl Root {
             return;
         };
 
-        let open = |tab: &crate::Tab| tab.path.as_ref() == Some(&path);
-        let Some(index) = self.tabs.iter().position(open) else {
+        let mut tabs = self.tabs.iter_mut().enumerate();
+        let Some((index, tab)) = tabs.find(|(_, tab)| tab.path.as_ref() == Some(&path)) else {
             self.follow_into(path, cx);
             return;
         };
-        let tab = &mut self.tabs[index];
         let buffer = tab.buffer.read(cx);
         if buffer.has_conflict() {
             let name = tab.name(&self.search_root);
@@ -158,14 +188,14 @@ impl Root {
             return;
         }
         // Without news the file is still being reloaded, which reports a change again.
-        if !std::mem::take(&mut tab.news) {
+        if !std::mem::take(&mut tab.news.unread) {
             return;
         }
-        let Some(first) = tab.fresh.first() else {
+        let Some(first) = tab.news.added.first() else {
             return;
         };
         let target = (tab.buffer.clone(), Some(first.start));
-        self.active = index;
+        self.tabs.activate(index);
         self.focus_active(window, cx);
         self.follow_target(target, window, cx);
     }
@@ -174,23 +204,17 @@ impl Root {
         let open = self
             .project
             .update(cx, |project, cx| project.open_local_buffer(&path, cx));
-        let window = self.window;
-        cx.spawn(async move |this, cx| {
-            // Images and other files that are not text cannot be shown.
-            let Ok(buffer) = open.await else {
-                return anyhow::Ok(());
-            };
-            window.update(cx, |_, window, cx| {
-                this.update(cx, |this, cx| {
-                    // A key may have been pressed while the file was loading.
-                    if this.follow.is_some() {
-                        this.show(buffer.clone(), Some(path), window, cx);
-                        this.follow_target((buffer, None), window, cx);
-                    }
-                })
-            })?
+        self.after(open, cx, |this, opened, window, cx| {
+            // Images and other files that are not text cannot be shown. A key may have been pressed
+            // while the file was loading.
+            if let Ok(buffer) = opened
+                && this.follow.is_some()
+            {
+                this.show(buffer.clone(), Some(path), window, cx);
+                this.follow_target((buffer, None), window, cx);
+            }
         })
-        .detach_and_log_err(cx);
+        .detach();
     }
 
     fn follow_target(
@@ -206,9 +230,7 @@ impl Root {
         }
         self.notice.clear();
         if let Some(point) = point {
-            self.tab().editor.clone().update(cx, |editor, cx| {
-                editor.go_to_singleton_buffer_point(point, window, cx)
-            });
+            self.tab().go_to(point, window, cx);
         }
         self.expand_followed(window, cx);
     }

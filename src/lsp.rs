@@ -15,10 +15,7 @@ use editor::{
     display_map::BlockProperties,
     set_diagnostic_renderer,
 };
-use gpui::{
-    App, AppContext as _, Context, Entity, Hsla, SharedString, Task, TaskExt as _, WeakEntity,
-    Window,
-};
+use gpui::{App, AppContext as _, Context, Entity, Hsla, SharedString, Task, WeakEntity, Window};
 use language::{
     Buffer, BufferId, DiagnosticEntryRef, DiagnosticSeverity, LanguageRegistry, Point, ToPoint as _,
 };
@@ -32,7 +29,6 @@ use crate::{
     picker::{Kind, Match, Picker, Target},
     popup::{self, Line, Look, Popup, with_code, wrap},
     prompt::{Prompt, PromptKind},
-    render,
 };
 
 pub enum Goto {
@@ -57,10 +53,7 @@ impl Root {
     /// The active buffer and the cursor's position in it.
     fn cursor(&self, cx: &gpui::App) -> (Entity<Buffer>, Point) {
         let tab = self.tab();
-        (
-            tab.buffer.clone(),
-            render::buffer_head(tab.editor.read(cx), cx),
-        )
+        (tab.buffer.clone(), tab.cursor(cx))
     }
 
     pub fn go_to(&mut self, kind: Goto, cx: &mut Context<Self>) {
@@ -80,20 +73,14 @@ impl Root {
             };
             cx.background_spawn(async move { targets(links.await) })
         });
-        let window = self.window;
-        cx.spawn(async move |this, cx| {
-            let locations = locations.await;
-            window.update(cx, |_, window, cx| {
-                this.update(cx, |this, cx| {
-                    match locations {
-                        Ok(locations) => this.show_locations(locations, window, cx),
-                        Err(error) => this.notice = format!("{error:#}"),
-                    }
-                    cx.notify();
-                })
-            })?
+        self.after(locations, cx, |this, locations, window, cx| {
+            match locations {
+                Ok(locations) => this.show_locations(locations, window, cx),
+                Err(error) => this.notice = format!("{error:#}"),
+            }
+            cx.notify();
         })
-        .detach_and_log_err(cx);
+        .detach();
     }
 
     /// For example `src/main.rs:12`.
@@ -167,9 +154,7 @@ impl Root {
         self.remember_position(cx);
         self.show(buffer, Some(path), window, cx);
         if let Some(point) = point {
-            self.tab().editor.clone().update(cx, |editor, cx| {
-                editor.go_to_singleton_buffer_point(point, window, cx)
-            });
+            self.tab().go_to(point, window, cx);
         }
     }
 
@@ -188,9 +173,7 @@ impl Root {
         let point = anchor.to_point(buffer.read(cx));
         let path = path_of(&buffer, cx);
         self.show(buffer, path, window, cx);
-        self.tab().editor.clone().update(cx, |editor, cx| {
-            editor.go_to_singleton_buffer_point(point, window, cx)
-        });
+        self.tab().go_to(point, window, cx);
         cx.notify();
     }
 
@@ -237,34 +220,28 @@ impl Root {
 
     /// Opens every file an edit touched, so that its changes can be seen, undone and saved.
     fn apply(&mut self, edit: Task<Result<ProjectTransaction>>, cx: &mut Context<Self>) {
-        let window = self.window;
-        cx.spawn(async move |this, cx| {
-            let edit = edit.await;
-            window.update(cx, |_, window, cx| {
-                this.update(cx, |this, cx| {
-                    match edit {
-                        Ok(transaction) => {
-                            let changed = transaction.0.len();
-                            for buffer in transaction.0.into_keys() {
-                                if !this.tabs.iter().any(|tab| tab.buffer == buffer) {
-                                    let path = path_of(&buffer, cx);
-                                    let project = this.project.clone();
-                                    this.tabs.push(Tab::new(project, buffer, path, window, cx));
-                                }
-                            }
-                            this.notice = match changed {
-                                0 => "no changes".into(),
-                                1 => "changed 1 file".into(),
-                                _ => format!("changed {changed} files (:wa saves them all)"),
-                            };
+        self.after(edit, cx, |this, edit, window, cx| {
+            match edit {
+                Ok(transaction) => {
+                    let changed = transaction.0.len();
+                    for buffer in transaction.0.into_keys() {
+                        if !this.tabs.has(&buffer) {
+                            let path = path_of(&buffer, cx);
+                            let project = this.project.clone();
+                            this.tabs.add(Tab::new(project, buffer, path, window, cx));
                         }
-                        Err(error) => this.notice = format!("{error:#}"),
                     }
-                    cx.notify();
-                })
-            })?
+                    this.notice = match changed {
+                        0 => "no changes".into(),
+                        1 => "changed 1 file".into(),
+                        _ => format!("changed {changed} files (:wa saves them all)"),
+                    };
+                }
+                Err(error) => this.notice = format!("{error:#}"),
+            }
+            cx.notify();
         })
-        .detach_and_log_err(cx);
+        .detach();
     }
 
     /// The first error or warning on each line that has one.
@@ -300,9 +277,7 @@ impl Root {
             return;
         };
         self.explain = true;
-        self.tab().editor.clone().update(cx, |editor, cx| {
-            editor.go_to_singleton_buffer_point(point, window, cx)
-        });
+        self.tab().go_to(point, window, cx);
     }
 
     pub fn show_problem(&mut self, window: &mut Window, cx: &mut Context<Self>) {

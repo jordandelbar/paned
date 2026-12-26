@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, Context, KeyBindingContextPredicate, KeybindingKeystroke, Window};
+use gpui::{App, Context, KeyBindingContextPredicate, KeybindingKeystroke, Task, Window};
 use theme::ActiveTheme as _;
 use unicode_width::UnicodeWidthStr as _;
 
@@ -16,6 +16,12 @@ use crate::{
 const DELAY: Duration = Duration::from_millis(700);
 const GAP: usize = 3;
 
+#[derive(Default)]
+pub struct Hints {
+    shown: bool,
+    timer: Option<Task<()>>,
+}
+
 impl Root {
     /// Whether more keys are expected, either by gpui or by a Helix command such as `]`.
     fn expects_keys(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -26,33 +32,25 @@ impl Root {
 
     pub fn pending_keys_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.expects_keys(window, cx) {
-            self.hint_timer = None;
-            if std::mem::take(&mut self.show_hints) {
+            self.hints.timer = None;
+            if std::mem::take(&mut self.hints.shown) {
                 cx.notify();
             }
             return;
         }
-        if self.show_hints {
+        if self.hints.shown {
             self.keep_pending(window, cx);
             return;
         }
-        if self.hint_timer.is_some() {
+        if self.hints.timer.is_some() {
             return;
         }
-        let window = self.window;
-        self.hint_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(DELAY).await;
-            window
-                .update(cx, |_, window, cx| {
-                    this.update(cx, |this, cx| {
-                        if this.expects_keys(window, cx) {
-                            this.show_hints = true;
-                            this.keep_pending(window, cx);
-                        }
-                    })
-                    .ok();
-                })
-                .ok();
+        let delay = cx.background_executor().timer(DELAY);
+        self.hints.timer = Some(self.after(delay, cx, |this, (), window, cx| {
+            if this.expects_keys(window, cx) {
+                this.hints.shown = true;
+                this.keep_pending(window, cx);
+            }
         }));
     }
 
@@ -62,8 +60,14 @@ impl Root {
         cx.notify();
     }
 
-    pub fn hints(&self, window: &Window, columns: usize, rows: usize, cx: &App) -> Option<Popup> {
-        if !self.show_hints {
+    pub fn hint_box(
+        &self,
+        window: &Window,
+        columns: usize,
+        rows: usize,
+        cx: &App,
+    ) -> Option<Popup> {
+        if !self.hints.shown {
             return None;
         }
         let typed = window.pending_input_keystrokes().unwrap_or_default();

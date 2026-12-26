@@ -76,10 +76,11 @@ fn draw_editor(
     }
 
     if canvas.bar_rows > 0 {
-        draw_buffer_line(canvas, &root.tab_labels(cx), root.active_index())?;
+        let labels = root.tabs.labels(&root.search_root, cx);
+        draw_buffer_line(canvas, &labels, root.tabs.active())?;
     }
     let empty = root.tab().path.is_none() && view.snapshot.buffer_snapshot().is_empty();
-    let drawn = if empty && view.mode != Mode::Insert && !root.restoring {
+    let drawn = if empty && view.mode != Mode::Insert && !root.session.is_restoring() {
         welcome::draw_welcome(canvas, &root.search_root)?;
         Drawn::default()
     } else {

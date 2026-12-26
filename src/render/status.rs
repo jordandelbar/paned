@@ -79,7 +79,7 @@ fn message(
         return format!(" {mode} | {problem}");
     }
     let name = root.tab().name(&root.search_root);
-    let dirty = if root.is_dirty(cx) { " [+]" } else { "" };
+    let dirty = root.tab().dirty_mark(cx);
     let (row, column) = (view.position.row + 1, view.position.column + 1);
     let mut line = format!(" {mode} | {name}{dirty} | {row}:{column}");
     for part in [root.match_count(cx), root.server_progress(cx)] {
