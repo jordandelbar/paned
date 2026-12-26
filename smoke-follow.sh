@@ -10,7 +10,7 @@ work=$(mktemp -d)
 session=zedlib-follow-$$
 tmux_() { tmux -L "$session" "$@"; }
 trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
-export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data"
+export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data" XDG_STATE_HOME="$work/.data/state"
 mkdir -p "$XDG_CONFIG_HOME/zed" "$XDG_DATA_HOME" "$work/src" "$work/many"
 echo '{ "helix_mode": true }' >"$XDG_CONFIG_HOME/zed/settings.json"
 printf '.config\n.data\nignored\n' >"$work/.gitignore"
@@ -37,7 +37,7 @@ unchanged() {
   echo "ok: $1"
 }
 tmux_ -f /dev/null new-session -d -x 80 -y 20 -c "$work" "$binary a.txt 2>'$work/.data/err'; cat '$work/.data/err'; sleep 60"
-expect 'HELIX_NORMAL | a.txt' 'opens'
+expect 'NORMAL | a.txt' 'opens'
 sleep 1
 keys Space; sleep 2.5; keys F
 expect 'FOLLOWING | waiting for changes' 'space F starts following, however slowly it is typed'
@@ -49,9 +49,9 @@ expect 'FOLLOWING | a.txt | 90:1' 'with the cursor on it'
 sed -i 's/^line 30$/second edit/' "$work/a.txt"
 expect 'second edit' 'an edit further up is found too'
 expect '    line 30' 'with its old line'
-expect '30:1 | 2 hunks' 'and the cursor'
+expect '| 30:1' 'and the cursor'
 sed -i 's/^line 150$/third edit/; /^line 151$/d' "$work/a.txt"
-expect '150:1 | 3 hunks' 'the newest edit wins over older ones'
+expect '| 150:1' 'the newest edit wins over older ones'
 expect '    line 151' 'and removed lines show'
 
 sed 's/^other 77$/renamed over/' "$work/src/b.txt" >"$work/src/b.txt.tmp.1"
@@ -69,7 +69,7 @@ printf 'fresh one\nfresh two\n' >"$work/src/new.txt"
 expect 'FOLLOWING | src/new.txt' 'opens a new file'
 expect 'fresh two' 'and shows its text'
 echo 'fresh three' >>"$work/src/new.txt"
-expect '| 3:1 |' 'and goes to what is added later'
+expect '| 3:1' 'and goes to what is added later'
 
 mkdir "$work/ignored"
 unchanged 'ignored files are left alone' cp "$work/a.txt" "$work/ignored/c.txt"
@@ -81,7 +81,7 @@ sed -i 's/^line 5$/after the burst/' "$work/a.txt"
 expect 'after the burst' 'following goes on afterwards'
 
 keys k
-expect 'HELIX_NORMAL | stopped following' 'a key stops it'
+expect 'NORMAL | stopped following' 'a key stops it'
 line() { screen -e | grep 'burst'; }
 highlighted=$(line)
 keys Escape; sleep 0.8

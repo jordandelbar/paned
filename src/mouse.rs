@@ -58,6 +58,16 @@ impl Root {
     pub fn mouse_event(&mut self, event: MouseEvent, window: &mut Window, cx: &mut Context<Self>) {
         let rows = window_rows(window);
         let bar_rows = self.bar_rows();
+        let in_popup = self.popup.columns.contains(&usize::from(event.column))
+            && self.popup.rows.contains(&usize::from(event.row));
+        let wheel = match event.kind {
+            MouseEventKind::ScrollUp => -SCROLL_ROWS as isize,
+            MouseEventKind::ScrollDown => SCROLL_ROWS as isize,
+            _ => 0,
+        };
+        if wheel != 0 && in_popup && self.picker.is_none() && self.scroll_popup(wheel, cx) {
+            return;
+        }
         match event.kind {
             MouseEventKind::ScrollUp => self.scroll((0., -SCROLL_ROWS), window, cx),
             MouseEventKind::ScrollDown => self.scroll((0., SCROLL_ROWS), window, cx),
@@ -72,7 +82,8 @@ impl Root {
                 self.interrupt(cx);
                 let clicks = self.mouse.clicks((event.column, event.row));
                 if self.picker.is_some() {
-                    self.picker_click(event.row, bar_rows + rows + 1, cx);
+                    let at = (event.column, event.row);
+                    self.picker_click(at, bar_rows + rows + 1, window, cx);
                 } else if event.row < bar_rows {
                     let columns = (window.viewport_size().width / px(CELL_WIDTH)).round() as usize;
                     let labels = self.tab_labels(cx);

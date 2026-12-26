@@ -14,7 +14,7 @@ use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
 use language::{Buffer, DiagnosticSeverity, Point, ToPoint as _};
 use serde_json::Value;
 
-use crate::{Root, picker, render};
+use crate::{Root, picker, render, session::SavedComment};
 
 /// Longer selections are only named, as the agent can read the file.
 const MAX_LINES: u32 = 12;
@@ -64,6 +64,17 @@ impl Comment {
         }
         text + "\nComment: " + &self.text
     }
+}
+
+fn line_text(buffer: &Buffer, row: u32) -> String {
+    let line = Point::new(row, 0)..Point::new(row, buffer.line_len(row));
+    buffer.text_for_range(line).collect()
+}
+
+fn comment_range(buffer: &Buffer, rows: Range<u32>) -> Range<language::Anchor> {
+    let last = rows.end - 1;
+    let end = Point::new(last, buffer.line_len(last));
+    buffer.anchor_after(Point::new(rows.start, 0))..buffer.anchor_before(end)
 }
 
 #[derive(Clone)]
@@ -122,7 +133,7 @@ fn find_agents(own: &str) -> Result<(Vec<Agent>, bool)> {
 
 impl Root {
     /// The active file's lines that a comment typed now is about.
-    fn commented_rows(&self, cx: &mut Context<Self>) -> Range<u32> {
+    pub fn commented_rows(&self, cx: &mut Context<Self>) -> Range<u32> {
         self.tab().editor.clone().update(cx, |editor, cx| {
             let (start, end) = render::buffer_selection(editor, cx);
             // Selecting a whole line ends at the start of the next one.
@@ -168,11 +179,8 @@ impl Root {
                     return;
                 };
                 let buffer = tab.buffer.read(cx);
-                let last = rows.end - 1;
-                let end = Point::new(last, buffer.line_len(last));
                 self.comments.push(Comment {
-                    range: buffer.anchor_after(Point::new(rows.start, 0))
-                        ..buffer.anchor_before(end),
+                    range: comment_range(buffer, rows),
                     buffer: tab.buffer.clone(),
                     path,
                     text,
@@ -192,6 +200,43 @@ impl Root {
             .filter(|comment| comment.buffer == self.tab().buffer)
             .map(|comment| (comment.rows(cx), format!("💬 {}", comment.text)))
             .collect()
+    }
+
+    pub fn saved_comments(&self, cx: &App) -> Vec<SavedComment> {
+        let saved = self.comments.iter().map(|comment| {
+            let rows = comment.rows(cx);
+            SavedComment {
+                path: comment.path.clone(),
+                first_row: rows.start,
+                last_row: rows.end - 1,
+                line: line_text(comment.buffer.read(cx), rows.start),
+                text: comment.text.clone(),
+            }
+        });
+        saved.collect()
+    }
+
+    pub fn restore_comment(&mut self, saved: &SavedComment, buffer: Entity<Buffer>, cx: &App) {
+        let text = buffer.read(cx);
+        let last_row = text.max_point().row;
+        // The file may have changed since, so follow the line if it has moved.
+        let row = (0..=last_row)
+            .filter(|row| line_text(text, *row) == saved.line)
+            .min_by_key(|row| row.abs_diff(saved.first_row))
+            .unwrap_or(saved.first_row)
+            .min(last_row);
+        let end = (row + saved.last_row.saturating_sub(saved.first_row)).min(last_row);
+        let range = comment_range(text, row..end + 1);
+        self.comments.push(Comment {
+            buffer,
+            path: saved.path.clone(),
+            range,
+            text: saved.text.clone(),
+        });
+    }
+
+    pub fn unsent_comments(&self) -> usize {
+        self.comments.len()
     }
 
     pub fn send_comments(&mut self, cx: &mut Context<Self>) {

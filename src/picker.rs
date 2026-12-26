@@ -1,6 +1,8 @@
 //! The fuzzy file picker, using the same matcher and file index as Zed's file finder.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
     path::PathBuf,
     sync::{
         Arc,
@@ -10,12 +12,21 @@ use std::{
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gpui::{App, Context, Entity, Task, TaskExt as _, Window};
-use language::{Buffer, Point};
-use project::{Candidates, PathMatchCandidateSet, git_store::StatusEntry};
+use language::{Buffer, DiagnosticSeverity, Point, ToPoint as _};
+use project::{
+    Candidates, PathMatchCandidateSet, git_store::StatusEntry,
+    lsp_store::rust_analyzer_ext::run_flycheck,
+};
 
 use git::status::StageStatus;
 
-use crate::Root;
+use theme::ActiveTheme as _;
+
+use crate::{
+    Root, lsp,
+    popup::{self, Look},
+    render,
+};
 
 const LIMIT: usize = 100;
 
@@ -28,6 +39,11 @@ pub struct Match {
     pub path: PathBuf,
     /// Set for buffers that are already loaded, with the position to go to if there is one.
     pub location: Option<(Entity<Buffer>, Option<Point>)>,
+}
+
+pub struct Symbol {
+    pub text: popup::Text,
+    pub rows: Range<u32>,
 }
 
 #[derive(Default)]
@@ -45,6 +61,16 @@ pub struct Picker {
     pub stream: Option<Task<()>>,
     /// Lists files with uncommitted changes, kept up to date while open.
     pub changes: bool,
+    /// Lists errors and warnings, kept up to date while open.
+    pub problems: bool,
+    /// The active file's symbols, by position. These are listed over the code, not in its place.
+    pub symbols: BTreeMap<Point, Symbol>,
+    /// The symbol that the code was last scrolled to.
+    pub previewed: Option<Point>,
+    /// Where the code was before.
+    origin: Option<gpui::Point<f64>>,
+    /// Where the list of symbols was last drawn.
+    pub area: render::PopupArea,
     /// Set when choosing the agent that gets the comments.
     pub agents: Vec<crate::comments::Agent>,
     /// The project search stopped early.
@@ -69,11 +95,22 @@ impl Picker {
         (self.selected + 1).saturating_sub(list_rows)
     }
 
+    /// The selected symbol and its position.
+    pub fn symbol(&self) -> Option<(Point, &Symbol)> {
+        let (_, point) = self.matches.get(self.selected)?.location.as_ref()?;
+        let point = (*point)?;
+        Some((point, self.symbols.get(&point)?))
+    }
+
     pub fn count(&self) -> String {
         let kind = if self.changes {
             "changed files"
+        } else if self.problems {
+            "errors and warnings"
         } else if !self.agents.is_empty() {
             "agents, choose who gets the comments"
+        } else if !self.symbols.is_empty() {
+            "symbols"
         } else if self.locations.is_some() {
             "results"
         } else {
@@ -142,6 +179,141 @@ impl Root {
         picker.changes = true;
         self.picker = Some(picker);
         self.refresh_picker(cx);
+    }
+
+    /// Lists the functions, types and so on in the active file, starting at the cursor's.
+    pub fn pick_symbol(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let row = lsp::cursor_row(self, cx);
+        let tab = self.tab();
+        let buffer = tab.buffer.read(cx).snapshot();
+        let path = tab.path.clone().unwrap_or_default();
+        let mut texts = BTreeMap::new();
+        let symbols = buffer
+            .outline(Some(cx.theme().syntax()))
+            .items
+            .iter()
+            .map(|item| {
+                let point = item.selection_range.start.to_point(&buffer);
+                let start = item.range.start.to_point(&buffer).row;
+                let end = item.range.end.to_point(&buffer).row;
+                let mut text = popup::text(&"  ".repeat(item.depth), Look::default());
+                text.extend(item.text.char_indices().map(|(at, character)| {
+                    let mut styles = item.highlight_ranges.iter();
+                    let style = styles.find(|(range, _)| range.contains(&at));
+                    let look = style.map_or_else(Look::default, |(_, style)| (*style).into());
+                    (character, look)
+                }));
+                let symbol = Symbol {
+                    text,
+                    rows: start..end + 1,
+                };
+                texts.insert(point, symbol);
+                Match {
+                    name: item.text.to_string(),
+                    positions: Vec::new(),
+                    path: path.clone(),
+                    location: Some((tab.buffer.clone(), Some(point))),
+                }
+            })
+            .collect::<Vec<_>>();
+        if symbols.is_empty() {
+            self.notice = "no symbols in this file".into();
+            return;
+        }
+        let before = |found: &Match| {
+            let point = found.location.as_ref().and_then(|(_, point)| *point);
+            point.is_some_and(|point| point.row <= row)
+        };
+        let selected = symbols.iter().rposition(before).unwrap_or(0);
+        let mut picker = Picker::locations(symbols);
+        picker.symbols = texts;
+        picker.origin = Some(
+            tab.editor
+                .clone()
+                .update(cx, |editor, cx| editor.scroll_position(cx)),
+        );
+        picker.selected = selected;
+        self.picker = Some(picker);
+    }
+
+    pub fn pick_problem(&mut self, cx: &mut Context<Self>) {
+        let mut picker = Picker::locations(Vec::new());
+        picker.problems = true;
+        self.picker = Some(picker);
+        self.list_problems(cx);
+        // rust-analyzer only checks other files on a save, and an agent does not save in here.
+        run_flycheck(self.project.clone(), None, cx).detach_and_log_err(cx);
+    }
+
+    /// Fills the list of errors and warnings, if it is open.
+    pub fn list_problems(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if !self.picker.as_ref().is_some_and(|picker| picker.problems) {
+            return;
+        }
+        let paths = self
+            .project
+            .read(cx)
+            .diagnostic_summaries(false, cx)
+            .filter(|(_, _, summary)| summary.error_count + summary.warning_count > 0)
+            .map(|(path, _, _)| path)
+            .collect::<BTreeSet<_>>();
+        let limited = paths.len() > LIMIT;
+        // Only an open file knows where its problems are.
+        let buffers = self.project.update(cx, |project, cx| {
+            let open = |path| project.open_buffer(path, cx);
+            paths.into_iter().take(LIMIT).map(open).collect::<Vec<_>>()
+        });
+        let listing = cx.spawn(async move |this, cx| {
+            let buffers = futures::future::join_all(buffers).await;
+            this.update(cx, |this, cx| {
+                let mut found = buffers
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|buffer| this.problems(buffer, cx))
+                    .collect::<Vec<_>>();
+                // Errors first. Files are already in order, and lines within them.
+                found.sort_by_key(|(severity, _)| *severity);
+                let mut found = found
+                    .into_iter()
+                    .map(|(_, found)| found)
+                    .collect::<Vec<_>>();
+                // cargo and rust-analyzer can both report the same one.
+                found.dedup_by(|a, b| a.name == b.name);
+                if let Some(picker) = this.picker.as_mut().filter(|picker| picker.problems) {
+                    picker.locations = Some(found);
+                    picker.limited = limited;
+                    picker.stream = None;
+                    this.refresh_picker(cx);
+                }
+            })
+            .ok();
+        });
+        if let Some(picker) = self.picker.as_mut() {
+            picker.stream = Some(listing);
+        }
+    }
+
+    fn problems(&self, buffer: Entity<Buffer>, cx: &App) -> Vec<(DiagnosticSeverity, Match)> {
+        let snapshot = buffer.read(cx).snapshot();
+        let entries = snapshot
+            .diagnostics_in_range::<_, Point>(Point::zero()..snapshot.max_point(), false)
+            .filter(|entry| entry.diagnostic.is_primary)
+            .collect::<Vec<_>>();
+        entries
+            .iter()
+            .filter(|entry| !lsp::is_repeat(entry, &entries))
+            .filter_map(|entry| {
+                let severity = entry.diagnostic.severity;
+                let kind = lsp::problem_kind(severity)?;
+                let mut found = self.location(buffer.clone(), entry.range.start, cx)?;
+                let place = found.name.split("  ").next()?;
+                let message = entry.diagnostic.message.as_str().lines().next()?;
+                found.name = format!("{place}  {kind}: {message}");
+                Some((severity, found))
+            })
+            .collect()
     }
 
     fn changed_files(&self, cx: &App) -> Vec<Match> {
@@ -281,6 +453,7 @@ impl Root {
         if let Some(chosen) = picker.matches.get(picker.selected) {
             let Match { path, location, .. } = chosen.clone();
             let review = picker.changes;
+            self.explain = picker.problems;
             let agents = std::mem::take(&mut picker.agents);
             self.picker = None;
             if !agents.is_empty() {
@@ -303,7 +476,38 @@ impl Root {
         }
     }
 
-    pub fn picker_click(&mut self, row: u16, rows: u16, cx: &mut Context<Self>) {
+    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let origin = self.picker.take().and_then(|picker| picker.origin);
+        if let Some(origin) = origin {
+            self.tab().editor.clone().update(cx, |editor, cx| {
+                editor.set_scroll_position(origin, window, cx);
+            });
+        }
+    }
+
+    pub fn picker_click(
+        &mut self,
+        (column, row): (u16, u16),
+        rows: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(picker) = self
+            .picker
+            .as_mut()
+            .filter(|picker| !picker.symbols.is_empty())
+        {
+            let (area, row) = (&picker.area, usize::from(row));
+            if !area.columns.contains(&usize::from(column)) || !area.rows.contains(&row) {
+                self.close_picker(window, cx);
+            } else if let Some(row) = row.checked_sub(area.rows.start + render::SYMBOL_LIST_TOP)
+                && row < area.step
+            {
+                picker.selected = area.scrolled + row;
+                self.confirm_picker(cx);
+            }
+            return;
+        }
         if let Some(picker) = self.picker.as_mut()
             && let Some(row) = usize::from(row).checked_sub(1)
             && picker.first_shown(rows) + row < picker.matches.len()
@@ -313,7 +517,7 @@ impl Root {
         }
     }
 
-    pub fn picker_key(&mut self, key: KeyEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn picker_key(&mut self, key: KeyEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = self.picker.as_mut() else {
             return;
         };
@@ -321,8 +525,8 @@ impl Root {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let last = picker.matches.len().saturating_sub(1);
         match key.code {
-            KeyCode::Esc => self.picker = None,
-            KeyCode::Char('c') if control => self.picker = None,
+            KeyCode::Esc => self.close_picker(window, cx),
+            KeyCode::Char('c') if control => self.close_picker(window, cx),
             KeyCode::Enter => self.confirm_picker(cx),
             KeyCode::Up | KeyCode::BackTab => {
                 picker.selected = picker.selected.checked_sub(1).unwrap_or(last)

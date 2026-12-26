@@ -1,21 +1,32 @@
 //! Language server features whose Zed versions need a workspace: navigation, rename, code actions.
 //! Completion, hover and diagnostics run inside `Editor` and only need drawing, in `render`.
 
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
+use ::lsp::NumberOrString;
 use anyhow::Result;
 use editor::{
-    Editor,
+    Anchor, DiagnosticRenderer, Editor, EditorSnapshot,
     code_context_menus::{CodeActionsItem, CodeContextMenu},
+    display_map::BlockProperties,
+    set_diagnostic_renderer,
 };
-use gpui::{App, AppContext as _, Context, Entity, Task, TaskExt as _, Window};
-use language::{Buffer, Point, ToPoint as _};
-use project::{Location, LocationLink, ProjectTransaction};
-use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
+use gpui::{
+    App, AppContext as _, Context, Entity, Hsla, SharedString, Task, TaskExt as _, WeakEntity,
+    Window,
+};
+use language::{
+    Buffer, BufferId, DiagnosticEntryRef, DiagnosticSeverity, LanguageRegistry, Point, ToPoint as _,
+};
+use markdown::Markdown;
+use multi_buffer::{MultiBufferRow, MultiBufferSnapshot};
+use project::{DiagnosticSummary, Location, LocationLink, ProjectTransaction};
+use theme::ActiveTheme as _;
 
 use crate::{
     Root, Tab,
     picker::{Match, Picker},
+    popup::{self, Line, Look, Popup, with_code, wrap},
     render,
 };
 
@@ -245,6 +256,61 @@ impl Root {
         .detach_and_log_err(cx);
     }
 
+    /// The first error or warning on each line that has one.
+    fn problem_lines(&self, cx: &App) -> Vec<Point> {
+        let buffer = self.tab().buffer.read(cx).snapshot();
+        let mut points = buffer
+            .diagnostics_in_range::<_, Point>(Point::zero()..buffer.max_point(), false)
+            .filter(|entry| {
+                entry.diagnostic.is_primary && problem_kind(entry.diagnostic.severity).is_some()
+            })
+            .map(|entry| entry.range.start)
+            .collect::<Vec<_>>();
+        points.sort();
+        points.dedup_by_key(|point| point.row);
+        points
+    }
+
+    pub fn next_problem(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let row = self.cursor(cx).1.row;
+        let points = self.problem_lines(cx);
+        let next = if forward {
+            points
+                .iter()
+                .find(|point| point.row > row)
+                .or(points.first())
+        } else {
+            let before = points.iter().rfind(|point| point.row < row);
+            before.or(points.last())
+        };
+        let Some(point) = next.copied() else {
+            self.notice = "no errors or warnings in this file (space e lists the project's)".into();
+            return;
+        };
+        self.explain = true;
+        self.tab().editor.clone().update(cx, |editor, cx| {
+            editor.go_to_singleton_buffer_point(point, window, cx)
+        });
+    }
+
+    pub fn show_problem(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // An error can start on an earlier line and still cover this one.
+        let buffer = self.tab().editor.read(cx).buffer().read(cx).snapshot(cx);
+        let head = self.tab().editor.read(cx).selections.newest_anchor().head();
+        let shown = editor::ToPoint::to_point(&head, &buffer).row;
+        if explain(&buffer, shown, usize::MAX, cx).is_empty() {
+            self.next_problem(true, window, cx);
+        } else {
+            self.explain = true;
+            cx.notify();
+        }
+    }
+
+    pub fn problem_counts(&self, cx: &App) -> DiagnosticSummary {
+        self.project.read(cx).diagnostic_summary(false, cx)
+    }
+
     /// What the language servers are busy with, for the status line.
     pub fn server_progress(&self, cx: &gpui::App) -> Option<String> {
         self.project
@@ -261,25 +327,165 @@ impl Root {
     }
 }
 
-/// A box of lines to draw next to the cursor.
-pub struct Popup {
-    pub lines: Vec<String>,
-    pub selected: Option<usize>,
+const MENU_ROWS: usize = 10;
+
+pub fn cursor_row(root: &Root, cx: &App) -> u32 {
+    root.cursor(cx).1.row
 }
 
-const MENU_ROWS: usize = 10;
-const HOVER_ROWS: usize = 14;
+/// rust-analyzer and cargo often report the same error, and cargo explains it better.
+pub fn is_repeat(
+    entry: &DiagnosticEntryRef<'_, Point>,
+    all: &[DiagnosticEntryRef<'_, Point>],
+) -> bool {
+    let problem = entry.diagnostic;
+    let from = |source: &Option<String>| source.as_deref() == Some("rust-analyzer");
+    from(&problem.source)
+        && problem.code.is_some()
+        && all.iter().any(|other| {
+            !from(&other.diagnostic.source)
+                && other.range.start.row == entry.range.start.row
+                && other.diagnostic.code == problem.code
+        })
+}
 
-/// The completion menu, code action menu or hover text that Zed would show now.
-pub fn popup(editor: &Editor, width: usize, cx: &gpui::App) -> Option<Popup> {
+pub fn problem_kind(severity: DiagnosticSeverity) -> Option<&'static str> {
+    match severity {
+        DiagnosticSeverity::ERROR => Some("error"),
+        DiagnosticSeverity::WARNING => Some("warning"),
+        _ => None,
+    }
+}
+
+pub fn problem_color(severity: DiagnosticSeverity, cx: &App) -> Hsla {
+    match severity {
+        DiagnosticSeverity::ERROR => cx.theme().status().error,
+        _ => cx.theme().status().warning,
+    }
+}
+
+/// Zed's hover gives up on text with a problem when nothing can render the problem. `explain` does
+/// that on its own, so this only lets the hover through.
+struct NoRenderer;
+
+impl DiagnosticRenderer for NoRenderer {
+    fn render_group(
+        &self,
+        _: Vec<DiagnosticEntryRef<'_, Point>>,
+        _: BufferId,
+        _: EditorSnapshot,
+        _: WeakEntity<Editor>,
+        _: Option<Arc<LanguageRegistry>>,
+        _: &mut App,
+    ) -> Vec<BlockProperties<Anchor>> {
+        Vec::new()
+    }
+
+    fn render_hover(
+        &self,
+        _: Vec<DiagnosticEntryRef<'_, Point>>,
+        _: Range<Point>,
+        _: BufferId,
+        _: Option<Arc<LanguageRegistry>>,
+        cx: &mut App,
+    ) -> Option<Entity<Markdown>> {
+        Some(cx.new(|cx| Markdown::new("".into(), None, None, cx)))
+    }
+
+    fn open_link(&self, _: &mut Editor, _: SharedString, _: &mut Window, _: &mut Context<Editor>) {}
+}
+
+pub fn init(cx: &mut App) {
+    set_diagnostic_renderer(NoRenderer, cx);
+}
+
+/// Everything the servers said about the problems on a line, worst first.
+fn explain(buffer: &MultiBufferSnapshot, row: u32, width: usize, cx: &App) -> Vec<Line> {
+    let line = Point::new(row, 0)..Point::new(row, buffer.line_len(MultiBufferRow(row)));
+    let entries = buffer
+        .diagnostics_in_range(line)
+        .filter(|entry| entry.diagnostic.is_primary)
+        .collect::<Vec<_>>();
+    let mut found = entries
+        .iter()
+        .filter(|entry| !is_repeat(entry, &entries))
+        .filter_map(|entry| {
+            let problem = entry.diagnostic;
+            let color = Some(problem_color(problem.severity, cx));
+            let text = format!("{}: {}", problem_kind(problem.severity)?, problem.message);
+            let mut texts = Vec::new();
+            for (index, line) in text.lines().enumerate() {
+                let color = color.filter(|_| index == 0);
+                texts.push(with_code(
+                    line,
+                    Look {
+                        color,
+                        ..Look::default()
+                    },
+                ));
+            }
+            let code = problem.code.as_ref().map(|code| match code {
+                NumberOrString::Number(code) => code.to_string(),
+                NumberOrString::String(code) => code.clone(),
+            });
+            let origin = problem
+                .source
+                .iter()
+                .chain(&code)
+                .cloned()
+                .collect::<Vec<_>>();
+            if !origin.is_empty() {
+                let color = Some(cx.theme().colors().text_muted);
+                let origin = format!(" ({})", origin.join(" "));
+                if let Some(message) = texts.last_mut() {
+                    message.extend(popup::text(
+                        &origin,
+                        Look {
+                            color,
+                            ..Look::default()
+                        },
+                    ));
+                }
+            }
+            let related = buffer
+                .as_singleton()
+                .into_iter()
+                .flat_map(|file| file.diagnostic_group::<Point>(problem.group_id))
+                .filter(|other| {
+                    !other.diagnostic.is_primary && other.diagnostic.source == problem.source
+                });
+            for other in related {
+                let line = other.range.start.row + 1;
+                for line in format!("line {line}: {}", other.diagnostic.message).lines() {
+                    texts.push(with_code(line, Look::default()));
+                }
+            }
+            let lines = texts.iter().flat_map(|text| wrap(text, width));
+            Some((problem.severity, lines.collect::<Vec<_>>()))
+        })
+        .collect::<Vec<_>>();
+    found.sort_by_key(|(severity, _)| *severity);
+    found.dedup();
+    let problems = found.into_iter().map(|(_, lines)| lines);
+    problems.collect::<Vec<_>>().join(&Line::Rule)
+}
+
+/// The completion menu, code action menu or hover text that Zed would show now, or else the problems
+/// on the `explained` line.
+pub fn popup(
+    editor: &Editor,
+    explained: Option<u32>,
+    width: usize,
+    cx: &gpui::App,
+) -> Option<Popup> {
     let menu = editor.context_menu().borrow();
     if let Some(menu) = menu.as_ref().filter(|menu| menu.visible()) {
-        let (lines, selected) = match menu {
+        let (lines, selected, cut) = match menu {
             CodeContextMenu::Completions(menu) => {
                 let completions = menu.completions.borrow();
                 let entries = menu.entries.borrow();
                 let first = window_start(menu.selected_item, entries.len());
-                let lines = entries
+                let lines: Vec<String> = entries
                     .iter()
                     .skip(first)
                     .take(MENU_ROWS)
@@ -290,50 +496,47 @@ pub fn popup(editor: &Editor, width: usize, cx: &gpui::App) -> Option<Popup> {
                             .map_or_else(String::new, |completion| completion.label.text.clone())
                     })
                     .collect();
-                (lines, menu.selected_item - first)
+                let cut = entries.len() > MENU_ROWS;
+                (lines, menu.selected_item - first, cut)
             }
             CodeContextMenu::CodeActions(menu) => {
                 let labels = (0..)
                     .map_while(|index| Some(menu.actions.get(index)?.label()))
                     .collect::<Vec<_>>();
                 let first = window_start(menu.selected_item, labels.len());
+                let cut = labels.len() > MENU_ROWS;
                 let lines = labels.into_iter().skip(first).take(MENU_ROWS).collect();
-                (lines, menu.selected_item - first)
+                (lines, menu.selected_item - first, cut)
             }
         };
+        let line = |label: String| Line::Text(popup::text(&label, Look::default()));
         return Some(Popup {
-            lines,
+            lines: lines.into_iter().map(line).collect(),
             selected: Some(selected),
+            border: cx.theme().colors().text_muted,
+            cut,
         });
     }
 
-    let text = editor
-        .hover_state
-        .info_popovers
-        .iter()
-        .filter_map(|popover| {
-            Some(
-                popover
-                    .parsed_content
-                    .as_ref()?
-                    .read(cx)
-                    .source()
-                    .to_string(),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    // ponytail: markdown is shown as text without its code fences; style it if that reads badly.
-    let lines = text
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("```"))
-        .flat_map(|line| wrap(line, width))
-        .skip_while(|line| line.is_empty())
-        .take(HOVER_ROWS)
+    let popovers = editor.hover_state.info_popovers.iter();
+    let parts = popovers
+        .filter_map(|popover| popover.parsed_content.as_ref())
+        .map(|content| popup::markdown(&content.read(cx).parsed_markdown_snapshot(), width, cx))
+        .filter(|lines| !lines.is_empty())
         .collect::<Vec<_>>();
+    let hover = parts.join(&Line::Rule);
+    let buffer = editor.buffer().read(cx).snapshot(cx);
+    let problems = explained.map_or_else(Vec::new, |row| explain(&buffer, row, width, cx));
+    let (border, lines) = match problems.first() {
+        // The worst one comes first, in its color.
+        Some(Line::Text(worst)) => (worst.first()?.1.color?, problems),
+        _ => (cx.theme().colors().text_muted, hover),
+    };
     (!lines.is_empty()).then_some(Popup {
         lines,
         selected: None,
+        border,
+        cut: false,
     })
 }
 
@@ -344,38 +547,9 @@ fn window_start(selected: usize, len: usize) -> usize {
         .min(len.saturating_sub(1))
 }
 
-pub fn wrap(line: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in line.split_inclusive(' ') {
-        let current = lines.last().map_or(0, |line| line.width());
-        if current > 0 && current + word.trim_end().width() > width {
-            lines.push(String::new());
-        }
-        for character in word.chars() {
-            let current = lines.last().map_or(0, |line| line.width());
-            // Only words longer than a line get here with no room left.
-            if character != ' ' && current > 0 && current + character.width().unwrap_or(0) > width {
-                lines.push(String::new());
-            }
-            if let Some(line) = lines.last_mut() {
-                line.push(character);
-            }
-        }
-    }
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn wraps_at_words_and_keeps_blank_lines() {
-        assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
-        assert_eq!(wrap("", 8), [""]);
-        assert_eq!(wrap("a longest_word", 8), ["a ", "longest_", "word"]);
-        assert_eq!(wrap("💬💬💬", 4), ["💬💬", "💬"]);
-    }
 
     #[test]
     fn menu_scrolls_to_the_selection() {

@@ -8,7 +8,7 @@ work=$(mktemp -d)
 session=zedlib-lsp-$$
 tmux_() { tmux -L "$session" "$@"; }
 trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
-export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data"
+export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data" XDG_STATE_HOME="$work/.data/state"
 
 mkdir -p "$work/src" "$XDG_CONFIG_HOME/zed"
 echo '{ "helix_mode": true }' >"$XDG_CONFIG_HOME/zed/settings.json"
@@ -16,6 +16,25 @@ printf 'target\n.config\n.data\n' >"$work/.gitignore"
 printf '[package]\nname = "smoke"\nversion = "0.1.0"\nedition = "2021"\n' >"$work/Cargo.toml"
 cat >"$work/src/helper.rs" <<'R'
 /// Doubles its input.
+///
+/// - point 1
+/// - point 2
+/// - point 3
+/// - point 4
+/// - point 5
+/// - point 6
+/// - point 7
+/// - point 8
+/// - point 9
+/// - point 10
+/// - point 11
+/// - point 12
+/// - point 13
+/// - point 14
+/// - point 15
+/// - point 16
+/// - point 17
+/// - the last point
 pub fn double_it(value: u32) -> u32 {
     value * 2
 }
@@ -44,8 +63,8 @@ expect() {
 }
 tmux_ -f /dev/null new-session -d -x 110 -y 24 -c "$work/elsewhere" "$binary ../link/src/main.rs 2>'$work/err'; cat '$work/err'; sleep 60"
 
-expect 'HELIX_NORMAL | src/main.rs' 'opens'
-expect '1 errors' 'diagnostics arrive' 600
+expect 'NORMAL | src/main.rs' 'opens'
+expect '✘ 1' 'the bottom bar counts errors' 600
 if pgrep -P "$(tmux_ display -p '#{pane_pid}')" zedlib | xargs -I{} readlink /proc/{}/cwd | grep -qx "$work"; then
   echo 'ok: runs in the project folder'
 else
@@ -62,12 +81,18 @@ for _ in $(seq 60); do
   if [[ $(screen) == *'Doubles its input.'* ]]; then break; fi
 done
 expect 'Doubles its input.' 'space k shows hover docs'
+expect 'ctrl-d ↓' 'long docs say how to see the rest'
+[[ $(screen) != *'the last point'* ]] || { echo 'FAILED: they do not fit'; screen; exit 1; }
+keys C-d C-d; expect 'the last point' 'ctrl-d scrolls them'
+expect 'ctrl-u ↑' 'and shows the way back'
+keys C-u C-u; expect 'Doubles its input.' 'ctrl-u goes back'
+expect 'src/main.rs | 4:34' 'and the cursor stays'
 keys Escape g d
-expect 'src/helper.rs | 2:8' 'g d opens the definition in another file'
+expect 'src/helper.rs | 21:8' 'g d opens the definition in another file'
 keys C-o
 expect 'src/main.rs | 4:34' 'ctrl-o returns'
 keys g r
-expect 'src/helper.rs:2' 'g r lists the references'
+expect 'src/helper.rs:21' 'g r lists the references'
 keys Escape Space r
 expect 'rename to: double_it' 'space r asks for a name'
 tmux_ send-keys -l '_twice'; keys Enter
@@ -81,6 +106,7 @@ echo 'ok: :wa saves both'
 keys ':' 5 Enter o; tmux_ send-keys -l 'helper::dou'
 expect 'double_it_twice(' 'completion opens while typing'
 expect 'double_it_twice(u32) -> u32' 'and shows the signature'
+expect '╭─' 'in a round box'
 keys Enter Escape
 expect 'helper::double_it_twice(value)' 'enter accepts it'
 keys u ':' 4 Enter /; tmux_ send-keys -l 'double_it'; keys Enter Space a
@@ -98,6 +124,44 @@ keys u
 if [[ $(screen) == *wwoeur* ]]; then echo 'FAILED: undo'; screen; exit 1; fi
 keys ':' 1 Enter O; tmux_ send-keys -l 'use missing::x;'; keys Escape ':' w Enter
 expect 'unresolved import `missing`' 'errors from cargo check show after saving' 300
+
+# The error box.
+keys ':' 1 Enter ']' d
+expect 'error: ' 'jumping to an error shows it in full'
+expect '(rust' 'with where it comes from'
+[[ $(screen -e) =~ 38\;2\;([0-9;]+)m│[^│]{1,20}38\;2\;([0-9;]+)merror: && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || { echo 'FAILED: a border in the same color'; screen -e; exit 1; }
+echo 'ok: and a border in the same color'
+before=$(screen); keys l
+[[ $(screen) != *'error: '* ]] || { echo 'FAILED: any key closes the box'; screen; exit 1; }
+echo 'ok: any key closes the box'
+for _ in 1 2 3 4; do
+  keys ']' d; sleep 0.3
+  [[ $(screen) == *'╭─'* ]] || { echo 'FAILED: ] d only stops where there is something to show'; screen; exit 1; }
+done
+echo 'ok: ] d only stops where there is something to show'
+keys ':' 7 Enter ':' 9 Enter 2 5 l Space d
+expect 'expected u32, found &str' 'space d shows the error at the cursor'
+keys ':' 9 Enter 8 l Space k; sleep 1
+expect 'let wrong: u32' 'space k shows docs on a line with an error'
+[[ $(screen) != *'found &str'* ]] || { echo 'FAILED: docs only'; screen; exit 1; }
+echo 'ok: and nothing else'
+[[ $(screen) == *'╭─'* && $(screen) != *'---'* ]] || { echo 'FAILED: a rule for ---'; screen; exit 1; }
+echo 'ok: in a box with its parts divided'
+
+# The error list, after an agent breaks a file that is not open here.
+printf 'pub fn broken() -> u32 {\n    let unused = 1;\n    "no"\n}\n' >"$work/src/other.rs"
+sed -i '1i mod other;' "$work/src/main.rs"
+sleep 1; keys Space e
+expect 'src/other.rs:3  error: ' 'space e finds an error in a file changed on disk' 400
+expect 'errors and warnings' 'and says what it lists'
+for _ in $(seq 60); do [[ $(screen) == *'main.rs:10  error: mismatched'* ]] && break; sleep 0.2; done
+[[ $(screen | grep -c 'main.rs:10  error') == 1 ]] || { echo 'FAILED: rust-analyzer and cargo count once'; screen; exit 1; }
+echo 'ok: rust-analyzer and cargo count once'
+[[ $(screen -e) =~ 38\;2\;([0-9;]+)merror:.\[38\;2\;([0-9;]+)m && ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]] || { echo 'FAILED: colors'; screen -e; exit 1; }
+echo 'ok: with errors in their own color'
+tmux_ send-keys -l 'other.rs:3'; sleep 0.3; keys Enter
+expect 'src/other.rs' 'enter opens it'
+expect 'error: mismatched types' 'and shows the error in full'
 keys ':' 'q' '!' Enter
 sleep 2
 for pid in $(pgrep rust-analyzer || true); do

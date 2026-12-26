@@ -17,7 +17,7 @@ const LIMIT: usize = 1000;
 type Matches = Rc<Vec<Range<usize>>>;
 
 pub struct Search {
-    text: String,
+    pub text: String,
     query: SearchQuery,
     backwards: bool,
     /// Escape hides the highlights, while `n` still repeats the search.
@@ -44,7 +44,7 @@ fn build(pattern: &str, case_sensitive: bool, one_match_per_line: bool) -> Resul
 }
 
 /// Smart case: a capital letter makes the search case sensitive, but not one in an escape (`\S`).
-fn has_capital(pattern: &str) -> bool {
+pub fn has_capital(pattern: &str) -> bool {
     let mut escaped = false;
     pattern.chars().any(|character| {
         let literal = !escaped;

@@ -10,7 +10,7 @@ tmux_() { tmux -L "$session" "$@"; }
 trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
 
 # Never read the developer's own Zed settings.
-export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data"
+export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data" XDG_STATE_HOME="$work/.data/state"
 mkdir -p "$XDG_CONFIG_HOME/zed/themes" "$work/src/deep"
 echo .config >"$work/.gitignore"; echo .data >>"$work/.gitignore"
 cat >"$XDG_CONFIG_HOME/zed/themes/t.json" <<'T'
@@ -39,7 +39,7 @@ expect() {
   echo "FAILED: $2 (wanted '$1')"; screen; exit 1
 }
 start() {
-  tmux_ kill-server 2>/dev/null || true
+  tmux_ kill-server 2>/dev/null || true; rm -rf "$XDG_STATE_HOME"
   tmux_ -f /dev/null new-session -d -x 80 -y 24 "$binary '$work/a.rs' 2>'$work/err'; cat '$work/err'; sleep 60"
 }
 
@@ -49,24 +49,24 @@ expect '48;2;1;2;3m' 'the theme background comes from Zed settings' -e
 expect '38;2;10;11;12m' 'so do its syntax colours' -e
 keys w c i w; tmux_ send-keys -l renamed; keys Escape
 expect 'let renamed = "text";' 'ciw replaces a word'
-expect '1 hunks, 0 staged' 'the edit shows as an unstaged hunk'
+expect '▎   1 let renamed' 'the edit is marked as an unstaged change'
 keys u
 expect 'let value_1 = "text";' 'u undoes it'
-expect '0 hunks' 'the hunk disappears'
+expect '    1 let value_1' 'the mark disappears'
 keys j d d
-expect '1 hunks' 'dd makes a deletion hunk'
+expect '▔   2 let value_3' 'dd marks a deletion'
 keys u G
 expect 'value_60' 'G scrolls to the end'
 keys g g c i '"'; tmux_ send-keys -l changed; keys Escape d o
 expect 'let value_1 = "text";' 'do expands the hunk inline'
 keys d O
-expect '1 hunks, 1 staged' 'dO stages the hunk'
+expect '┆   1 let value_1 = "changed"' 'dO stages the hunk'
 git -C "$work" diff --cached | grep -qF '+let value_1 = "changed";'
 echo 'ok: git sees the staged hunk'
 keys d O
-expect '1 hunks, 0 staged' 'dO unstages it again'
+expect '▎   1 let value_1 = "changed"' 'dO unstages it again'
 keys / ; tmux_ send-keys -l 'value_42'; keys Enter
-expect '42:5 | match 1 of 1 | 1 hunks' '/ searches instead of editing'
+expect '42:5 | match 1 of 1' '/ searches instead of editing'
 keys V ':' Escape Escape g g
 # The first row is now the expanded hunk's deleted line, which is read-only.
 keys j x ':' q Enter
@@ -104,18 +104,19 @@ grep -qF 'value_1' "$work/a.rs"
 echo 'ok: creates a new file'
 
 start_directory() {
-  tmux_ kill-server 2>/dev/null || true
+  tmux_ kill-server 2>/dev/null || true; rm -rf "$XDG_STATE_HOME"
   tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$work/src" "$binary 2>'$work/err'; cat '$work/err'; sleep 60"
 }
 start_directory
-expect 'needle_file.rs' 'no arguments opens the picker on the repository'
+expect 'Find a file' 'no arguments opens the repository'
+keys Space f; expect 'needle_file.rs' 'and space f lists its files'
 tmux_ send-keys -l 'needle'; tmux_ send-keys Enter
 expect 'fn target() {}' 'enter right after typing opens the right file'
 keys ':' q Enter
 
 sed -i 's/"theme"/"helix_mode": true, "theme"/' "$XDG_CONFIG_HOME/zed/settings.json"
 start
-expect 'HELIX_NORMAL | a.rs' 'helix mode comes from Zed settings'
+expect 'NORMAL | a.rs' 'helix mode comes from Zed settings'
 keys w d
 expect 'value_1 = "changed";' 'helix w d deletes the selected word'
 if screen | grep -qF 'let value_1 '; then echo 'FAILED: helix w d'; screen; exit 1; fi
@@ -124,17 +125,17 @@ expect 'files' 'space f opens the picker in helix mode'
 keys Escape Space f; tmux_ send-keys -l 'needle'; sleep 0.4; keys Enter
 expect 'fn target() {}' 'opens a second buffer'
 keys g p
-expect 'HELIX_NORMAL | a.rs' 'g p goes to the previous buffer'
+expect 'NORMAL | a.rs' 'g p goes to the previous buffer'
 keys g n
-expect 'HELIX_NORMAL | src/deep/needle_file.rs' 'g n goes to the next one'
+expect 'NORMAL | src/deep/needle_file.rs' 'g n goes to the next one'
 keys Space b
 expect '> a.rs [+]' 'space b lists open buffers'
 keys Enter
-expect 'HELIX_NORMAL | a.rs' 'enter switches to it'
+expect 'NORMAL | a.rs' 'enter switches to it'
 keys ':' b c Enter
 expect 'unsaved changes (:bc!' ':bc keeps unsaved edits'
 keys ':' b c '!' Enter
-expect 'HELIX_NORMAL | src/deep/needle_file.rs' ':bc! closes the buffer'
+expect 'NORMAL | src/deep/needle_file.rs' ':bc! closes the buffer'
 if [[ $(screen) == *' a.rs'* ]]; then echo 'FAILED: buffer line still shown'; screen; exit 1; fi
 echo 'ok: the buffer line hides again'
 keys Space f; tmux_ send-keys -l 'a.rs'; sleep 0.4; keys Enter
@@ -147,7 +148,7 @@ if tmux_ capture-pane -p | grep -q 'HELIX'; then echo 'FAILED: :q'; exit 1; fi
 # Search, in helix mode.
 seq -f 'let value_%g = "text";' 1 60 >"$work/a.rs"
 start
-expect 'HELIX_NORMAL | a.rs' 'reopens for searching'
+expect 'NORMAL | a.rs' 'reopens for searching'
 keys /; tmux_ send-keys -l 'value_[23]\b'
 expect '48;2;' 'matches show while typing' -e
 keys Enter
@@ -176,7 +177,7 @@ tmux_ resize-window -x 40 -y 24
 expect '  src/deep/needle_file.rs:1  fn' 'narrow panes keep the path of a result'
 tmux_ resize-window -x 80 -y 24
 tmux_ send-keys -l 'needle'; sleep 0.3; keys Enter
-expect 'HELIX_NORMAL | src/deep/needle_file.rs' 'enter opens a result'
+expect 'NORMAL | src/deep/needle_file.rs' 'enter opens a result'
 keys Space /; tmux_ send-keys -l 'qqqq'; keys Enter
 expect 'not found in the project: qqqq' 'a project search can find nothing'
 keys ':' 'q' '!' Enter
@@ -187,19 +188,23 @@ echo err >>"$work/.git/info/exclude"
 mkdir -p "$work/more"; echo 'fn added() {}' >"$work/more/fresh.rs"
 rm "$work/src/deep/needle_file.rs"
 sed -i 's/value_1 =/first =/; s/value_40 =/fortieth =/; /value_50 /d' "$work/a.rs"
-tmux_ kill-server 2>/dev/null || true
+tmux_ kill-server 2>/dev/null || true; rm -rf "$XDG_STATE_HOME"
 tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$work" "$binary . 2>'$work/err'; cat '$work/err'; sleep 60"
-expect 'files' 'opens the project'
-keys Escape; sleep 0.6; keys Space g
+expect 'Find a file' 'opens the project'
+keys Space g
 expect '3 changed files' 'space g lists the changed files'
 expect 'a.rs  modified +2 -3' 'with what changed in them'
+row=$(screen -e | grep 'a.rs' | head -1)
+[[ $row =~ 38\;2\;([0-9;]+)m\+2 ]] && added=${BASH_REMATCH[1]}
+[[ $row =~ 38\;2\;([0-9;]+)m-3 && ${BASH_REMATCH[1]} != "${added:?+2 has no color}" ]] || { echo 'FAILED: colors'; echo "$row" | cat -v; exit 1; }
+echo 'ok: with added and removed counts in their own colors'
 expect 'src/deep/needle_file.rs  deleted' 'including deleted files'
 expect 'more/fresh.rs  untracked' 'and untracked ones'
 echo 'fn late() {}' >"$work/more/late.rs"
 expect '4 changed files' 'the list follows changes on disk'
 tmux_ send-keys -l 'a.rs'; sleep 0.3; keys Enter
 expect ' let value_1 = "text";' 'opening one shows its old lines'
-expect 'a.rs | 1:1 | 3 hunks' 'and starts at the first change'
+expect 'a.rs | 1:1' 'and starts at the first change'
 keys ']' g
 expect 'let value_40 = "text";' 'every change is expanded'
 keys Space D

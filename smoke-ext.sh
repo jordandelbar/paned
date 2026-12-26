@@ -12,7 +12,7 @@ work=$(mktemp -d)
 session=zedlib-ext-$$
 tmux_() { tmux -L "$session" "$@"; }
 trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
-export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data"
+export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data" XDG_STATE_HOME="$work/.data/state"
 extensions=$XDG_DATA_HOME/zed/extensions
 mkdir -p "$extensions/installed" "$XDG_CONFIG_HOME/zed"
 cp -r "$source/installed/toml" "$extensions/installed/"
@@ -34,8 +34,8 @@ start() {
   tmux_ -f /dev/null new-session -d -x 80 -y 12 -c "$work" "$binary a.toml 2>'$work/err'; cat '$work/err'; sleep 60"
 }
 start
-expect 'HELIX_NORMAL | a.toml' 'opens'
-expect 'errors' 'taplo reports the syntax error'
+expect 'NORMAL | a.toml' 'opens'
+expect '✘' 'taplo reports the syntax error'
 if [[ $(screen -e | grep -o '38;2;[0-9;]*m' | sort -u | wc -l) -lt 6 ]]; then echo 'FAILED: no highlighting'; screen -e; exit 1; fi
 echo 'ok: TOML is highlighted'
 echo '{' >"$extensions/index.json"

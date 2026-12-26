@@ -36,12 +36,13 @@ F
 chmod +x "$work/bin/hc"
 start() { # start <file> <environment...>
   tmux_ kill-server 2>/dev/null || true
+  [[ -n ${keep:-} ]] || rm -rf "$work/state"
   local file=$1; shift
   tmux_ -f /dev/null new-session -d -x 60 -y 20 \
-    "env -u HC_TERMINAL_ID XDG_CONFIG_HOME='$work/config' PATH='$work/bin':\$PATH $* $binary '$work/src/$file' 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
+    "env -u HC_TERMINAL_ID XDG_CONFIG_HOME='$work/config' XDG_STATE_HOME='$work/state' PATH='$work/bin':\$PATH $* $binary '$work/src/$file' 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
 }
 start a.txt HC_TERMINAL_ID=t1
-expect 'HELIX_NORMAL | a.txt' 'opens'
+expect 'NORMAL | a.txt' 'opens'
 keys Space M; expect 'no comments to send' 'nothing to send yet'
 comment 'handle zero'
 expect 'line 1  💬 handle zero' 'the comment shows after its line'
@@ -54,9 +55,12 @@ keys j Space m; expect '💬 handle zero' 'the prompt opens with the existing co
 tmux_ send-keys -l ' too'; keys Enter; expect 'line 1  💬 handle zero too' 'which can be changed'
 keys g e; comment 'oops'; expect '3 comments' 'a third comment'
 keys Space m C-u Enter; expect '2 comments' 'emptying a comment removes it'
+keys k; expect ' 💬 2' 'the bottom bar keeps counting them'
 keys ':' w Enter; expect 'saved' 'saves'
 ! grep -q '💬' "$work/src/a.txt" || fail 'comments stay out of the file'; echo 'ok: comments stay out of the file'
-keys ':' q Enter; expect '2 comments not sent' 'quitting does not lose them'
+keys ':' q Enter; expect 'QUIT' 'quits with comments left'
+keep=1 start a.txt HC_TERMINAL_ID=t1
+expect 'a.txt | 31:1' 'the cursor comes back'; keys g g; expect '💬 handle zero too' 'and the comments'; expect ' 💬 2' 'all of them'
 touch "$work/blocked"; keys Space M; expect 'comments not sent: it is asking a question' 'a refusal is reported'
 keys g g; expect 'handle zero too' 'and the comments are kept'
 rm "$work/blocked"; keys Space M; expect 'sent 2 comments to claude' 'they go to the only agent in the space'
@@ -85,7 +89,7 @@ tmux_ send-keys -l codex; keys Enter; expect 'sent 1 comment to codex' 'and send
 [[ $(cat "$work/to") == 'to t4' ]] || fail 'the chosen terminal'; echo 'ok: the chosen terminal'
 keys Space m; tmux_ send-keys -l "$(printf 'word %.0s' $(seq 20))end"; expect 'word end' 'a long comment shows its end while typing'
 keys Enter; sleep 0.3; [[ $(screen | wc -l) == 20 && $(screen) == '    1 new top'* || $(screen) == *'line 30'* ]] || fail 'and does not break the screen'; echo 'ok: and does not break the screen'
-keys ':' q '!' Enter; expect 'QUIT' ':q! discards comments'
+keys ':' q '!' Enter; expect 'QUIT' 'quits'
 
 start b.txt HC_TERMINAL_ID=t1; rm "$work/two"
 expect 'b.txt' 'opens a file with escape codes'; keys j; comment 'odd'; keys Space M; expect 'sent 1 comment' 'sends it'
@@ -107,12 +111,12 @@ sleep 0.3; [[ $(tmux_ show-buffer) == *'Comment: copied' && ! -e "$work/sent" ]]
 start c.txt HC_TERMINAL_ID=t1
 expect 'c.txt' 'opens a file with a wrapped line'; comment 'first words and then many more of them until the very last'
 expect $'xxx  💬 first' 'the comment follows the last part of the line'
-expect $'…\n    2  💬 first words' 'and the box goes under it'
+expect $'…\n    2 ╭─' 'and the box goes under it'
 keys ':' q '!' Enter; expect QUIT 'quits'
 start c.rs HC_TERMINAL_ID=t1
 expect 'c.rs' 'opens a file with a cut line'; comment 'first words and then many more of them until the very last'
-expect $'\n    2  💬 first words and then many more of them until the' 'the box shows a comment that has no room'
-expect $'\n    3  very last' 'to its end, beside the line numbers'
+expect $'\n    3 │ 💬 first words and then many more of them until' 'the box shows a comment that has no room'
+expect $'\n    4 │ the very last' 'to its end, beside the line numbers'
 keys j; expect 'xxx  💬…' 'the icon stays visible after a long line'
 [[ $(screen) != *'very last'* ]] || fail 'the box closes on other lines'; echo 'ok: the box closes on other lines'
 comment "$(printf 'y%.0s' {1..70})end"; expect 'yyyend' 'the box breaks a word longer than a line'

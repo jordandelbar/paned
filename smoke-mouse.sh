@@ -37,19 +37,20 @@ sed -i '3s/.*/日本 wide text/; 4s/.*/\ttabbed text/' "$work/src/a.txt"
 seq -f 'other %g' 9 > "$work/src/b.txt"
 start() { # start <settings> <file or folder>
   tmux_ kill-server 2>/dev/null || true
+  rm -rf "$work/state"
   echo "$1" > "$work/config/zed/settings.json"
   : > "$work/clip"
   tmux_ -f /dev/null new-session -d -x 80 -y 24 \
-    "env PATH='$work/bin':\$PATH WAYLAND_DISPLAY=fake XDG_CONFIG_HOME='$work/config' $binary '$work/src/$2' 2>'$work/err'; cat '$work/err'; sleep 60"
+    "env PATH='$work/bin':\$PATH WAYLAND_DISPLAY=fake XDG_CONFIG_HOME='$work/config' XDG_STATE_HOME='$work/state' $binary '$work/src/$2' 2>'$work/err'; cat '$work/err'; sleep 60"
 }
 
 # The text starts in column 6, and there is no buffer line while one file is open.
 start '{ "helix_mode": true }' a.txt
-expect 'HELIX_NORMAL | a.txt | 1:1' 'helix starts'
-click 11 1; expect '| 2:6 |' 'a click places the cursor'
-click 11 2; expect '| 3:8 |' 'wide characters take two cells'
-click 10 3; expect '| 4:2 |' 'tabs are taken into account'
-click 60 4; expect '| 5:17 |' 'past the end of a line goes to its end'
+expect 'NORMAL | a.txt | 1:1' 'helix starts'
+click 11 1; expect '| 2:6' 'a click places the cursor'
+click 11 2; expect '| 3:8' 'wide characters take two cells'
+click 10 3; expect '| 4:2' 'tabs are taken into account'
+click 60 4; expect '| 5:17' 'past the end of a line goes to its end'
 sleep 0.5; click 14 5; click 14 5; keys y; copied 'has' 'a double-click selects a word, and y copies it'
 mouse 0 6 7 M; mouse 32 9 7 M; mouse 32 10 7 M; mouse 0 10 7 m
 keys y; copied 'line' 'a drag selects'
@@ -61,8 +62,8 @@ click 6 0
 for _ in 1 2 3; do mouse 65 20 10 M; done
 sleep 0.4; [[ $(screen) == '   10 line 10'* ]] || fail 'the wheel scrolls three lines a step'
 echo 'ok: the wheel scrolls three lines a step'
-expect '| 1:1 |' 'and leaves the cursor where it was'
-click 6 0; expect '| 10:1 |' 'clicks follow the scrolled text'
+expect '| 1:1' 'and leaves the cursor where it was'
+click 6 0; expect '| 10:1' 'clicks follow the scrolled text'
 for _ in 1 2 3 4 5; do mouse 64 20 10 M; done; expect '  1 line 1 has' 'the wheel stops at the top'
 
 # Pickers and the buffer line
@@ -71,7 +72,7 @@ click 5 2; expect 'other 1' 'a click opens the file it is on'
 expect '| b.txt | 1:1' 'the second file is active'
 click 3 0; expect '| a.txt |' 'a click on the buffer line switches'
 click 10 0; expect '| b.txt |' 'and back'
-click 8 3; expect '| 3:3 |' 'clicks allow for the buffer line'
+click 8 3; expect '| 3:3' 'clicks allow for the buffer line'
 keys Space f; mouse 65 5 5 M; sleep 0.3; [[ $(screen) == *'> b.txt'* ]] || fail 'the wheel moves through a picker'; echo 'ok: the wheel moves through a picker'
 keys Escape; sleep 0.7
 
@@ -104,7 +105,7 @@ keys '"' + y y; copied $'line 1 has words\n' 'unless asked with +'
 
 # No clipboard program can be used here, as over ssh.
 tmux_ kill-server; sleep 0.2
-tmux_ -f /dev/null new-session -d -x 80 -y 24 "env -u WAYLAND_DISPLAY -u DISPLAY XDG_CONFIG_HOME='$work/config' $binary '$work/src/b.txt'"
+tmux_ -f /dev/null new-session -d -x 80 -y 24 "env -u WAYLAND_DISPLAY -u DISPLAY XDG_CONFIG_HOME='$work/config' XDG_STATE_HOME='$work/state' $binary '$work/src/b.txt'"
 tmux_ set -s set-clipboard on
 expect 'NORMAL | b.txt' 'vim starts without clipboard programs'
 keys '"' + y y; sleep 0.4

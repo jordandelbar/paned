@@ -8,8 +8,11 @@ mod follow;
 mod lsp;
 mod mouse;
 mod picker;
+mod popup;
 mod render;
 mod search;
+mod session;
+mod substitute;
 
 use std::{
     io::{self, Write as _},
@@ -33,7 +36,8 @@ use editor::{
     Editor,
     actions::{
         ConfirmCodeAction, ExpandAllDiffHunks, FindAllReferences, GoToDeclaration, GoToDefinition,
-        GoToImplementation, GoToTypeDefinition, Rename, ToggleAllDiffHunks,
+        GoToDiagnostic, GoToImplementation, GoToPreviousDiagnostic, GoToTypeDefinition, Rename,
+        ToggleAllDiffHunks,
     },
 };
 use futures::{StreamExt as _, channel::mpsc};
@@ -62,17 +66,24 @@ const CELL_HEIGHT: f32 = 10.;
 
 const USAGE: &str = "usage: zedlib [file | directory]
 
-  Settings, theme and vim or helix mode come from Zed's own config. Without a file, the file picker opens.
+  Settings, theme and vim or helix mode come from Zed's own config. Without a file, the files,
+  cursors and unsent comments from last time in this project come back.
 
   space f, ctrl-p             find a file (normal mode, anywhere)
   space b, g n, g p           pick a buffer, next, previous (shift-l and shift-h too)
   :bc :bc!                    close the buffer, discarding changes
   :w :wa :q :q! :wq :<line>   save, save all, quit, go to line
   g d, g r, ctrl-o            definition, references, back
-  space k, space r, space a   hover, rename, code actions (helix mode)
+  space k, space r, space a   docs, rename, code actions (helix mode)
+  space d                     the full error or warning on this line, or else the next one
+  ] d, [ d                    next and previous error or warning, in full
+  space s                     list the file's functions, types and so on
+  space e                     list the project's errors and warnings
   / ? n N                     search with a regex, smart case (esc clears the highlights)
   *                           search for the word (vim) or the selection (helix)
   space /                     search the whole project (also g / in vim)
+  :s/old/new/g                replace on the selected lines (:%s in the file, :2,5s on lines 2 to 5)
+  ctrl-d, ctrl-u              scroll a box with docs or errors that does not fit
   ctrl-s                      save (vim insert mode keeps Zed's own binding)
   space m                     comment on the selected lines for the agent (empty removes it)
   space M                     send the comments to the agent in this herdr tab or space
@@ -95,6 +106,12 @@ gpui::actions!(
         PickBuffer,
         /// Picks one of the files with uncommitted changes.
         PickChange,
+        /// Picks one of the project's errors and warnings.
+        PickProblem,
+        /// Picks one of the active file's functions, types and so on.
+        PickSymbol,
+        /// Shows the errors and warnings on the cursor's line in full, or goes to the next ones.
+        ShowProblem,
         /// Writes a comment for the agent on the selected lines.
         Comment,
         /// Sends the comments to the agent in the same herdr tab or space.
@@ -149,6 +166,14 @@ pub struct Root {
     origin: Option<search::Origin>,
     extensions: Option<extensions::Extensions>,
     pub notice: String,
+    /// Shows the errors on the cursor's line in full, until the next key.
+    pub explain: bool,
+    popup: render::PopupArea,
+    /// As last saved.
+    session: session::Session,
+    /// Started on a folder instead of a file.
+    whole_session: bool,
+    restoring: bool,
     window: gpui::AnyWindowHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -193,6 +218,20 @@ impl Render for Root {
                 cx.stop_propagation();
                 this.confirm_code_action(action.item_ix, cx);
             }))
+            // Zed's own skip warnings about unused code, and stop at hints.
+            .capture_action(cx.listener(|this, _: &GoToDiagnostic, window, cx| {
+                cx.stop_propagation();
+                this.next_problem(true, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &GoToPreviousDiagnostic, window, cx| {
+                cx.stop_propagation();
+                this.next_problem(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowProblem, window, cx| {
+                this.show_problem(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PickSymbol, _, cx| this.pick_symbol(cx)))
+            .on_action(cx.listener(|this, _: &PickProblem, _, cx| this.pick_problem(cx)))
             .on_action(cx.listener(|this, action: &ActivateNextItem, window, cx| {
                 this.cycle(true, action.wrap_around, window, cx);
             }))
@@ -235,14 +274,10 @@ impl Root {
                 );
                 cx.notify();
             }
-            None if !self.comments.is_empty() => {
-                self.notice = format!(
-                    "{} not sent (space M sends, :q! discards)",
-                    comments::counted(self.comments.len())
-                );
-                cx.notify();
+            None => {
+                self.save_session(cx);
+                cx.quit();
             }
-            None => cx.quit(),
         }
     }
 
@@ -327,9 +362,22 @@ impl Root {
     /// Someone has started using the file: never move the cursor for them any more.
     fn interrupt(&mut self, cx: &mut Context<Self>) {
         self.notice.clear();
+        self.explain = false;
+        self.popup = Default::default();
         self.review = None;
         self.stop_follow();
         cx.notify();
+    }
+
+    /// Whether there is a box that does not fit.
+    fn scroll_popup(&mut self, lines: isize, cx: &mut Context<Self>) -> bool {
+        let popup = &mut self.popup;
+        popup.scrolled = popup
+            .scrolled
+            .saturating_add_signed(lines)
+            .min(popup.hidden);
+        cx.notify();
+        popup.hidden > 0
     }
 
     fn cycle(&mut self, forward: bool, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -481,6 +529,13 @@ impl Root {
     }
 
     fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if let Some(substitute) = substitute::parse(command) {
+            if let Err(error) = substitute.and_then(|command| self.substitute(command, cx)) {
+                self.notice = format!("{error:#}");
+            }
+            return;
+        }
         match command.trim() {
             "" => {}
             "w" => self.save(false, false, false, window, cx),
@@ -491,7 +546,10 @@ impl Root {
             "bc" => self.close_buffer(false, window, cx),
             "bc!" => self.close_buffer(true, window, cx),
             "q" | "qa" => self.quit(cx),
-            "q!" | "qa!" => cx.quit(),
+            "q!" | "qa!" => {
+                self.save_session(cx);
+                cx.quit();
+            }
             other => match other.parse::<u32>() {
                 Ok(line) => self.tab().editor.clone().update(cx, |editor, cx| {
                     editor.go_to_singleton_buffer_point(
@@ -688,6 +746,7 @@ impl TerminalGuard {
         execute!(
             io::stdout(),
             terminal::EnterAlternateScreen,
+            terminal::SetTitle("Zedlib"),
             EnableBracketedPaste,
             Print(mouse::ENABLE)
         )?;
@@ -719,6 +778,7 @@ impl Drop for TerminalGuard {
 fn init(cx: &mut App) -> Result<String> {
     release_channel::init(semver::Version::new(0, 1, 0), cx);
     let (helix, notice) = config::init(CELL_HEIGHT, cx)?;
+    lsp::init(cx);
     editor::init(cx);
     vim::init(cx);
 
@@ -761,6 +821,9 @@ fn init(cx: &mut App) -> Result<String> {
         gpui::KeyBinding::new("space shift-m", SendComments, Some(selecting)),
         gpui::KeyBinding::new("space b", PickBuffer, Some(normal)),
         gpui::KeyBinding::new("space g", PickChange, Some(normal)),
+        gpui::KeyBinding::new("space d", ShowProblem, Some(normal)),
+        gpui::KeyBinding::new("space s", PickSymbol, Some(normal)),
+        gpui::KeyBinding::new("space e", PickProblem, Some(normal)),
         gpui::KeyBinding::new("space shift-f", Follow, Some(normal)),
         gpui::KeyBinding::new("space shift-d", ToggleAllDiffHunks, Some(normal)),
         // Zed binds these in helix mode only.
@@ -877,6 +940,11 @@ async fn open(
         (buffer, Some(path))
     };
 
+    let session = session::Session::load(&search_root).unwrap_or_else(|error| {
+        notice = format!("saved session ignored: {error:#}");
+        Default::default()
+    });
+
     let (columns, rows) = terminal::size()?;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -910,6 +978,9 @@ async fn open(
                         this.notice = message.clone();
                         cx.notify();
                     }
+                    if let project::Event::DiagnosticsUpdated { .. } = event {
+                        this.list_problems(cx);
+                    }
                     if let project::Event::WorktreeUpdatedEntries(worktree, changes) = event {
                         this.entries_changed(*worktree, changes, cx);
                     }
@@ -938,12 +1009,15 @@ async fn open(
                 origin: None,
                 extensions,
                 notice,
+                explain: false,
+                popup: Default::default(),
+                session,
+                whole_session: is_directory,
+                restoring: false,
                 window: window.window_handle(),
                 _subscriptions: subscriptions,
             };
-            if is_directory {
-                root.open_picker(cx);
-            }
+            root.restore_session(cx);
             root
         })
     })
@@ -953,6 +1027,20 @@ async fn open(
 fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Context<Root>) {
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release => {
+            if root.prompt.is_none() && root.picker.is_none() {
+                let control = key.modifiers.contains(KeyModifiers::CONTROL);
+                let step = root.popup.step as isize;
+                let scrolled = match key.code {
+                    KeyCode::Char('d') if control => root.scroll_popup(step, cx),
+                    KeyCode::Char('u') if control => root.scroll_popup(-step, cx),
+                    KeyCode::PageDown => root.scroll_popup(step, cx),
+                    KeyCode::PageUp => root.scroll_popup(-step, cx),
+                    _ => false,
+                };
+                if scrolled {
+                    return;
+                }
+            }
             root.interrupt(cx);
             if root.picker.is_some() {
                 root.picker_key(key, window, cx);
@@ -1075,11 +1163,15 @@ async fn run(
                 Message::Terminal(event) => window.update(cx, |root, window, cx| {
                     handle_event(root, event, window, cx);
                 })?,
-                Message::TerminalClosed => bail!("terminal closed"),
+                Message::TerminalClosed => {
+                    window.update(cx, |root, _, cx| root.save_session(cx))?;
+                    bail!("terminal closed")
+                }
                 Message::Redraw => {}
             }
             next = messages.try_recv().ok();
         }
+        window.update(cx, |root, _, cx| root.autosave_session(cx))?;
     }
 }
 

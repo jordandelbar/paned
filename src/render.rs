@@ -24,14 +24,32 @@ use settings::IndentGuideColoring;
 use theme::ActiveTheme as _;
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
-use crate::{Root, lsp, picker::Picker};
+use crate::{
+    Root, lsp,
+    picker::Picker,
+    popup::{self, Line, Look, Popup},
+};
 
 /// Below this many free cells, a diagnostic is not worth starting after the text.
 const MIN_DIAGNOSTIC_WIDTH: usize = 24;
 const MAX_POPUP_WIDTH: usize = 72;
+/// Longer boxes scroll.
+const MAX_POPUP_ROWS: usize = 20;
 /// Room for a comment's icon and "…" after a long line.
 const MIN_COMMENT_WIDTH: usize = 5;
 const INDENT_GUIDE: char = '▏';
+
+/// Where the box was last drawn, for scrolling it.
+#[derive(Default)]
+pub struct PopupArea {
+    pub columns: Range<usize>,
+    pub rows: Range<usize>,
+    /// Half of its lines.
+    pub step: usize,
+    /// How many lines do not fit. 0 if there is nothing to scroll.
+    pub hidden: usize,
+    pub scrolled: usize,
+}
 
 pub fn vim_mode(editor: &Editor, window: &mut Window, cx: &mut App) -> String {
     editor
@@ -171,11 +189,15 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let bar_rows = root.bar_rows();
     let text_rows = u32::from(rows.saturating_sub(1 + bar_rows));
 
-    if let Some(picker) = &root.picker {
-        return picker_frame(picker, columns, rows, cx);
+    if let Some(picker) = &root.picker
+        && picker.symbols.is_empty()
+    {
+        let progress = picker.problems.then(|| root.server_progress(cx)).flatten();
+        return picker_frame(picker, progress, columns, rows, cx);
     }
 
     let editor_entity = root.tab().editor.clone();
+    preview_symbol(root, text_rows, window, cx);
     let (snapshot, style, scroll, mode, shape, selections, newest) =
         editor_entity.update(cx, |editor, cx| {
             let snapshot = editor.display_snapshot(cx);
@@ -342,6 +364,16 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         }
     }
 
+    if root.explain {
+        // The box has it in full.
+        line_diagnostic = None;
+    }
+
+    let symbol = root.picker.as_ref().and_then(|picker| picker.symbol());
+    let symbol_rows = symbol.map(|(_, symbol)| symbol.rows.clone());
+    let nothing_open = root.tab().path.is_none() && buffer.is_empty() && mode != "insert";
+    let welcome = (nothing_open && !root.restoring).then(|| welcome(&root.search_root, &colors));
+
     for screen_row in 0..text_rows {
         let row = first_row + screen_row;
         queue!(
@@ -350,6 +382,22 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
             SetAttribute(Attribute::Reset),
             SetBackgroundColor(color(background))
         )?;
+        if let Some(welcome) = &welcome {
+            let above = (text_rows as usize).saturating_sub(welcome.len()) / 2;
+            let line = (screen_row as usize).checked_sub(above);
+            let line = line.and_then(|line| welcome.get(line));
+            let left = columns.saturating_sub(WELCOME_WIDTH) / 2;
+            queue!(out, Print(" ".repeat(left)))?;
+            let used = match line {
+                Some(line) => {
+                    let backgrounds = (background, background);
+                    draw_text(&mut out, line, columns - left, backgrounds, &colors)?
+                }
+                None => 0,
+            };
+            queue!(out, Print(" ".repeat(columns - left - used)))?;
+            continue;
+        }
         if row >= end_row {
             queue!(out, Print(" ".repeat(columns)))?;
             continue;
@@ -369,6 +417,16 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
             .buffer_row
             .filter(|_| !info.diff_status.is_some_and(|status| status.is_deleted()))
             .map_or_else(String::new, |row| (row + 1).to_string());
+        let line = info.buffer_row.or(info.wrapped_buffer_row);
+        let in_symbol = symbol_rows
+            .as_ref()
+            .is_some_and(|rows| line.is_some_and(|line| rows.contains(&line)));
+        let background = if in_symbol {
+            background.blend(colors.editor_highlighted_line_background)
+        } else {
+            background
+        };
+        queue!(out, SetBackgroundColor(color(background)))?;
         let marker_color = status.map_or(background, |status| hunk_color(status.kind));
         queue!(
             out,
@@ -556,17 +614,29 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         queue!(out, Print(" ".repeat(columns.saturating_sub(painted))))?;
     }
 
-    let staged = hunks
-        .iter()
-        .filter(|(_, status)| !status.has_secondary_hunk())
-        .count();
     let dirty = if root.is_dirty(cx) { " [+]" } else { "" };
     let name = root.tab().name(&root.search_root);
-    let diagnostics = if errors + warnings > 0 {
-        format!(" | {errors} errors, {warnings} warnings")
-    } else {
-        String::new()
-    };
+    // For the whole project as in Zed. A file from outside it still counts its own.
+    let project = root.problem_counts(cx);
+    let mut marks = [
+        ("💬", root.unsent_comments(), colors.text_accent),
+        ("✘", errors.max(project.error_count), status_colors.error),
+        (
+            "▲",
+            warnings.max(project.warning_count),
+            status_colors.warning,
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, count, _)| *count > 0)
+    .map(|(mark, count, mark_color)| (format!("{mark} {count} "), mark_color))
+    .collect::<Vec<_>>();
+    let mut marks_width = 1 + marks.iter().map(|(mark, _)| mark.width()).sum::<usize>();
+    if marks_width > columns / 2 {
+        marks.clear();
+        marks_width = 0;
+    }
+    let mut left = columns.saturating_sub(marks_width);
     let progress = root
         .server_progress(cx)
         .map_or_else(String::new, |progress| format!(" | {progress}"));
@@ -576,10 +646,10 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let mode = if root.follow.is_some() {
         "FOLLOWING".into()
     } else {
-        mode.to_uppercase()
+        mode.trim_start_matches("helix_").to_uppercase()
     };
     let line = match &root.prompt {
-        Some((kind, prompt)) => visible_prompt(*kind, prompt, columns),
+        Some((kind, prompt)) => visible_prompt(*kind, prompt, left),
         None if root.notice.is_empty() && line_diagnostic.is_some() => {
             let message = line_diagnostic.map(|(_, message)| message);
             format!(" {} | {}", mode, message.unwrap_or_default())
@@ -588,11 +658,10 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         None => {
             let point = editor_entity.update(cx, |editor, cx| buffer_head(editor, cx));
             format!(
-                " {} | {name}{dirty} | {}:{}{found} | {} hunks, {staged} staged{diagnostics}{progress}",
+                " {} | {name}{dirty} | {}:{}{found}{progress}",
                 mode,
                 point.row + 1,
-                point.column + 1,
-                hunks.len()
+                point.column + 1
             )
         }
     };
@@ -606,8 +675,13 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
             }
         })
         .collect::<String>();
-    let line = fit(&line, columns);
-    let padding = " ".repeat(columns - line.width());
+    // A message is only there until the next key, so it may cover the counts.
+    if root.prompt.is_none() && !root.notice.is_empty() && line.width() > left {
+        marks.clear();
+        left = columns;
+    }
+    let line = fit(&line, left);
+    let padding = " ".repeat(columns.min(left + 1) - line.width());
     queue!(
         out,
         MoveTo(0, rows.saturating_sub(1)),
@@ -616,47 +690,62 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         SetForegroundColor(color(foreground)),
         Print(format!("{line}{padding}"))
     )?;
+    for (mark, mark_color) in marks {
+        queue!(out, SetForegroundColor(color(mark_color)), Print(mark))?;
+    }
 
+    let explained = root.explain.then_some(cursor_row);
     let popup = cursor_cell.and_then(|cell| {
         let width = columns.saturating_sub(4).min(MAX_POPUP_WIDTH);
-        if let Some(popup) = lsp::popup(editor_entity.read(cx), width, cx) {
+        if let Some(popup) = lsp::popup(editor_entity.read(cx), explained, width, cx) {
             return Some((cell, popup));
         }
         // Keeps the line numbers in view.
-        let width = width.min(columns.saturating_sub(gutter + 2));
+        let width = width.min(columns.saturating_sub(gutter + 4));
         let lines = comments
             .iter()
             .zip(cut_comments)
             .filter(|((rows, _), cut)| *cut && !on_deleted && rows.contains(&head_line))
-            .flat_map(|((_, comment), _)| lsp::wrap(comment, width))
+            .flat_map(|((_, comment), _)| {
+                popup::wrap(&popup::text(comment, Look::default()), width)
+            })
             .collect::<Vec<_>>();
-        let popup = lsp::Popup {
+        let popup = Popup {
             lines,
             selected: None,
+            border: colors.text_accent,
+            cut: false,
         };
         (!popup.lines.is_empty()).then_some(((gutter, box_row.unwrap_or(cell.1)), popup))
     });
-    if let Some(((x, y), popup)) = popup
-        && root.prompt.is_none()
-    {
-        draw_popup(
+    let shown = popup.filter(|_| root.prompt.is_none() && root.picker.is_none());
+    if shown.is_none() {
+        root.popup = PopupArea::default();
+    }
+    if let Some(((x, y), popup)) = shown {
+        root.popup = draw_popup(
             &mut out,
             &popup,
+            root.popup.scrolled,
             (x, y),
             bar_rows,
-            columns,
-            text_rows,
+            (columns, text_rows),
             &colors,
         )?;
     }
 
-    let cursor = match &root.prompt {
+    let mut cursor = match &root.prompt {
         Some((kind, prompt)) => Some((
-            visible_prompt(*kind, prompt, columns).width(),
+            visible_prompt(*kind, prompt, left).width(),
             u32::from(rows.saturating_sub(1)),
         )),
         None => cursor_cell.map(|(x, y)| (x, y + u32::from(bar_rows))),
     };
+    if let Some(picker) = root.picker.as_mut() {
+        cursor = Some(draw_symbols(
+            &mut out, picker, bar_rows, columns, text_rows, &colors,
+        )?);
+    }
     if let Some((x, y)) = cursor.filter(|(x, _)| *x < columns) {
         let shape = match shape {
             CursorShape::Bar => SetCursorStyle::SteadyBar,
@@ -768,58 +857,364 @@ fn first_label(widths: &[usize], active: usize, columns: usize) -> usize {
         .unwrap_or(active)
 }
 
-/// Draws below the cursor, or above it when there is more room there.
-fn draw_popup(
+/// Draws at most `width` cells of text, and returns how many it took. Code gets its own background.
+fn draw_text(
     out: &mut Vec<u8>,
-    popup: &lsp::Popup,
-    (x, y): (usize, u32),
+    text: &popup::Text,
+    width: usize,
+    (background, raised): (Hsla, Hsla),
+    colors: &theme::ThemeColors,
+) -> io::Result<usize> {
+    let mut used = 0;
+    for (character, look) in text {
+        let character = printable(*character);
+        let cells = character.width().unwrap_or(0);
+        if used + cells > width {
+            break;
+        }
+        used += cells;
+        let behind = if look.code { raised } else { background };
+        queue!(
+            out,
+            SetAttribute(Attribute::Reset),
+            SetBackgroundColor(color(behind)),
+            SetForegroundColor(color(background.blend(look.color.unwrap_or(colors.text))))
+        )?;
+        if look.bold {
+            queue!(out, SetAttribute(Attribute::Bold))?;
+        }
+        if look.italic {
+            queue!(out, SetAttribute(Attribute::Italic))?;
+        }
+        queue!(out, Print(character))?;
+    }
+    Ok(used)
+}
+
+/// The border, what is typed, and a line.
+pub const SYMBOL_LIST_TOP: usize = 3;
+
+/// How many symbols are listed at once. The code below has to stay in view.
+fn symbol_list_rows(count: usize, text_rows: u32) -> usize {
+    let room = (text_rows as usize / 2).saturating_sub(SYMBOL_LIST_TOP);
+    count.min(12).min(room.max(1))
+}
+
+/// Scrolls the code to the symbol that was just selected, below the list.
+fn preview_symbol(root: &mut Root, text_rows: u32, window: &mut Window, cx: &mut Context<Root>) {
+    let Some(picker) = root.picker.as_mut() else {
+        return;
+    };
+    let Some((point, symbol)) = picker.symbol() else {
+        return;
+    };
+    if picker.previewed == Some(point) {
+        return;
+    }
+    let row = symbol.rows.start;
+    let covered = symbol_list_rows(picker.symbols.len(), text_rows) + SYMBOL_LIST_TOP + 1;
+    picker.previewed = Some(point);
+    root.tab().editor.clone().update(cx, |editor, cx| {
+        let snapshot = editor.display_snapshot(cx);
+        let multibuffer = snapshot.buffer_snapshot();
+        let anchor = multibuffer.as_singleton().and_then(|buffer| {
+            multibuffer.anchor_in_buffer(buffer.anchor_before(language::Point::new(row, 0)))
+        });
+        let Some(anchor) = anchor else { return };
+        let row = position(ToDisplayPoint::to_display_point(&anchor, &snapshot)).0 as f64;
+        let mut scroll = editor.scroll_position(cx);
+        let on_screen = row - scroll.y;
+        // Stays in place while the symbol starts in view.
+        if on_screen < covered as f64 || on_screen > text_rows as f64 * 0.8 {
+            scroll.y = (row - covered as f64).max(0.);
+            editor.set_scroll_position(scroll, window, cx);
+        }
+    });
+}
+
+/// Draws the list of symbols over the code, and returns where the cursor goes.
+fn draw_symbols(
+    out: &mut Vec<u8>,
+    picker: &mut Picker,
     bar_rows: u16,
     columns: usize,
     text_rows: u32,
     colors: &theme::ThemeColors,
-) -> io::Result<()> {
+) -> io::Result<(usize, u32)> {
+    let widest = picker
+        .symbols
+        .values()
+        .map(|symbol| popup::width(&symbol.text));
+    let width = (widest.max().unwrap_or(0) + 2).clamp(36, 60);
+    let width = width.min(columns.saturating_sub(4)).max(1);
+    let left = columns.saturating_sub(width + 2) / 2;
+    let top = usize::from(bar_rows);
+    // The same height while typing.
+    let rows = symbol_list_rows(picker.symbols.len(), text_rows);
+    let first = picker.first_shown(rows as u16 + 1);
+    let (background, border) = (colors.editor_background, colors.text_muted);
+    let line = |out: &mut Vec<u8>, row: usize, start: &str, end: &str| {
+        queue!(
+            out,
+            MoveTo(left as u16, (top + row) as u16),
+            SetAttribute(Attribute::Reset),
+            SetBackgroundColor(color(background)),
+            SetForegroundColor(color(border)),
+            Print(format!("{start}{}{end}", "─".repeat(width)))
+        )
+    };
+    let text = |out: &mut Vec<u8>, row: usize, text: &popup::Text, background: Hsla| {
+        let edge = |out: &mut Vec<u8>, column: usize| {
+            queue!(
+                out,
+                MoveTo(column as u16, (top + row) as u16),
+                SetAttribute(Attribute::Reset),
+                SetBackgroundColor(color(colors.editor_background)),
+                SetForegroundColor(color(border)),
+                Print("│")
+            )
+        };
+        edge(out, left)?;
+        queue!(out, SetBackgroundColor(color(background)), Print(" "))?;
+        let used = draw_text(out, text, width - 1, (background, background), colors)?;
+        queue!(
+            out,
+            SetAttribute(Attribute::Reset),
+            SetBackgroundColor(color(background)),
+            Print(" ".repeat(width - 1 - used))
+        )?;
+        edge(out, left + width + 1)
+    };
+
+    line(out, 0, "╭", "╮")?;
+    let typed = if picker.query.is_empty() {
+        let color = Some(colors.text_placeholder);
+        popup::text(
+            "Search symbols",
+            Look {
+                color,
+                ..Look::default()
+            },
+        )
+    } else {
+        popup::text(&picker.query, Look::default())
+    };
+    text(out, 1, &typed, background)?;
+    line(out, 2, "├", "┤")?;
+    for row in 0..rows {
+        let found = picker.matches.get(first + row);
+        let point = found.and_then(|found| found.location.as_ref()?.1);
+        let symbol = point.and_then(|point| picker.symbols.get(&point));
+        let selected = symbol.is_some() && first + row == picker.selected;
+        let background = if selected {
+            background.blend(colors.element_selected)
+        } else {
+            background
+        };
+        let nothing = popup::Text::new();
+        let shown = symbol.map_or(&nothing, |symbol| &symbol.text);
+        text(out, SYMBOL_LIST_TOP + row, shown, background)?;
+    }
+    let bottom = SYMBOL_LIST_TOP + rows;
+    line(out, bottom, "╰", "╯")?;
+    let count = picker.count();
+    if count.width() + 2 < width {
+        let column = left + width - count.width();
+        queue!(
+            out,
+            MoveTo(column as u16, (top + bottom) as u16),
+            Print(count)
+        )?;
+    }
+    picker.area = PopupArea {
+        columns: left..left + width + 2,
+        rows: top..top + bottom + 1,
+        step: picker.matches.len().saturating_sub(first).min(rows),
+        hidden: 0,
+        scrolled: first,
+    };
+    let typed = picker.query.width().min(width.saturating_sub(2));
+    Ok((left + 2 + typed, top as u32 + 1))
+}
+
+const WELCOME_WIDTH: usize = 46;
+
+/// What to do next, shown while no file is open.
+fn welcome(folder: &std::path::Path, colors: &theme::ThemeColors) -> Vec<popup::Text> {
+    let muted = Look {
+        color: Some(colors.text_muted),
+        ..Look::default()
+    };
+    let key = Look {
+        color: Some(colors.text_accent),
+        ..Look::default()
+    };
+    let title = Look {
+        bold: true,
+        ..Look::default()
+    };
+    let home = std::env::home_dir().and_then(|home| folder.strip_prefix(home).ok());
+    let folder = home.map_or_else(
+        || folder.display().to_string(),
+        |inside| format!("~/{}", inside.display()),
+    );
+    let mut lines = vec![popup::text("zedlib", title), popup::text(&folder, muted)];
+    let sections = [
+        (
+            "GET STARTED",
+            &[
+                ("Find a file", "space f"),
+                ("Search the project", "space /"),
+                ("See what changed", "space g"),
+                ("List errors and warnings", "space e"),
+                ("Follow an agent's changes", "space F"),
+            ][..],
+        ),
+        (
+            "IN A FILE",
+            &[
+                ("Go to a symbol", "space s"),
+                ("Docs, or the full error", "space k, space d"),
+                ("Comment for the agent, send", "space m, space M"),
+                ("Save, quit", ":w, :q"),
+            ][..],
+        ),
+    ];
+    for (name, entries) in sections {
+        let rule = "─".repeat(WELCOME_WIDTH - name.width() - 1);
+        lines.push(popup::Text::new());
+        lines.push(popup::text(&format!("{name} {rule}"), muted));
+        for (label, keys) in entries {
+            let room = " ".repeat(WELCOME_WIDTH - label.width() - keys.width());
+            let mut line = popup::text(&format!("{label}{room}"), Look::default());
+            line.extend(popup::text(keys, key));
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+/// Draws below the cursor, or above it when there is more room there.
+fn draw_popup(
+    out: &mut Vec<u8>,
+    popup: &Popup,
+    scrolled: usize,
+    (x, y): (usize, u32),
+    bar_rows: u16,
+    (columns, text_rows): (usize, u32),
+    colors: &theme::ThemeColors,
+) -> io::Result<PopupArea> {
     let below = text_rows.saturating_sub(y + 1);
-    let wanted = popup.lines.len() as u32;
+    // With no room for more than the border, the text comes first.
+    let edge = usize::from(below.max(y) > 2);
+    let wanted = (popup.lines.len().min(MAX_POPUP_ROWS) + 2 * edge) as u32;
     let (top, rows) = if wanted <= below || below >= y {
         (y + 1, wanted.min(below))
     } else {
         (y - wanted.min(y), wanted.min(y))
     };
-    let widest = popup.lines.iter().map(|line| line.width()).max();
-    let width = (widest.unwrap_or(0) + 2)
-        .min(columns)
+    let widths = popup.lines.iter().map(|line| match line {
+        Line::Text(text) => popup::width(text),
+        Line::Rule => 0,
+    });
+    let width = (widths.max().unwrap_or(0) + 2)
+        .min(columns.saturating_sub(2 * edge))
         .min(MAX_POPUP_WIDTH + 2);
-    let left = x.min(columns - width);
+    let left = x.min(columns.saturating_sub(width + 2 * edge));
+    let (top, rows) = (top as usize, rows as usize - 2 * edge);
     // A short popup still has to show the selection.
-    let first = popup
-        .selected
-        .map_or(0, |selected| (selected + 1).saturating_sub(rows as usize));
-    let background = colors
+    let hidden = popup.lines.len().saturating_sub(rows);
+    let first = popup.selected.map_or(scrolled.min(hidden), |selected| {
+        (selected + 1).saturating_sub(rows)
+    });
+    let raised = colors
         .editor_background
         .blend(colors.elevated_surface_background);
-    for (row, line) in popup
-        .lines
-        .iter()
-        .skip(first)
-        .take(rows as usize)
-        .enumerate()
-    {
+    // A cell is all one color, so a background of its own would stick out around the border.
+    let background = if edge == 1 {
+        colors.editor_background
+    } else {
+        raised
+    };
+    let at = |column: usize, row: usize| MoveTo(column as u16, bar_rows + row as u16);
+    for (row, line) in popup.lines.iter().skip(first).take(rows).enumerate() {
         let background = if popup.selected == Some(first + row) {
             background.blend(colors.element_selected)
         } else {
             background
         };
-        let line = fit(&format!(" {line}"), width);
         queue!(
             out,
-            MoveTo(left as u16, bar_rows + (top + row as u32) as u16),
+            at(left + edge, top + edge + row),
+            SetAttribute(Attribute::Reset),
+            SetBackgroundColor(color(background))
+        )?;
+        let Line::Text(text) = line else {
+            queue!(
+                out,
+                SetForegroundColor(color(popup.border)),
+                Print("─".repeat(width))
+            )?;
+            continue;
+        };
+        queue!(out, Print(" "))?;
+        let used = 1 + draw_text(
+            out,
+            text,
+            width.saturating_sub(1),
+            (background, raised),
+            colors,
+        )?;
+        queue!(
+            out,
             SetAttribute(Attribute::Reset),
             SetBackgroundColor(color(background)),
-            SetForegroundColor(color(colors.text)),
-            Print(format!("{line}{}", " ".repeat(width - line.width())))
+            Print(" ".repeat(width - used))
         )?;
     }
-    Ok(())
+    if edge == 1 {
+        let across = "─".repeat(width);
+        let more = match popup.selected {
+            Some(_) if popup.cut || hidden > 0 => " … ",
+            None if first < hidden && width > 12 => " ctrl-d ↓ ",
+            None if hidden > 0 && width > 12 => " ctrl-u ↑ ",
+            _ => "",
+        };
+        let end = if more.is_empty() { "" } else { "─" };
+        let line = "─".repeat(width.saturating_sub(more.width() + end.width()));
+        let bottom = format!("╰{line}{more}{end}╯");
+        queue!(
+            out,
+            SetAttribute(Attribute::Reset),
+            SetBackgroundColor(color(background)),
+            SetForegroundColor(color(popup.border)),
+            at(left, top),
+            Print(format!("╭{across}╮")),
+            at(left, top + rows + 1),
+            Print(fit(&bottom, width + 2))
+        )?;
+        for (row, line) in popup.lines.iter().skip(first).take(rows).enumerate() {
+            let (start, end) = match line {
+                Line::Rule => ("├", "┤"),
+                Line::Text(_) => ("│", "│"),
+            };
+            let row = top + 1 + row;
+            queue!(
+                out,
+                at(left, row),
+                Print(start),
+                at(left + width + 1, row),
+                Print(end)
+            )?;
+        }
+    }
+    Ok(PopupArea {
+        columns: left..left + width + 2 * edge,
+        rows: usize::from(bar_rows) + top..usize::from(bar_rows) + top + rows + 2 * edge,
+        step: rows.div_ceil(2),
+        hidden: if popup.selected.is_none() { hidden } else { 0 },
+        scrolled: first,
+    })
 }
 
 /// Makes text safe to print and at most `width` cells wide.
@@ -865,8 +1260,15 @@ fn prompt_label(kind: char) -> String {
     }
 }
 
-fn picker_frame(picker: &Picker, columns: usize, rows: u16, cx: &App) -> io::Result<Vec<u8>> {
+fn picker_frame(
+    picker: &Picker,
+    progress: Option<String>,
+    columns: usize,
+    rows: u16,
+    cx: &App,
+) -> io::Result<Vec<u8>> {
     let colors = cx.theme().colors();
+    let status = cx.theme().status();
     let first = picker.first_shown(rows);
     let mut out = Vec::with_capacity(8 * 1024);
     queue!(out, BeginSynchronizedUpdate, Hide)?;
@@ -903,6 +1305,23 @@ fn picker_frame(picker: &Picker, columns: usize, rows: u16, cx: &App) -> io::Res
                 queue!(out, Print("…"))?;
                 painted += 1;
             }
+            let details = &found.name[path.len()..];
+            let mut colored = Vec::new();
+            for word in details.split(' ').map(|word| word.trim_end_matches(',')) {
+                let word_color = match word {
+                    "error:" if picker.problems => status.error,
+                    "warning:" if picker.problems => status.warning,
+                    _ if picker.changes && word.starts_with('+') => status.created,
+                    _ if picker.changes && word.starts_with('-') => status.deleted,
+                    _ => continue,
+                };
+                let start = word.as_ptr() as usize - found.name.as_ptr() as usize;
+                colored.push((start..start + word.len(), word_color));
+                if picker.problems {
+                    // The message can have the same words.
+                    break;
+                }
+            }
             for (offset, character) in found.name.char_indices() {
                 let width = character.width().unwrap_or(0);
                 if excess > 0 {
@@ -913,7 +1332,10 @@ fn picker_frame(picker: &Picker, columns: usize, rows: u16, cx: &App) -> io::Res
                     break;
                 }
                 let matched = found.positions.contains(&offset);
-                let foreground = if matched {
+                let special = colored.iter().find(|(word, _)| word.contains(&offset));
+                let foreground = if let Some((_, color)) = special {
+                    *color
+                } else if matched {
                     colors.text_accent
                 } else if offset < name_start {
                     colors.text_muted
@@ -932,7 +1354,10 @@ fn picker_frame(picker: &Picker, columns: usize, rows: u16, cx: &App) -> io::Res
     }
 
     let line = format!("  {}", picker.query);
-    let count = picker.count();
+    let mut count = picker.count();
+    if let Some(progress) = progress {
+        count += &format!("| {progress} ");
+    }
     let padding = columns.saturating_sub(line.width() + count.width());
     let line = format!("{line}{}{count}", " ".repeat(padding));
     let line = line
