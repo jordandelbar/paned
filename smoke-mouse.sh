@@ -22,7 +22,7 @@ seq -f 'line %g has words' 99 > "$work/src/a.txt"
 sed -i '3s/.*/日本 wide text/; 4s/.*/\ttabbed text/' "$work/src/a.txt"
 seq -f 'other %g' 9 > "$work/src/b.txt"
 start() { # start <settings> <file or folder>
-  tmux_ kill-server 2>/dev/null || true
+  stop
   rm -rf "$work/state"
   echo "$1" > "$work/config/zed/settings.json"
   : > "$work/clip"

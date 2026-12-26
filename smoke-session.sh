@@ -5,7 +5,7 @@ source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 command_() { keys ':'; type_ "$1"; keys Enter; }
 start() { # start <argument...>
-  tmux_ kill-server 2>/dev/null || true
+  stop
   tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$work/project" "$binary $* 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
 }
 mkdir -p "$work/config/zed" "$work/project/src" "$work/project/.git"

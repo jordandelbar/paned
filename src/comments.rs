@@ -15,7 +15,9 @@ use language::{Buffer, Point, ToPoint as _};
 use serde_json::Value;
 
 use crate::{
-    Root, lsp, picker,
+    Root, lsp,
+    picker::{Kind, Match, Picker, Target},
+    popup::{self, Look},
     prompt::{Prompt, PromptKind},
     render,
     session::SavedComment,
@@ -274,29 +276,12 @@ impl Root {
     }
 
     fn pick_agent(&mut self, agents: Vec<Agent>) {
-        let choices = agents.iter().map(|agent| picker::Match {
-            name: format!(
-                "{} {}, {}  {}",
-                agent.name,
-                agent.address,
-                agent.status,
-                agent.folder.display()
-            ),
-            path: PathBuf::from(&agent.address),
-            ..Default::default()
+        let choices = agents.into_iter().map(|agent| {
+            let name = format!("{} {}, {}", agent.name, agent.address, agent.status);
+            let folder = popup::text(&agent.folder.display().to_string(), Look::default());
+            Match::new(name, Target::Agent(agent)).with_details(folder)
         });
-        let mut picker = picker::Picker::locations(choices.collect());
-        picker.agents = agents;
-        self.picker = Some(picker);
-    }
-
-    pub fn agent_picked(&mut self, agents: &[Agent], address: &Path, cx: &mut Context<Self>) {
-        let picked = agents
-            .iter()
-            .find(|agent| Path::new(&agent.address) == address);
-        if let Some(agent) = picked {
-            self.send_comments_to(agent.clone(), cx);
-        }
+        self.picker = Some(Picker::new(Kind::Agents, choices.collect()));
     }
 
     fn comments_text(&self, folder: &Path, cx: &App) -> String {
@@ -312,7 +297,7 @@ impl Root {
             .collect()
     }
 
-    fn send_comments_to(&mut self, agent: Agent, cx: &mut Context<Self>) {
+    pub fn send_comments_to(&mut self, agent: Agent, cx: &mut Context<Self>) {
         let text = self.comments_text(&agent.folder, cx);
         // Out of the way, so that they cannot be sent twice.
         let comments = std::mem::take(&mut self.comments);

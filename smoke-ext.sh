@@ -16,7 +16,7 @@ printf '[package]\nname = "x"\nbad = = 3\n' >"$work/a.toml"
 git -C "$work" init -q
 
 start() {
-  tmux_ kill-server 2>/dev/null || true
+  stop
   tmux_ -f /dev/null new-session -d -x 80 -y 12 -c "$work" "$binary a.toml 2>'$work/err'; cat '$work/err'; sleep 60"
 }
 start

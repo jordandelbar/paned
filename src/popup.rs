@@ -37,6 +37,15 @@ pub struct Look {
     pub code: bool,
 }
 
+impl Look {
+    pub fn colored(color: Hsla) -> Self {
+        Self {
+            color: Some(color),
+            ..Self::default()
+        }
+    }
+}
+
 impl From<HighlightStyle> for Look {
     fn from(style: HighlightStyle) -> Self {
         Self {

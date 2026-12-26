@@ -12,7 +12,7 @@ use util::paths::PathMatcher;
 use crate::{
     Root,
     mode::Mode,
-    picker::Picker,
+    picker::{Kind, Picker},
     prompt::{Prompt, PromptKind},
     render,
 };
@@ -316,7 +316,7 @@ impl Root {
         let index = self.project.update(cx, |project, cx| {
             project.find_or_create_worktree(root, true, cx)
         });
-        let mut picker = Picker::locations(Vec::new());
+        let mut picker = Picker::new(Kind::Results, Vec::new());
         picker.stream = Some(cx.spawn(async move |this, cx| {
             let mut limited = false;
             let mut total = 0;
@@ -343,7 +343,7 @@ impl Root {
                                     .collect::<Vec<_>>();
                                 let added = found.len();
                                 if let Some(picker) = this.picker.as_mut() {
-                                    picker.add_locations(found);
+                                    picker.add(found);
                                 }
                                 this.refresh_picker(cx);
                                 added

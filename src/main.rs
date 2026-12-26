@@ -64,6 +64,7 @@ use workspace::{
 
 use lsp::Goto;
 use mode::Mode;
+use picker::{Kind, Match, Picker, Target};
 use prompt::{Prompt, PromptKind};
 
 /// gpui's no-op text system advances every glyph by 0.6em, so a 10px font gives a 6x10 cell.
@@ -160,7 +161,7 @@ pub struct Root {
     active: usize,
     /// The directory the file picker searches.
     search_root: PathBuf,
-    pub picker: Option<picker::Picker>,
+    pub picker: Option<Picker>,
     /// A file opened from the list of changes, whose hunks have not been shown yet.
     review: Option<Entity<Buffer>>,
     /// The change whose old lines were shown by going to it.
@@ -478,14 +479,16 @@ impl Root {
         let buffers = self
             .tabs
             .iter()
-            .map(|tab| picker::Match {
-                name: tab.label(&self.search_root, cx),
-                path: tab.path.clone().unwrap_or_default(),
-                location: Some((tab.buffer.clone(), None)),
-                ..Default::default()
+            .map(|tab| {
+                let target = Target::Buffer {
+                    buffer: tab.buffer.clone(),
+                    path: tab.path.clone().unwrap_or_default(),
+                    point: None,
+                };
+                Match::new(tab.label(&self.search_root, cx), target)
             })
             .collect();
-        self.picker = Some(picker::Picker::locations(buffers));
+        self.picker = Some(Picker::new(Kind::Results, buffers));
         cx.notify();
     }
 
@@ -1005,7 +1008,11 @@ async fn open(
                 cx.subscribe(
                     &project.read(cx).git_store().clone(),
                     |this: &mut Root, _, _, cx| {
-                        if this.picker.as_ref().is_some_and(|picker| picker.changes) {
+                        if let Some(Picker {
+                            kind: Kind::Changes,
+                            ..
+                        }) = this.picker
+                        {
                             this.refresh_picker(cx);
                         }
                     },

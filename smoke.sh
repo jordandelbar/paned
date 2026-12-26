@@ -22,7 +22,7 @@ seq -f 'let value_%g = "text";' 1 60 >"$work/a.rs"
 commit_all "$work"
 
 start() {
-  tmux_ kill-server 2>/dev/null || true; rm -rf "$XDG_STATE_HOME"
+  stop; rm -rf "$XDG_STATE_HOME"
   tmux_ -f /dev/null new-session -d -x 80 -y 24 "$binary '$work/a.rs' 2>'$work/err'; cat '$work/err'; sleep 60"
 }
 
@@ -87,7 +87,7 @@ grep -qF 'value_1' "$work/a.rs"
 echo 'ok: creates a new file'
 
 start_directory() {
-  tmux_ kill-server 2>/dev/null || true; rm -rf "$XDG_STATE_HOME"
+  stop; rm -rf "$XDG_STATE_HOME"
   tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$work/src" "$binary 2>'$work/err'; cat '$work/err'; sleep 60"
 }
 start_directory
@@ -171,7 +171,7 @@ echo err >>"$work/.git/info/exclude"
 mkdir -p "$work/more"; echo 'fn added() {}' >"$work/more/fresh.rs"
 rm "$work/src/deep/needle_file.rs"
 sed -i 's/value_1 =/first =/; s/value_40 =/fortieth =/; /value_50 /d' "$work/a.rs"
-tmux_ kill-server 2>/dev/null || true; rm -rf "$XDG_STATE_HOME"
+stop; rm -rf "$XDG_STATE_HOME"
 tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$work" "$binary . 2>'$work/err'; cat '$work/err'; sleep 60"
 expect 'Find a file' 'opens the project'
 keys Space g

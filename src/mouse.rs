@@ -115,8 +115,7 @@ impl Root {
 
     fn scroll(&mut self, (x, y): (f64, f64), window: &mut Window, cx: &mut Context<Self>) {
         if let Some(picker) = self.picker.as_mut() {
-            let last = picker.matches.len().saturating_sub(1);
-            picker.selected = picker.selected.saturating_add_signed(y as isize).min(last);
+            picker.scroll(y as isize);
             cx.notify();
             return;
         }

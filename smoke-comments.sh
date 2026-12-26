@@ -23,7 +23,7 @@ esac
 F
 chmod +x "$work/bin/hc"
 start() { # start <file> <environment...>
-  tmux_ kill-server 2>/dev/null || true
+  stop
   [[ -n ${keep:-} ]] || rm -rf "$work/state"
   local file=$1; shift
   tmux_ -f /dev/null new-session -d -x 60 -y 20 \

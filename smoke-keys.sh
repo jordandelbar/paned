@@ -4,7 +4,7 @@ set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 start() { # start <settings> <rows>
-  tmux_ kill-server 2>/dev/null || true; rm -rf "$work/state"
+  stop; rm -rf "$work/state"
   echo "$1" >"$work/config/zed/settings.json"
   tmux_ -f /dev/null new-session -d -x 80 -y "$2" -c "$work/project" "$binary a.txt 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
   expect 'NORMAL |' 'starts'

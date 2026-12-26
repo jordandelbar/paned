@@ -9,6 +9,11 @@ work=$(mktemp -d)
 session=zedlib-$(basename "$0" .sh)-$$
 tmux_() { tmux -L "$session" "$@"; }
 trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
+# Waits until it is gone, as a new session could still reach the old server.
+stop() {
+  local pid; pid=$(tmux_ display -p '#{pid}' 2>/dev/null) || return 0
+  tmux_ kill-server; while kill -0 "$pid" 2>/dev/null; do sleep 0.02; done
+}
 screen() { tmux_ capture-pane -p "$@"; }
 keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.08; done; }
 type_() { tmux_ send-keys -l "$1"; }

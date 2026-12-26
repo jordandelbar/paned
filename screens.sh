@@ -45,7 +45,7 @@ chmod +x "$work/bin/hc"
 
 case $group in *narrow) columns=44 rows=12;; *) columns=100 rows=24;; esac
 start() { # start <settings> <argument...>
-  tmux_ kill-server 2>/dev/null || true; rm -rf "$work/state"
+  stop; rm -rf "$work/state"
   echo "$1" >"$work/config/zed/settings.json"; shift
   tmux_ -f /dev/null new-session -d -x $columns -y $rows -c "$project" "$binary $* 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
 }

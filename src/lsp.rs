@@ -29,7 +29,7 @@ use theme::ActiveTheme as _;
 
 use crate::{
     Root, Tab,
-    picker::{Match, Picker},
+    picker::{Kind, Match, Picker, Target},
     popup::{self, Line, Look, Popup, with_code, wrap},
     prompt::{Prompt, PromptKind},
     render,
@@ -108,12 +108,13 @@ impl Root {
         let text = buffer.read(cx);
         let line = Point::new(point.row, 0)..Point::new(point.row, text.line_len(point.row));
         let line = text.text_for_range(line).collect::<String>();
-        Some(Match {
-            name: format!("{}  {}", self.place(&path, point.row), line.trim()),
+        let place = self.place(&path, point.row);
+        let target = Target::Buffer {
+            buffer,
             path,
-            location: Some((buffer, Some(point))),
-            ..Match::default()
-        })
+            point: Some(point),
+        };
+        Some(Match::new(place, target).with_details(popup::text(line.trim(), Look::default())))
     }
 
     fn show_locations(
@@ -122,36 +123,36 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut matches = locations
+        let mut places = locations
             .into_iter()
             .filter_map(|location| {
                 let point = location.range.start.to_point(location.buffer.read(cx));
-                self.location(location.buffer, point, cx)
+                Some((path_of(&location.buffer, cx)?, point, location.buffer))
             })
             .collect::<Vec<_>>();
-        matches.sort_by(|a, b| {
-            let key = |found: &Match| {
-                (
-                    found.path.clone(),
-                    found.location.as_ref().map(|(_, point)| *point),
-                )
-            };
-            key(a).cmp(&key(b))
-        });
-        matches.dedup_by(|a, b| a.name == b.name);
+        places.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+        let mut matches = places
+            .into_iter()
+            .filter_map(|(_, point, buffer)| self.location(buffer, point, cx))
+            .collect::<Vec<_>>();
+        matches.dedup_by(|a, b| a.is_same(b));
         match matches.len() {
             0 => self.notice = "nothing found".into(),
             1 => {
                 if let Some(Match {
-                    path,
-                    location: Some((buffer, point)),
+                    target:
+                        Target::Buffer {
+                            buffer,
+                            path,
+                            point,
+                        },
                     ..
                 }) = matches.pop()
                 {
                     self.jump(buffer, path, point, window, cx);
                 }
             }
-            _ => self.picker = Some(Picker::locations(matches)),
+            _ => self.picker = Some(Picker::new(Kind::Results, matches)),
         }
     }
 

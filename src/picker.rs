@@ -22,29 +22,80 @@ use project::{
 
 use git::status::StageStatus;
 
-use theme::ActiveTheme as _;
+use theme::{ActiveTheme as _, StatusColors};
 
 use crate::{
-    Root, lsp,
+    Root,
+    comments::Agent,
+    lsp,
     popup::{self, Look},
     render::{self, Cell},
 };
 
 const LIMIT: usize = 100;
 
-#[derive(Clone, Default)]
+/// What Enter does with an entry.
+#[derive(Clone)]
+pub enum Target {
+    /// Not loaded yet.
+    File(PathBuf),
+    Buffer {
+        buffer: Entity<Buffer>,
+        path: PathBuf,
+        /// Stays where the cursor was if not set.
+        point: Option<Point>,
+    },
+    /// One of the project's symbols, whose file may not be loaded.
+    Symbol {
+        symbol: Box<project::Symbol>,
+        path: PathBuf,
+    },
+    Agent(Agent),
+}
+
+#[derive(Clone)]
 pub struct Match {
-    /// Relative to the project root, for display.
+    /// Relative to the project root if it is a path. Empty if `details` say it all.
     pub name: String,
     /// Byte offsets of the matched characters in `name`.
     pub positions: Vec<usize>,
-    pub path: PathBuf,
-    /// Set for buffers that are already loaded, with the position to go to if there is one.
-    pub location: Option<(Entity<Buffer>, Option<Point>)>,
-    /// Shown in place of `name`.
-    pub text: Option<popup::Text>,
-    /// Set for one of the project's symbols, whose file may not be loaded.
-    pub symbol: Option<project::Symbol>,
+    /// Shown after the name.
+    pub details: popup::Text,
+    pub target: Target,
+}
+
+impl Match {
+    pub fn new(name: String, target: Target) -> Self {
+        Self {
+            name,
+            positions: Vec::new(),
+            details: popup::Text::new(),
+            target,
+        }
+    }
+
+    pub fn with_details(self, details: popup::Text) -> Self {
+        Self { details, ..self }
+    }
+
+    /// Whether it has the lowercase `query` in the text that is shown.
+    fn contains(&self, query: &str) -> bool {
+        let details = self.details.iter().map(|(character, _)| character);
+        let text = format!("{}  {}", self.name, details.collect::<String>());
+        text.to_lowercase().contains(query)
+    }
+
+    /// The position in a file that is loaded.
+    pub fn point(&self) -> Option<Point> {
+        match &self.target {
+            Target::Buffer { point, .. } => *point,
+            _ => None,
+        }
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.name == other.name && self.details == other.details
+    }
 }
 
 pub struct Symbol {
@@ -52,49 +103,68 @@ pub struct Symbol {
     pub rows: Range<u32>,
 }
 
-#[derive(Default)]
+/// The active file's symbols, which are listed over the code and not in its place.
+pub struct Outline {
+    pub symbols: BTreeMap<Point, Symbol>,
+    /// The symbol that the code was last scrolled to.
+    pub previewed: Option<Point>,
+    /// Where the code was before.
+    origin: gpui::Point<f64>,
+    /// Where the list was last drawn.
+    pub area: render::PopupArea,
+}
+
+pub enum Kind {
+    /// The project's files, by fuzzy search.
+    Files,
+    /// Files with uncommitted changes, kept up to date while open.
+    Changes,
+    /// Errors and warnings, kept up to date while open.
+    Problems,
+    /// Open buffers, or places in files.
+    Results,
+    /// Who gets the comments.
+    Agents,
+    Outline(Outline),
+    /// The symbols that language servers find in the whole project.
+    ProjectSymbols,
+}
+
 pub struct Picker {
+    pub kind: Kind,
     pub query: String,
     pub matches: Vec<Match>,
-    /// Open buffers or language server results to filter, instead of the project's files.
-    locations: Option<Vec<Match>>,
+    /// What `query` filters, for the kinds that do not search on their own.
+    entries: Vec<Match>,
     pub selected: usize,
     /// Enter was pressed before the matches for the current query arrived.
     confirm: bool,
     cancel: Arc<AtomicBool>,
     search: Option<Task<()>>,
-    /// A project search that is still adding to `locations`.
+    /// Still adding to `entries`.
     pub stream: Option<Task<()>>,
-    /// Lists files with uncommitted changes, kept up to date while open.
-    pub changes: bool,
-    /// Lists errors and warnings, kept up to date while open.
-    pub problems: bool,
-    /// Lists the symbols that language servers find in the whole project.
-    project_symbols: bool,
-    /// The active file's symbols, by position. These are listed over the code, not in its place.
-    pub symbols: BTreeMap<Point, Symbol>,
-    /// The symbol that the code was last scrolled to.
-    pub previewed: Option<Point>,
-    /// Where the code was before.
-    origin: Option<gpui::Point<f64>>,
-    /// Where the list of symbols was last drawn.
-    pub area: render::PopupArea,
-    /// Set when choosing the agent that gets the comments.
-    pub agents: Vec<crate::comments::Agent>,
-    /// The project search stopped early.
+    /// There are more than those in `entries`.
     pub limited: bool,
 }
 
 impl Picker {
-    pub fn locations(locations: Vec<Match>) -> Self {
-        let mut picker = Self::default();
-        picker.matches = locations.clone();
-        picker.locations = Some(locations);
-        picker
+    pub fn new(kind: Kind, entries: Vec<Match>) -> Self {
+        Self {
+            kind,
+            query: String::new(),
+            matches: entries.clone(),
+            entries,
+            selected: 0,
+            confirm: false,
+            cancel: Arc::default(),
+            search: None,
+            stream: None,
+            limited: false,
+        }
     }
 
-    pub fn add_locations(&mut self, found: Vec<Match>) {
-        self.locations.get_or_insert_default().extend(found);
+    pub fn add(&mut self, found: Vec<Match>) {
+        self.entries.extend(found);
     }
 
     /// The index in the list's first row, on a screen of `rows`.
@@ -103,28 +173,53 @@ impl Picker {
         (self.selected + 1).saturating_sub(list_rows)
     }
 
-    /// The selected symbol and its position.
+    fn last(&self) -> usize {
+        self.matches.len().saturating_sub(1)
+    }
+
+    fn select_previous(&mut self) {
+        self.selected = self.selected.checked_sub(1).unwrap_or(self.last());
+    }
+
+    fn select_next(&mut self) {
+        self.selected = if self.selected >= self.last() {
+            0
+        } else {
+            self.selected + 1
+        };
+    }
+
+    /// Without going around the ends, as for the wheel.
+    pub fn scroll(&mut self, rows: isize) {
+        self.selected = self.selected.saturating_add_signed(rows).min(self.last());
+    }
+
+    /// Replaces the matches, and stays on the same row if there still is one.
+    fn show(&mut self, matches: Vec<Match>) {
+        self.matches = matches;
+        self.selected = self.selected.min(self.last());
+    }
+
+    /// The selected symbol of the active file, and its position.
     pub fn symbol(&self) -> Option<(Point, &Symbol)> {
-        let (_, point) = self.matches.get(self.selected)?.location.as_ref()?;
-        let point = (*point)?;
-        Some((point, self.symbols.get(&point)?))
+        let Kind::Outline(outline) = &self.kind else {
+            return None;
+        };
+        let point = self.matches.get(self.selected)?.point()?;
+        Some((point, outline.symbols.get(&point)?))
     }
 
     pub fn count(&self) -> String {
-        let kind = if self.changes {
-            "changed files"
-        } else if self.problems {
-            "errors and warnings"
-        } else if !self.agents.is_empty() {
-            "agents, choose who gets the comments"
-        } else if self.project_symbols || !self.symbols.is_empty() {
-            "symbols"
-        } else if self.locations.is_some() {
-            "results"
-        } else {
-            "files"
+        let kind = match self.kind {
+            Kind::Files => "files",
+            Kind::Changes => "changed files",
+            Kind::Problems => "errors and warnings",
+            Kind::Results => "results",
+            Kind::Agents => "agents, choose who gets the comments",
+            Kind::Outline(_) | Kind::ProjectSymbols => "symbols",
         };
-        let more = if self.stream.is_some() || (self.project_symbols && self.search.is_some()) {
+        let asking = matches!(self.kind, Kind::ProjectSymbols) && self.search.is_some();
+        let more = if self.stream.is_some() || asking {
             ", searching"
         } else if self.limited {
             ", more not shown"
@@ -136,9 +231,10 @@ impl Picker {
 }
 
 /// For example `modified +3 -1, staged`.
-fn describe(entry: &StatusEntry) -> String {
+fn describe(entry: &StatusEntry, colors: &StatusColors) -> popup::Text {
     let status = entry.status;
-    let mut text = String::from(if status.is_conflicted() {
+    let plain = Look::default();
+    let kind = if status.is_conflicted() {
         "conflict"
     } else if status.is_untracked() {
         "untracked"
@@ -148,15 +244,21 @@ fn describe(entry: &StatusEntry) -> String {
         "added"
     } else {
         "modified"
-    });
+    };
+    let mut text = popup::text(kind, plain);
     if let Some(stat) = &entry.diff_stat {
-        text += &format!(" +{} -{}", stat.added, stat.deleted);
+        let (added, deleted) = (format!("+{}", stat.added), format!("-{}", stat.deleted));
+        text.push((' ', plain));
+        text.extend(popup::text(&added, Look::colored(colors.created)));
+        text.push((' ', plain));
+        text.extend(popup::text(&deleted, Look::colored(colors.deleted)));
     }
-    match status.staging() {
-        StageStatus::Staged => text += ", staged",
-        StageStatus::PartiallyStaged => text += ", partly staged",
-        StageStatus::Unstaged => {}
-    }
+    let staged = match status.staging() {
+        StageStatus::Staged => ", staged",
+        StageStatus::PartiallyStaged => ", partly staged",
+        StageStatus::Unstaged => "",
+    };
+    text.extend(popup::text(staged, plain));
     text
 }
 
@@ -168,7 +270,7 @@ impl Drop for Picker {
 
 impl Root {
     pub fn open_picker(&mut self, cx: &mut Context<Self>) {
-        self.picker = Some(Picker::default());
+        self.picker = Some(Picker::new(Kind::Files, Vec::new()));
         self.refresh_picker(cx);
         // Files outside a repository have no index yet. This is a no-op once the root is open.
         let root = self.search_root.clone();
@@ -183,9 +285,7 @@ impl Root {
     }
 
     pub fn pick_change(&mut self, cx: &mut Context<Self>) {
-        let mut picker = Picker::default();
-        picker.changes = true;
-        self.picker = Some(picker);
+        self.picker = Some(Picker::new(Kind::Changes, Vec::new()));
         self.refresh_picker(cx);
     }
 
@@ -217,38 +317,34 @@ impl Root {
                     rows: start..end + 1,
                 };
                 texts.insert(point, symbol);
-                Match {
-                    name: item.text.to_string(),
+                let target = Target::Buffer {
+                    buffer: tab.buffer.clone(),
                     path: path.clone(),
-                    location: Some((tab.buffer.clone(), Some(point))),
-                    ..Match::default()
-                }
+                    point: Some(point),
+                };
+                Match::new(item.text.to_string(), target)
             })
             .collect::<Vec<_>>();
         if symbols.is_empty() {
             self.notice = "no symbols in this file".into();
             return;
         }
-        let before = |found: &Match| {
-            let point = found.location.as_ref().and_then(|(_, point)| *point);
-            point.is_some_and(|point| point.row <= row)
-        };
+        let before = |found: &Match| found.point().is_some_and(|point| point.row <= row);
         let selected = symbols.iter().rposition(before).unwrap_or(0);
-        let mut picker = Picker::locations(symbols);
-        picker.symbols = texts;
-        picker.origin = Some(
-            tab.editor
-                .clone()
-                .update(cx, |editor, cx| editor.scroll_position(cx)),
-        );
+        let editor = tab.editor.clone();
+        let outline = Outline {
+            symbols: texts,
+            previewed: None,
+            origin: editor.update(cx, |editor, cx| editor.scroll_position(cx)),
+            area: render::PopupArea::default(),
+        };
+        let mut picker = Picker::new(Kind::Outline(outline), symbols);
         picker.selected = selected;
         self.picker = Some(picker);
     }
 
     pub fn pick_problem(&mut self, cx: &mut Context<Self>) {
-        let mut picker = Picker::locations(Vec::new());
-        picker.problems = true;
-        self.picker = Some(picker);
+        self.picker = Some(Picker::new(Kind::Problems, Vec::new()));
         self.list_problems(cx);
         // rust-analyzer only checks other files on a save, and an agent does not save in here.
         run_flycheck(self.project.clone(), None, cx).detach_and_log_err(cx);
@@ -257,7 +353,8 @@ impl Root {
     /// Fills the list of errors and warnings, if it is open.
     pub fn list_problems(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if !self.picker.as_ref().is_some_and(|picker| picker.problems) {
+        let listed = |picker: &Picker| matches!(picker.kind, Kind::Problems);
+        if !self.picker.as_ref().is_some_and(listed) {
             return;
         }
         let paths = self
@@ -288,9 +385,9 @@ impl Root {
                     .map(|(_, found)| found)
                     .collect::<Vec<_>>();
                 // cargo and rust-analyzer can both report the same one.
-                found.dedup_by(|a, b| a.name == b.name);
-                if let Some(picker) = this.picker.as_mut().filter(|picker| picker.problems) {
-                    picker.locations = Some(found);
+                found.dedup_by(|a, b| a.is_same(b));
+                if let Some(picker) = this.picker.as_mut().filter(|picker| listed(picker)) {
+                    picker.entries = found;
                     picker.limited = limited;
                     picker.stream = None;
                     this.refresh_picker(cx);
@@ -315,17 +412,19 @@ impl Root {
             .filter_map(|entry| {
                 let severity = entry.diagnostic.severity;
                 let kind = lsp::problem_kind(severity)?;
-                let mut found = self.location(buffer.clone(), entry.range.start, cx)?;
-                let place = self.place(&found.path, entry.range.start.row);
+                let found = self.location(buffer.clone(), entry.range.start, cx)?;
                 let message = entry.diagnostic.message.as_str().lines().next()?;
-                found.name = format!("{place}  {kind}: {message}");
-                Some((severity, found))
+                let color = lsp::severity_color(severity, cx.theme().status());
+                let mut details = popup::text(&format!("{kind}:"), Look::colored(color));
+                details.extend(popup::text(&format!(" {message}"), Look::default()));
+                Some((severity, found.with_details(details)))
             })
             .collect()
     }
 
     fn changed_files(&self, cx: &App) -> Vec<Match> {
         let store = self.project.read(cx).git_store().read(cx);
+        let colors = cx.theme().status();
         let mut files = store
             .repositories()
             .values()
@@ -335,46 +434,54 @@ impl Root {
                     entry.status.has_changes().then(|| {
                         let path = repository.repo_path_to_abs_path(&entry.repo_path);
                         let shown = path.strip_prefix(&self.search_root).unwrap_or(&path);
-                        Match {
-                            name: format!("{}  {}", shown.display(), describe(&entry)),
-                            path,
-                            ..Match::default()
-                        }
+                        let found =
+                            Match::new(shown.display().to_string(), Target::File(path.clone()));
+                        (path, found.with_details(describe(&entry, colors)))
                     })
                 })
             })
             .collect::<Vec<_>>();
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        files
+        files.sort_by(|(a, _), (b, _)| a.cmp(b));
+        files.into_iter().map(|(_, found)| found).collect()
     }
 
     /// Recomputes the matches, after typing or when the index changes.
     pub fn refresh_picker(&mut self, cx: &mut Context<Self>) {
-        let changes = match &self.picker {
-            Some(picker) if picker.changes => Some(self.changed_files(cx)),
-            _ => None,
+        let Some(picker) = &self.picker else {
+            return;
         };
+        match picker.kind {
+            Kind::Files => self.find_files(cx),
+            Kind::ProjectSymbols => self.find_symbols(cx),
+            Kind::Changes => {
+                let files = self.changed_files(cx);
+                self.filter_entries(Some(files), cx);
+            }
+            Kind::Problems | Kind::Results | Kind::Agents | Kind::Outline(_) => {
+                self.filter_entries(None, cx);
+            }
+        }
+    }
+
+    fn filter_entries(&mut self, new: Option<Vec<Match>>, cx: &mut Context<Self>) {
         let Some(picker) = self.picker.as_mut() else {
             return;
         };
-        if picker.project_symbols {
-            self.find_symbols(cx);
-            return;
+        if let Some(entries) = new {
+            picker.entries = entries;
         }
-        if changes.is_some() {
-            picker.locations = changes;
-        }
+        let query = picker.query.to_lowercase();
+        let entries = picker.entries.iter();
+        let matches = entries.filter(|found| found.contains(&query));
+        picker.show(matches.cloned().collect());
         cx.notify();
-        if let Some(locations) = &picker.locations {
-            let query = picker.query.to_lowercase();
-            picker.matches = locations
-                .iter()
-                .filter(|found| found.name.to_lowercase().contains(&query))
-                .cloned()
-                .collect();
-            picker.selected = picker.selected.min(picker.matches.len().saturating_sub(1));
+    }
+
+    fn find_files(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = self.picker.as_mut() else {
             return;
-        }
+        };
+        cx.notify();
         let worktrees = self
             .project
             .read(cx)
@@ -385,18 +492,13 @@ impl Root {
         picker.cancel.store(true, Ordering::Release);
         if picker.query.trim().is_empty() {
             picker.search = None;
-            picker.matches = worktrees
-                .iter()
-                .flat_map(|worktree| {
-                    worktree.files(false, 0).map(|entry| Match {
-                        name: entry.path.as_unix_str().to_string(),
-                        path: worktree.absolutize(&entry.path),
-                        ..Match::default()
-                    })
+            let files = worktrees.iter().flat_map(|worktree| {
+                worktree.files(false, 0).map(|entry| {
+                    let target = Target::File(worktree.absolutize(&entry.path));
+                    Match::new(entry.path.as_unix_str().to_string(), target)
                 })
-                .take(LIMIT)
-                .collect();
-            picker.selected = picker.selected.min(picker.matches.len().saturating_sub(1));
+            });
+            picker.show(files.take(LIMIT).collect());
             return;
         }
 
@@ -429,11 +531,10 @@ impl Root {
                     let worktree = worktrees
                         .iter()
                         .find(|worktree| worktree.id().to_usize() == found.worktree_id)?;
+                    let target = Target::File(worktree.absolutize(&found.path));
                     Some(Match {
-                        name: found.path.as_unix_str().to_string(),
                         positions: found.positions,
-                        path: worktree.absolutize(&found.path),
-                        ..Match::default()
+                        ..Match::new(found.path.as_unix_str().to_string(), target)
                     })
                 })
                 .collect::<Vec<_>>();
@@ -443,8 +544,7 @@ impl Root {
 
     fn found(&mut self, matches: Vec<Match>, cx: &mut Context<Self>) {
         if let Some(picker) = self.picker.as_mut() {
-            picker.selected = picker.selected.min(matches.len().saturating_sub(1));
-            picker.matches = matches;
+            picker.show(matches);
             picker.search = None;
             if std::mem::take(&mut picker.confirm) {
                 self.confirm_picker(cx);
@@ -460,9 +560,7 @@ impl Root {
             self.notice = "no language server yet: open a file of the project first".into();
             return;
         }
-        let mut picker = Picker::default();
-        picker.project_symbols = true;
-        self.picker = Some(picker);
+        self.picker = Some(Picker::new(Kind::ProjectSymbols, Vec::new()));
         self.refresh_picker(cx);
     }
 
@@ -513,10 +611,7 @@ impl Root {
             max_results: MaxResults::limit::<LIMIT>(),
             ..Default::default()
         };
-        let muted = Look {
-            color: Some(cx.theme().colors().text_muted),
-            ..Look::default()
-        };
+        let muted = Look::colored(cx.theme().colors().text_muted);
         fuzzy_nucleo::match_strings(&candidates, name, options)
             .into_iter()
             .filter_map(|found| {
@@ -524,16 +619,13 @@ impl Root {
                 let start = symbol.label.filter_range.start;
                 let positions = found.positions.iter().map(|at| at + start);
                 let mut text = popup::label(&symbol.label, &positions.collect::<Vec<_>>(), cx);
-                let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
-                let row = symbol.range.start.0.row + 1;
-                let place = format!("  {}:{row}", shown.display());
-                text.extend(popup::text(&place, muted));
-                Some(Match {
+                let place = self.place(path, symbol.range.start.0.row);
+                text.extend(popup::text(&format!("  {place}"), muted));
+                let target = Target::Symbol {
+                    symbol: Box::new(symbol.clone()),
                     path: path.clone(),
-                    text: Some(text),
-                    symbol: Some(symbol.clone()),
-                    ..Match::default()
-                })
+                };
+                Some(Match::new(String::new(), target).with_details(text))
             })
             .collect()
     }
@@ -571,46 +663,41 @@ impl Root {
             picker.confirm = true;
             return;
         }
-        if let Some(chosen) = picker.matches.get(picker.selected) {
-            let Match {
+        let Some(chosen) = picker.matches.get(picker.selected) else {
+            return;
+        };
+        let target = chosen.target.clone();
+        let review = matches!(picker.kind, Kind::Changes);
+        self.explain = matches!(picker.kind, Kind::Problems);
+        self.picker = None;
+        match target {
+            Target::File(path) => self.open_file(path, review, cx),
+            Target::Symbol { symbol, path } => self.open_symbol(*symbol, path, cx),
+            Target::Agent(agent) => self.send_comments_to(agent, cx),
+            Target::Buffer {
+                buffer,
                 path,
-                location,
-                symbol,
-                ..
-            } = chosen.clone();
-            let review = picker.changes;
-            self.explain = picker.problems;
-            let agents = std::mem::take(&mut picker.agents);
-            self.picker = None;
-            if !agents.is_empty() {
-                self.agent_picked(&agents, &path, cx);
-                return;
-            }
-            if let Some(symbol) = symbol {
-                self.open_symbol(symbol, path, cx);
-                return;
-            }
-            match location {
-                Some((buffer, point)) => {
-                    let window = self.window;
-                    // The window is already being updated while a key is handled.
-                    cx.spawn(async move |this, cx| {
-                        window.update(cx, |_, window, cx| {
-                            this.update(cx, |this, cx| this.jump(buffer, path, point, window, cx))
-                        })?
-                    })
-                    .detach_and_log_err(cx);
-                }
-                None => self.open_file(path, review, cx),
+                point,
+            } => {
+                let window = self.window;
+                // The window is already being updated while a key is handled.
+                cx.spawn(async move |this, cx| {
+                    window.update(cx, |_, window, cx| {
+                        this.update(cx, |this, cx| this.jump(buffer, path, point, window, cx))
+                    })?
+                })
+                .detach_and_log_err(cx);
             }
         }
     }
 
     fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let origin = self.picker.take().and_then(|picker| picker.origin);
-        if let Some(origin) = origin {
+        let Some(picker) = self.picker.take() else {
+            return;
+        };
+        if let Kind::Outline(outline) = &picker.kind {
             self.tab().editor.clone().update(cx, |editor, cx| {
-                editor.set_scroll_position(origin, window, cx);
+                editor.set_scroll_position(outline.origin, window, cx);
             });
         }
     }
@@ -622,12 +709,10 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(picker) = self
-            .picker
-            .as_mut()
-            .filter(|picker| !picker.symbols.is_empty())
-        {
-            let area = &picker.area;
+        let Some(picker) = self.picker.as_mut() else {
+            return;
+        };
+        if let Kind::Outline(Outline { area, .. }) = &picker.kind {
             if !area.contains(at) {
                 self.close_picker(window, cx);
             } else if let Some(row) = at.y.checked_sub(area.rows.start + render::SYMBOL_LIST_TOP)
@@ -638,8 +723,7 @@ impl Root {
             }
             return;
         }
-        if let Some(picker) = self.picker.as_mut()
-            && let Some(row) = at.y.checked_sub(1)
+        if let Some(row) = at.y.checked_sub(1)
             && picker.first_shown(rows) + row < picker.matches.len()
         {
             picker.selected = picker.first_shown(rows) + row;
@@ -653,31 +737,14 @@ impl Root {
         };
         cx.notify();
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        let last = picker.matches.len().saturating_sub(1);
         match key.code {
             KeyCode::Esc => self.close_picker(window, cx),
             KeyCode::Char('c') if control => self.close_picker(window, cx),
             KeyCode::Enter => self.confirm_picker(cx),
-            KeyCode::Up | KeyCode::BackTab => {
-                picker.selected = picker.selected.checked_sub(1).unwrap_or(last)
-            }
-            KeyCode::Char('p' | 'k') if control => {
-                picker.selected = picker.selected.checked_sub(1).unwrap_or(last)
-            }
-            KeyCode::Down | KeyCode::Tab => {
-                picker.selected = if picker.selected >= last {
-                    0
-                } else {
-                    picker.selected + 1
-                }
-            }
-            KeyCode::Char('n' | 'j') if control => {
-                picker.selected = if picker.selected >= last {
-                    0
-                } else {
-                    picker.selected + 1
-                }
-            }
+            KeyCode::Up | KeyCode::BackTab => picker.select_previous(),
+            KeyCode::Char('p' | 'k') if control => picker.select_previous(),
+            KeyCode::Down | KeyCode::Tab => picker.select_next(),
+            KeyCode::Char('n' | 'j') if control => picker.select_next(),
             KeyCode::Backspace => {
                 picker.query.pop();
                 self.picker_query_changed(cx);

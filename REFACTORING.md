@@ -9,7 +9,7 @@ Each step is one or more small commits. All suites and reference screens must pa
 
 - [x] 0. Characterization tests
 - [x] 1. Small types: prompt, vim mode, positions, problem kind
-- [ ] 2. Picker: one enum for its kinds, and real fields for its entries
+- [x] 2. Picker: one enum for its kinds, and real fields for its entries
 - [ ] 3. Split `render::frame`: first work out what to show, then draw it
 - [ ] 4. Take `Root` apart, one feature at a time
 - [ ] 5. Move files into the target shape
@@ -55,6 +55,9 @@ edits in four or five places (Shotgun Surgery).
 
 Fix: one enum, where each kind holds its own data.
 
+Step 2 did this with `Kind`. An entry now has a name, details with their colors, and a `Target`
+that says what Enter does with it.
+
 ## Primitive Obsession
 
 | Where | Now | Should be |
@@ -68,7 +71,7 @@ Fix: one enum, where each kind holds its own data.
 
 Step 1 did the first three rows. Positions use types that Zed already has: `DisplayPoint` in the
 text, and gpui's `Point` and `Size` for cells. Notices stay plain text, as nothing treats an error
-differently from other messages. The list entries and the chosen agent belong to step 2.
+differently from other messages. Step 2 did the list entries and the chosen agent.
 
 Bug, fixed in its own commit: `space e` cut off the name of a file that has two spaces in it,
 because list entries were split on them.

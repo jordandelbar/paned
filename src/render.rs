@@ -27,7 +27,7 @@ use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 use crate::{
     Root, lsp,
     mode::Mode,
-    picker::Picker,
+    picker::{Kind, Match, Outline, Picker},
     popup::{self, Line, Look, Popup},
 };
 
@@ -189,9 +189,12 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let text_rows = u32::from(rows.saturating_sub(1 + bar_rows));
 
     if let Some(picker) = &root.picker
-        && picker.symbols.is_empty()
+        && !matches!(picker.kind, Kind::Outline(_))
     {
-        let progress = picker.problems.then(|| root.server_progress(cx)).flatten();
+        let progress = match picker.kind {
+            Kind::Problems => root.server_progress(cx),
+            _ => None,
+        };
         return picker_frame(picker, progress, columns, rows, cx);
     }
 
@@ -752,10 +755,16 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         )),
         None => cursor_cell.map(|cell| cell + point(0, usize::from(bar_rows))),
     };
-    if let Some(picker) = root.picker.as_mut() {
-        cursor = Some(draw_symbols(
-            &mut out, picker, bar_rows, columns, text_rows, &colors,
-        )?);
+    if let Some(picker) = &root.picker
+        && let Kind::Outline(outline) = &picker.kind
+    {
+        let (area, typed) = draw_symbols(
+            &mut out, picker, outline, bar_rows, columns, text_rows, &colors,
+        )?;
+        cursor = Some(typed);
+        if let Some(Kind::Outline(outline)) = root.picker.as_mut().map(|picker| &mut picker.kind) {
+            outline.area = area;
+        }
     }
     if let Some(cursor) = cursor.filter(|cursor| cursor.x < columns) {
         let shape = match shape {
@@ -917,12 +926,14 @@ fn preview_symbol(root: &mut Root, text_rows: u32, window: &mut Window, cx: &mut
     let Some((point, symbol)) = picker.symbol() else {
         return;
     };
-    if picker.previewed == Some(point) {
+    let row = symbol.rows.start;
+    let Kind::Outline(outline) = &mut picker.kind else {
+        return;
+    };
+    if outline.previewed.replace(point) == Some(point) {
         return;
     }
-    let row = symbol.rows.start;
-    let covered = symbol_list_rows(picker.symbols.len(), text_rows) + SYMBOL_LIST_TOP + 1;
-    picker.previewed = Some(point);
+    let covered = symbol_list_rows(outline.symbols.len(), text_rows) + SYMBOL_LIST_TOP + 1;
     root.tab().editor.clone().update(cx, |editor, cx| {
         let snapshot = editor.display_snapshot(cx);
         let multibuffer = snapshot.buffer_snapshot();
@@ -944,13 +955,14 @@ fn preview_symbol(root: &mut Root, text_rows: u32, window: &mut Window, cx: &mut
 /// Draws the list of symbols over the code, and returns where the cursor goes.
 fn draw_symbols(
     out: &mut Vec<u8>,
-    picker: &mut Picker,
+    picker: &Picker,
+    outline: &Outline,
     bar_rows: u16,
     columns: usize,
     text_rows: u32,
     colors: &theme::ThemeColors,
-) -> io::Result<Cell> {
-    let widest = picker
+) -> io::Result<(PopupArea, Cell)> {
+    let widest = outline
         .symbols
         .values()
         .map(|symbol| popup::width(&symbol.text));
@@ -959,7 +971,7 @@ fn draw_symbols(
     let left = columns.saturating_sub(width + 2) / 2;
     let top = usize::from(bar_rows);
     // The same height while typing.
-    let rows = symbol_list_rows(picker.symbols.len(), text_rows);
+    let rows = symbol_list_rows(outline.symbols.len(), text_rows);
     let first = picker.first_shown(rows as u16 + 1);
     let (background, border) = (colors.editor_background, colors.text_muted);
     let line = |out: &mut Vec<u8>, row: usize, start: &str, end: &str| {
@@ -1012,8 +1024,8 @@ fn draw_symbols(
     line(out, 2, "├", "┤")?;
     for row in 0..rows {
         let found = picker.matches.get(first + row);
-        let point = found.and_then(|found| found.location.as_ref()?.1);
-        let symbol = point.and_then(|point| picker.symbols.get(&point));
+        let point = found.and_then(Match::point);
+        let symbol = point.and_then(|point| outline.symbols.get(&point));
         let selected = symbol.is_some() && first + row == picker.selected;
         let background = if selected {
             background.blend(colors.element_selected)
@@ -1035,7 +1047,7 @@ fn draw_symbols(
             Print(count)
         )?;
     }
-    picker.area = PopupArea {
+    let area = PopupArea {
         columns: left..left + width + 2,
         rows: top..top + bottom + 1,
         step: picker.matches.len().saturating_sub(first).min(rows),
@@ -1043,7 +1055,7 @@ fn draw_symbols(
         scrolled: first,
     };
     let typed = picker.query.width().min(width.saturating_sub(2));
-    Ok(point(left + 2 + typed, top + 1))
+    Ok((area, point(left + 2 + typed, top + 1)))
 }
 
 const WELCOME_WIDTH: usize = 46;
@@ -1245,6 +1257,66 @@ fn fit(text: &str, width: usize) -> String {
         .collect()
 }
 
+/// Draws an entry of a list after `left` cells, and returns where it ends.
+fn draw_match(
+    out: &mut Vec<u8>,
+    found: &Match,
+    left: usize,
+    columns: usize,
+    background: Hsla,
+    colors: &theme::ThemeColors,
+) -> io::Result<usize> {
+    let mut painted = left;
+    let name_start = found.name.rfind('/').map_or(0, |slash| slash + 1);
+    // Narrow panes drop the start of a file's path, never its name. Details after a path are cut
+    // off instead.
+    let mut excess = if found.details.is_empty() {
+        (left + found.name.width()).saturating_sub(columns)
+    } else {
+        0
+    };
+    if excess > 0 {
+        excess += 1;
+        queue!(
+            out,
+            SetForegroundColor(color(colors.text_accent)),
+            Print("…")
+        )?;
+        painted += 1;
+    }
+    for (offset, character) in found.name.char_indices() {
+        let width = character.width().unwrap_or(0);
+        if excess > 0 {
+            excess = excess.saturating_sub(width);
+            continue;
+        }
+        if painted + width > columns {
+            return Ok(painted);
+        }
+        let foreground = if found.positions.contains(&offset) {
+            colors.text_accent
+        } else if offset < name_start {
+            colors.text_muted
+        } else {
+            colors.text
+        };
+        queue!(
+            out,
+            SetForegroundColor(color(foreground)),
+            Print(printable(character))
+        )?;
+        painted += width;
+    }
+    if !found.name.is_empty() && !found.details.is_empty() {
+        let gap = columns.saturating_sub(painted).min(2);
+        queue!(out, Print(" ".repeat(gap)))?;
+        painted += gap;
+    }
+    let room = columns.saturating_sub(painted);
+    let backgrounds = (background, background);
+    Ok(painted + draw_text(out, &found.details, room, backgrounds, colors)?)
+}
+
 fn picker_frame(
     picker: &Picker,
     progress: Option<String>,
@@ -1253,7 +1325,6 @@ fn picker_frame(
     cx: &App,
 ) -> io::Result<Vec<u8>> {
     let colors = cx.theme().colors();
-    let status = cx.theme().status();
     let first = picker.first_shown(rows);
     let mut out = Vec::with_capacity(8 * 1024);
     queue!(out, BeginSynchronizedUpdate, Hide)?;
@@ -1274,71 +1345,10 @@ fn picker_frame(
             SetForegroundColor(color(colors.text_accent)),
             Print(if selected { "> " } else { "  " })
         )?;
-        let mut painted = 2;
-        let found = picker.matches.get(index);
-        if let Some(text) = found.and_then(|found| found.text.as_ref()) {
-            let room = columns.saturating_sub(painted);
-            painted += draw_text(&mut out, text, room, (background, background), colors)?;
-        } else if let Some(found) = found {
-            let path = found.name.split("  ").next().unwrap_or_default();
-            let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
-            // Narrow panes drop the start of a file's path, never its name. Details after a path
-            // are cut off instead.
-            let mut excess = if path.len() < found.name.len() {
-                0
-            } else {
-                (found.name.width() + 2).saturating_sub(columns)
-            };
-            if excess > 0 {
-                excess += 1;
-                queue!(out, Print("…"))?;
-                painted += 1;
-            }
-            let details = &found.name[path.len()..];
-            let mut colored = Vec::new();
-            for word in details.split(' ').map(|word| word.trim_end_matches(',')) {
-                let word_color = match word {
-                    "error:" if picker.problems => status.error,
-                    "warning:" if picker.problems => status.warning,
-                    _ if picker.changes && word.starts_with('+') => status.created,
-                    _ if picker.changes && word.starts_with('-') => status.deleted,
-                    _ => continue,
-                };
-                let start = word.as_ptr() as usize - found.name.as_ptr() as usize;
-                colored.push((start..start + word.len(), word_color));
-                if picker.problems {
-                    // The message can have the same words.
-                    break;
-                }
-            }
-            for (offset, character) in found.name.char_indices() {
-                let width = character.width().unwrap_or(0);
-                if excess > 0 {
-                    excess = excess.saturating_sub(width);
-                    continue;
-                }
-                if painted + width > columns {
-                    break;
-                }
-                let matched = found.positions.contains(&offset);
-                let special = colored.iter().find(|(word, _)| word.contains(&offset));
-                let foreground = if let Some((_, color)) = special {
-                    *color
-                } else if matched {
-                    colors.text_accent
-                } else if offset < name_start {
-                    colors.text_muted
-                } else {
-                    colors.text
-                };
-                queue!(
-                    out,
-                    SetForegroundColor(color(foreground)),
-                    Print(printable(character))
-                )?;
-                painted += width;
-            }
-        }
+        let painted = match picker.matches.get(index) {
+            Some(found) => draw_match(&mut out, found, 2, columns, background, colors)?,
+            None => 2,
+        };
         queue!(out, Print(" ".repeat(columns.saturating_sub(painted))))?;
     }
 
