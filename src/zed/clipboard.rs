@@ -40,38 +40,53 @@ impl TerminalPlatform {
     }
 }
 
-fn copy_command(primary: bool) -> Option<Command> {
+#[derive(Clone, Copy, PartialEq)]
+enum Board {
+    Clipboard,
+    Primary,
+}
+
+impl Board {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Clipboard => "clipboard",
+            Self::Primary => "primary",
+        }
+    }
+}
+
+fn copy_command(board: Board) -> Option<Command> {
     let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     if cfg!(target_os = "macos") {
         Some(Command::new("pbcopy"))
     } else if set("WAYLAND_DISPLAY") {
         let mut command = Command::new("wl-copy");
         command.args(["--type", "text/plain"]);
-        command.args(primary.then_some("--primary"));
+        command.args((board == Board::Primary).then_some("--primary"));
         Some(command)
     } else if set("DISPLAY") {
         let mut command = Command::new("xclip");
         command.args(["-in", "-selection"]);
-        command.arg(if primary { "primary" } else { "clipboard" });
+        command.arg(board.name());
         Some(command)
     } else {
         None
     }
 }
 
-fn paste_command(primary: bool) -> Option<Command> {
-    let mut command = match copy_command(primary)?.get_program().to_str()? {
+fn paste_command(board: Board) -> Option<Command> {
+    let mut command = match copy_command(board)?.get_program().to_str()? {
         "pbcopy" => return Some(Command::new("pbpaste")),
         "wl-copy" => {
             let mut command = Command::new("wl-paste");
             command.args(["--no-newline", "--type", "text"]);
-            command.args(primary.then_some("--primary"));
+            command.args((board == Board::Primary).then_some("--primary"));
             return Some(command);
         }
         program => Command::new(program),
     };
     command.args(["-out", "-selection"]);
-    command.arg(if primary { "primary" } else { "clipboard" });
+    command.arg(board.name());
     Some(command)
 }
 
@@ -107,14 +122,17 @@ fn run(mut command: Command, input: Option<String>) -> Option<String> {
     String::from_utf8(receiver.recv_timeout(TIMEOUT).ok()?).ok()
 }
 
-fn copy(last: &RefCell<Option<ClipboardItem>>, item: ClipboardItem, primary: bool) {
+fn copy(last: &RefCell<Option<ClipboardItem>>, item: ClipboardItem, board: Board) {
     if let Some(text) = item.text().filter(|text| !text.is_empty())
-        && copy_command(primary)
+        && copy_command(board)
             .and_then(|command| run(command, Some(text.clone())))
             .is_none()
     {
         // Without a clipboard program, as over ssh, ask the terminal.
-        let kind = if primary { 'p' } else { 'c' };
+        let kind = match board {
+            Board::Clipboard => 'c',
+            Board::Primary => 'p',
+        };
         let text = base64::engine::general_purpose::STANDARD.encode(text);
         let mut stdout = io::stdout().lock();
         write!(stdout, "\x1b]52;{kind};{text}\x07")
@@ -124,9 +142,9 @@ fn copy(last: &RefCell<Option<ClipboardItem>>, item: ClipboardItem, primary: boo
     last.replace(Some(item));
 }
 
-fn paste(last: &RefCell<Option<ClipboardItem>>, primary: bool) -> Option<ClipboardItem> {
+fn paste(last: &RefCell<Option<ClipboardItem>>, board: Board) -> Option<ClipboardItem> {
     let last = last.borrow().clone();
-    let system = paste_command(primary).and_then(|command| run(command, None));
+    let system = paste_command(board).and_then(|command| run(command, None));
     match system {
         // Terminals rarely let programs read the clipboard, so without one keep to our own copies.
         None => last,
@@ -138,18 +156,18 @@ fn paste(last: &RefCell<Option<ClipboardItem>>, primary: bool) -> Option<Clipboa
 /// Methods with a default that suits a terminal are left alone.
 impl Platform for TerminalPlatform {
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        paste(&self.clipboard, false)
+        paste(&self.clipboard, Board::Clipboard)
     }
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        copy(&self.clipboard, item, false);
+        copy(&self.clipboard, item, Board::Clipboard);
     }
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn read_from_primary(&self) -> Option<ClipboardItem> {
-        paste(&self.primary, true)
+        paste(&self.primary, Board::Primary)
     }
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn write_to_primary(&self, item: ClipboardItem) {
-        copy(&self.primary, item, true);
+        copy(&self.primary, item, Board::Primary);
     }
     #[cfg(target_os = "macos")]
     fn read_from_find_pasteboard(&self) -> Option<ClipboardItem> {

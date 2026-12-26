@@ -2,7 +2,7 @@ use std::{ops::Range, sync::Arc};
 
 use ::lsp::NumberOrString;
 use editor::{
-    Anchor, DiagnosticRenderer, Editor, EditorSnapshot, display_map::BlockProperties,
+    Anchor, DiagnosticRenderer, Direction, Editor, EditorSnapshot, display_map::BlockProperties,
     set_diagnostic_renderer,
 };
 use gpui::{App, AppContext as _, Context, Entity, Hsla, SharedString, WeakEntity, Window};
@@ -31,18 +31,14 @@ impl Root {
         points
     }
 
-    pub fn next_problem(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn next_problem(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let row = self.tab().cursor(cx).row;
         let points = self.problem_lines(cx);
-        let next = if forward {
-            points
-                .iter()
-                .find(|point| point.row > row)
-                .or(points.first())
-        } else {
-            let before = points.iter().rfind(|point| point.row < row);
-            before.or(points.last())
+        let mut lines = points.iter();
+        let next = match to {
+            Direction::Next => lines.find(|point| point.row > row).or(points.first()),
+            Direction::Prev => lines.rfind(|point| point.row < row).or(points.last()),
         };
         let Some(point) = next.copied() else {
             self.notice = "no errors or warnings in this file (space e lists the project's)".into();
@@ -58,7 +54,7 @@ impl Root {
         let head = self.tab().editor.read(cx).selections.newest_anchor().head();
         let shown = editor::ToPoint::to_point(&head, &buffer).row;
         if explain(&buffer, shown, usize::MAX, cx).is_empty() {
-            self.next_problem(true, window, cx);
+            self.next_problem(Direction::Next, window, cx);
         } else {
             self.explain = true;
             cx.notify();

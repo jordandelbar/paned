@@ -1,7 +1,7 @@
 use std::{ops::Range, rc::Rc};
 
 use anyhow::Result;
-use editor::{Anchor, Editor, SelectionEffects, scroll::Autoscroll};
+use editor::{Anchor, Direction, Editor, SelectionEffects, scroll::Autoscroll};
 use gpui::{App, Context, Entity, Window};
 use language::{Buffer, Point, Selection, ToOffset as _};
 use project::search::{SearchQuery, SearchResult};
@@ -37,7 +37,7 @@ type Matches = Rc<Vec<Range<usize>>>;
 struct Query {
     text: String,
     compiled: SearchQuery,
-    backwards: bool,
+    to: Direction,
     /// Escape hides the highlights, while `n` still repeats the search.
     highlight: bool,
     cache: Option<(Entity<Buffer>, clock::Global, Matches)>,
@@ -70,11 +70,11 @@ impl Search {
     }
 }
 
-fn build(pattern: &str, case_sensitive: bool, one_match_per_line: bool) -> Result<SearchQuery> {
+fn build(pattern: &str, case: Case, one_match_per_line: bool) -> Result<SearchQuery> {
     SearchQuery::regex(
         pattern,
         false,
-        case_sensitive,
+        case == Case::Exact || has_capital(pattern),
         false,
         one_match_per_line,
         PathMatcher::default(),
@@ -94,17 +94,20 @@ pub fn has_capital(pattern: &str) -> bool {
     })
 }
 
-fn step(matches: &[Range<usize>], current: &Range<usize>, backwards: bool) -> Option<usize> {
-    if backwards {
-        let before = matches
-            .iter()
-            .rposition(|found| found.start < current.start);
-        before.or(matches.len().checked_sub(1))
-    } else {
-        let after =
-            |found: &Range<usize>| found.start > current.start && found.start >= current.end;
-        let after = matches.iter().position(after);
-        after.or((!matches.is_empty()).then_some(0))
+fn step(matches: &[Range<usize>], current: &Range<usize>, to: Direction) -> Option<usize> {
+    match to {
+        Direction::Prev => {
+            let before = matches
+                .iter()
+                .rposition(|found| found.start < current.start);
+            before.or(matches.len().checked_sub(1))
+        }
+        Direction::Next => {
+            let after =
+                |found: &Range<usize>| found.start > current.start && found.start >= current.end;
+            let after = matches.iter().position(after);
+            after.or((!matches.is_empty()).then_some(0))
+        }
     }
 }
 
@@ -155,13 +158,13 @@ impl Root {
         })
     }
 
-    pub fn set_search(&mut self, text: &str, backwards: bool, case: Case) -> bool {
-        match build(text, case == Case::Exact || has_capital(text), false) {
+    pub fn set_search(&mut self, text: &str, to: Direction, case: Case) -> bool {
+        match build(text, case, false) {
             Ok(compiled) => {
                 self.search.query = Some(Query {
                     text: text.into(),
                     compiled,
-                    backwards,
+                    to,
                     highlight: true,
                     cache: None,
                 });
@@ -202,7 +205,7 @@ impl Root {
 
     pub fn preview_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Prompt {
-            kind: PromptKind::Search { backwards },
+            kind: PromptKind::Search(to),
             text,
         }) = self.prompt.clone()
         else {
@@ -211,19 +214,34 @@ impl Root {
         self.restore_selections(window, cx);
         self.search.query = None;
         // Half typed patterns are often invalid, which only matters once Enter is pressed.
-        if !text.is_empty() && self.set_search(&text, backwards, Case::Smart) {
-            self.find_next(false, window, cx);
+        if !text.is_empty() && self.set_search(&text, to, Case::Smart) {
+            self.find_next(window, cx);
         }
         self.notice.clear();
     }
 
-    pub fn find_next(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn find_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(query) = &self.search.query {
+            self.find(query.to, window, cx);
+        }
+    }
+
+    pub fn find_previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(query) = &self.search.query {
+            let to = match query.to {
+                Direction::Next => Direction::Prev,
+                Direction::Prev => Direction::Next,
+            };
+            self.find(to, window, cx);
+        }
+    }
+
+    fn find(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
         let matches = self.matches(cx);
         let Some(query) = self.search.query.as_mut() else {
             return;
         };
         query.highlight = true;
-        let backwards = query.backwards != reverse;
         let text = query.text.clone();
         cx.notify();
 
@@ -251,7 +269,7 @@ impl Root {
             true => before(newest.end)..newest.end,
             false => newest.clone(),
         };
-        let Some(index) = step(&matches, &current, backwards) else {
+        let Some(index) = step(&matches, &current, to) else {
             self.notice = format!("not found: {text}");
             return;
         };
@@ -305,17 +323,17 @@ impl Root {
             self.word_pattern(cx)
         };
         if let Some(pattern) = pattern {
-            self.set_search(&pattern, false, Case::Exact);
+            self.set_search(&pattern, Direction::Next, Case::Exact);
         }
     }
 
-    pub fn search_word(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn search_word(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if let Some(pattern) = self.word_pattern(cx)
-            && self.set_search(&pattern, backwards, Case::Exact)
+            && self.set_search(&pattern, to, Case::Exact)
         {
             self.remember_position(cx);
-            self.find_next(false, window, cx);
+            self.find_next(window, cx);
         }
     }
 
@@ -333,10 +351,10 @@ impl Root {
 
     pub fn search_project(&mut self, text: &str, cx: &mut Context<Self>) {
         // This also highlights the text, and lets `n` continue, in the file that gets picked.
-        if text.is_empty() || !self.set_search(text, false, Case::Smart) {
+        if text.is_empty() || !self.set_search(text, Direction::Next, Case::Smart) {
             return;
         }
-        let Ok(query) = build(text, has_capital(text), true) else {
+        let Ok(query) = build(text, Case::Smart, true) else {
             return;
         };
         let text = text.to_string();
@@ -406,19 +424,19 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_capital, step};
+    use super::{Direction, has_capital, step};
 
     #[test]
     fn step_wraps_in_both_directions() {
         let matches = [2..5, 8..9, 20..22];
-        assert_eq!(step(&matches, &(0..0), false), Some(0));
-        assert_eq!(step(&matches, &(2..5), false), Some(1));
-        assert_eq!(step(&matches, &(2..2), false), Some(1));
-        assert_eq!(step(&matches, &(20..22), false), Some(0));
-        assert_eq!(step(&matches, &(8..9), true), Some(0));
-        assert_eq!(step(&matches, &(2..5), true), Some(2));
-        assert_eq!(step(&[], &(0..0), false), None);
-        assert_eq!(step(&[], &(0..0), true), None);
+        assert_eq!(step(&matches, &(0..0), Direction::Next), Some(0));
+        assert_eq!(step(&matches, &(2..5), Direction::Next), Some(1));
+        assert_eq!(step(&matches, &(2..2), Direction::Next), Some(1));
+        assert_eq!(step(&matches, &(20..22), Direction::Next), Some(0));
+        assert_eq!(step(&matches, &(8..9), Direction::Prev), Some(0));
+        assert_eq!(step(&matches, &(2..5), Direction::Prev), Some(2));
+        assert_eq!(step(&[], &(0..0), Direction::Next), None);
+        assert_eq!(step(&[], &(0..0), Direction::Prev), None);
     }
 
     #[test]

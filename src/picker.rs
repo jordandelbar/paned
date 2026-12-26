@@ -247,7 +247,8 @@ impl Root {
         self.explain = matches!(picker.kind, Kind::Problems);
         self.picker = None;
         match target {
-            Target::File(path) => self.open_file(path, review, cx),
+            Target::File(path) if review => self.review_file(path, cx),
+            Target::File(path) => self.open_file(path, cx),
             Target::Symbol { symbol, path } => self.open_symbol(*symbol, path, cx),
             Target::Agent(agent) => self.send_comments_to(agent, cx),
             Target::Buffer {

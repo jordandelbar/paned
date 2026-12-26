@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use editor::Editor;
+use editor::{Direction, Editor};
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
 use language::{Buffer, BufferEvent, Point};
 use project::Project;
@@ -167,13 +167,13 @@ impl Tabs {
         }
     }
 
-    fn cycle(&mut self, forward: bool, wrap: bool) {
+    fn cycle(&mut self, to: Direction, wrap: bool) {
         let last = self.all.len() - 1;
-        self.active = match (forward, self.active) {
-            (true, active) if active < last => active + 1,
-            (true, _) if wrap => 0,
-            (false, active) if active > 0 => active - 1,
-            (false, _) if wrap => last,
+        self.active = match (to, self.active) {
+            (Direction::Next, active) if active < last => active + 1,
+            (Direction::Next, _) if wrap => 0,
+            (Direction::Prev, active) if active > 0 => active - 1,
+            (Direction::Prev, _) if wrap => last,
             (_, active) => active,
         };
     }
@@ -242,12 +242,12 @@ impl Root {
 
     pub fn cycle(
         &mut self,
-        forward: bool,
+        to: Direction,
         wrap: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.tabs.cycle(forward, wrap);
+        self.tabs.cycle(to, wrap);
         self.focus_active(window, cx);
     }
 
@@ -265,11 +265,15 @@ impl Root {
         cx.notify();
     }
 
-    pub fn close_buffer(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !force && self.tab().is_dirty(cx) {
+    pub fn close_buffer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().is_dirty(cx) {
             self.notice = "unsaved changes (:bc! discards them)".into();
-            return;
+        } else {
+            self.discard_buffer(window, cx);
         }
+    }
+
+    pub fn discard_buffer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.project.clone();
         let closed = self.tabs.close(|| {
             let buffer = cx.new(|cx| Buffer::local("", cx));

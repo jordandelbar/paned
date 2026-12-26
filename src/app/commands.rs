@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use gpui::{Context, TaskExt as _, Window};
+use gpui::{Context, Entity, TaskExt as _, Window};
+use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
 
 use super::Root;
@@ -30,7 +31,20 @@ impl Root {
         }
     }
 
-    pub fn open_file(&mut self, path: PathBuf, review: bool, cx: &mut Context<Self>) {
+    pub fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.open_then(path, cx, |_, _, _, _| {});
+    }
+
+    pub fn review_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.open_then(path, cx, Self::review);
+    }
+
+    fn open_then(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Entity<Buffer>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let open = self
             .project
             .update(cx, |project, cx| project.open_local_buffer(&path, cx));
@@ -39,9 +53,7 @@ impl Root {
                 Ok(buffer) => {
                     this.remember_position(cx);
                     this.show(buffer.clone(), Some(path), window, cx);
-                    if review {
-                        this.review(buffer, window, cx);
-                    }
+                    then(this, buffer, window, cx);
                 }
                 Err(error) => this.notice = format!("cannot open {}: {error:#}", path.display()),
             }
@@ -160,8 +172,8 @@ impl Root {
                 window,
                 cx,
             ),
-            "bc" => self.close_buffer(false, window, cx),
-            "bc!" => self.close_buffer(true, window, cx),
+            "bc" => self.close_buffer(window, cx),
+            "bc!" => self.discard_buffer(window, cx),
             "q" | "qa" => self.quit(cx),
             "q!" | "qa!" => self.quit_and_discard(cx),
             other => match other.parse::<u32>() {

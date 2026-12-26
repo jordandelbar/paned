@@ -165,7 +165,7 @@ impl Root {
     }
 }
 
-fn window_rows(window: &Window) -> u16 {
+pub fn window_rows(window: &Window) -> u16 {
     (window.viewport_size().height / px(CELL_HEIGHT)).round() as u16
 }
 

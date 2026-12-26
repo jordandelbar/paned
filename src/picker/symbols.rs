@@ -1,14 +1,15 @@
 use std::{collections::BTreeMap, ops::Range, path::PathBuf};
 
+use editor::display_map::ToDisplayPoint as _;
 use fuzzy_nucleo::{MaxResults, StringMatchCandidate, StringMatchOptions};
-use gpui::{App, Context};
+use gpui::{App, Context, Window};
 use language::{Bias, Point, ToPoint as _};
 use project::lsp_store::SymbolLocation;
 use theme::ActiveTheme as _;
 
 use super::{Kind, LIMIT, Match, Picker, Target};
 use crate::{
-    app::Root,
+    app::{Root, mouse::window_rows},
     render::{
         self,
         popup::{self, Look},
@@ -22,9 +23,17 @@ pub struct Symbol {
 
 pub struct Outline {
     pub symbols: BTreeMap<Point, Symbol>,
-    pub previewed: Option<Point>,
+    previewed: Option<Point>,
     pub origin: gpui::Point<f64>,
     pub area: render::PopupArea,
+}
+
+impl Outline {
+    /// The code below has to stay in view.
+    pub fn rows(&self, text_rows: usize) -> usize {
+        let room = (text_rows / 2).saturating_sub(render::SYMBOL_LIST_TOP);
+        self.symbols.len().min(12).min(room.max(1))
+    }
 }
 
 impl Root {
@@ -79,6 +88,40 @@ impl Root {
         let mut picker = Picker::new(Kind::Outline(outline), symbols);
         picker.selected = selected;
         self.picker = Some(picker);
+    }
+
+    pub fn preview_symbol(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text_rows = usize::from(window_rows(window));
+        let Some(picker) = self.picker.as_mut() else {
+            return;
+        };
+        let Some((point, symbol)) = picker.symbol() else {
+            return;
+        };
+        let row = symbol.rows.start;
+        let Kind::Outline(outline) = &mut picker.kind else {
+            return;
+        };
+        if outline.previewed.replace(point) == Some(point) {
+            return;
+        }
+        let covered = outline.rows(text_rows) + render::SYMBOL_LIST_TOP + 1;
+        self.tab().editor.clone().update(cx, |editor, cx| {
+            let snapshot = editor.display_snapshot(cx);
+            let multibuffer = snapshot.buffer_snapshot();
+            let anchor = multibuffer.as_singleton().and_then(|buffer| {
+                multibuffer.anchor_in_buffer(buffer.anchor_before(Point::new(row, 0)))
+            });
+            let Some(anchor) = anchor else { return };
+            let row = anchor.to_display_point(&snapshot).row().0 as f64;
+            let mut scroll = editor.scroll_position(cx);
+            let on_screen = row - scroll.y;
+            // Stays in place while the symbol starts in view.
+            if on_screen < covered as f64 || on_screen > text_rows as f64 * 0.8 {
+                scroll.y = (row - covered as f64).max(0.);
+                editor.set_scroll_position(scroll, window, cx);
+            }
+        });
     }
 
     pub fn pick_project_symbol(&mut self, cx: &mut Context<Self>) {

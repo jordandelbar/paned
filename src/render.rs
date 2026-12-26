@@ -64,7 +64,6 @@ fn draw_editor(
     window: &mut Window,
     cx: &mut Context<Root>,
 ) -> io::Result<(Option<Cell>, CursorShape)> {
-    boxes::preview_symbol(root, canvas.text_rows, window, cx);
     let editor = root.tab().editor.clone();
     let view = View::new(&editor, canvas.text_rows, window, cx);
     let marks = Marks::new(root, &view, window, cx);

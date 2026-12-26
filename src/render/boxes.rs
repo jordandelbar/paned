@@ -1,8 +1,6 @@
 use std::{io, ops::Range};
 
-use editor::display_map::ToDisplayPoint;
 use gpui::{Context, Hsla, Window, point};
-use language::Point;
 use unicode_width::UnicodeWidthStr as _;
 
 use super::{
@@ -13,7 +11,7 @@ use super::{
 };
 use crate::{
     app::Root,
-    picker::{Kind, Match, Outline, Picker},
+    picker::{Match, Outline, Picker},
 };
 
 const MAX_WIDTH: usize = 72;
@@ -214,50 +212,6 @@ impl Border {
 
 pub const SYMBOL_LIST_TOP: usize = 3;
 
-/// The code below has to stay in view.
-fn symbol_list_rows(count: usize, text_rows: usize) -> usize {
-    let room = (text_rows / 2).saturating_sub(SYMBOL_LIST_TOP);
-    count.min(12).min(room.max(1))
-}
-
-pub fn preview_symbol(
-    root: &mut Root,
-    text_rows: usize,
-    window: &mut Window,
-    cx: &mut Context<Root>,
-) {
-    let Some(picker) = root.picker.as_mut() else {
-        return;
-    };
-    let Some((point, symbol)) = picker.symbol() else {
-        return;
-    };
-    let row = symbol.rows.start;
-    let Kind::Outline(outline) = &mut picker.kind else {
-        return;
-    };
-    if outline.previewed.replace(point) == Some(point) {
-        return;
-    }
-    let covered = symbol_list_rows(outline.symbols.len(), text_rows) + SYMBOL_LIST_TOP + 1;
-    root.tab().editor.clone().update(cx, |editor, cx| {
-        let snapshot = editor.display_snapshot(cx);
-        let multibuffer = snapshot.buffer_snapshot();
-        let anchor = multibuffer.as_singleton().and_then(|buffer| {
-            multibuffer.anchor_in_buffer(buffer.anchor_before(Point::new(row, 0)))
-        });
-        let Some(anchor) = anchor else { return };
-        let row = ToDisplayPoint::to_display_point(&anchor, &snapshot).row().0 as f64;
-        let mut scroll = editor.scroll_position(cx);
-        let on_screen = row - scroll.y;
-        // Stays in place while the symbol starts in view.
-        if on_screen < covered as f64 || on_screen > text_rows as f64 * 0.8 {
-            scroll.y = (row - covered as f64).max(0.);
-            editor.set_scroll_position(scroll, window, cx);
-        }
-    });
-}
-
 pub fn draw_symbols(
     canvas: &mut Canvas,
     picker: &Picker,
@@ -270,7 +224,7 @@ pub fn draw_symbols(
     let left = canvas.columns.saturating_sub(width + 2) / 2;
     let top = canvas.bar_rows;
     // The same height while typing.
-    let rows = symbol_list_rows(outline.symbols.len(), canvas.text_rows);
+    let rows = outline.rows(canvas.text_rows);
     let first = picker.first_shown(rows as u16 + 1);
     let background = canvas.colors.editor_background;
     let border = Border {

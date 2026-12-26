@@ -139,6 +139,7 @@ async fn run(
             window.defer(cx, |window, cx| window.draw(cx).clear(cx));
         })?;
         window.update(cx, |root, window, cx| {
+            root.preview_symbol(window, cx);
             let frame = render::frame(root, window, cx)?;
             let mut stdout = io::stdout().lock();
             stdout.write_all(&frame)?;

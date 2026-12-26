@@ -1,4 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use editor::Direction;
 use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
@@ -8,7 +9,7 @@ use crate::features::search::Case;
 #[derive(Clone, Copy)]
 pub enum PromptKind {
     Command,
-    Search { backwards: bool },
+    Search(Direction),
     ProjectSearch,
     Rename,
     Comment,
@@ -18,8 +19,8 @@ impl PromptKind {
     fn label(self) -> &'static str {
         match self {
             Self::Command => ":",
-            Self::Search { backwards: false } => "/",
-            Self::Search { backwards: true } => "?",
+            Self::Search(Direction::Next) => "/",
+            Self::Search(Direction::Prev) => "?",
             Self::ProjectSearch => "search project: ",
             Self::Rename => "rename to: ",
             Self::Comment => "💬 ",
@@ -66,12 +67,12 @@ impl Root {
                     PromptKind::Comment => self.finish_comment(&text, cx),
                     PromptKind::Rename => self.rename(text, cx),
                     PromptKind::ProjectSearch => self.search_project(&text, cx),
-                    PromptKind::Search { backwards } => {
+                    PromptKind::Search(to) => {
                         // The preview moved the cursor, so go back to search from where it was.
                         self.restore_origin(window, cx);
-                        if text.is_empty() || self.set_search(&text, backwards, Case::Smart) {
+                        if text.is_empty() || self.set_search(&text, to, Case::Smart) {
                             self.remember_position(cx);
-                            self.find_next(false, window, cx);
+                            self.find_next(window, cx);
                         }
                     }
                 }

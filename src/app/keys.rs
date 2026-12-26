@@ -94,11 +94,11 @@ impl Render for Root {
             // Zed's own skip warnings about unused code, and stop at hints.
             .capture_action(cx.listener(|this, _: &GoToDiagnostic, window, cx| {
                 cx.stop_propagation();
-                this.next_problem(true, window, cx);
+                this.next_problem(Direction::Next, window, cx);
             }))
             .capture_action(cx.listener(|this, _: &GoToPreviousDiagnostic, window, cx| {
                 cx.stop_propagation();
-                this.next_problem(false, window, cx);
+                this.next_problem(Direction::Prev, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowProblem, window, cx| {
                 this.show_problem(window, cx);
@@ -108,15 +108,15 @@ impl Render for Root {
                 this.pick_project_symbol(cx);
             }))
             .on_action(cx.listener(|this, _: &CloseActiveItem, window, cx| {
-                this.close_buffer(false, window, cx);
+                this.close_buffer(window, cx);
             }))
             .on_action(cx.listener(|this, _: &PickProblem, _, cx| this.pick_problem(cx)))
             .on_action(cx.listener(|this, action: &ActivateNextItem, window, cx| {
-                this.cycle(true, action.wrap_around, window, cx);
+                this.cycle(Direction::Next, action.wrap_around, window, cx);
             }))
             .on_action(
                 cx.listener(|this, action: &ActivatePreviousItem, window, cx| {
-                    this.cycle(false, action.wrap_around, window, cx);
+                    this.cycle(Direction::Prev, action.wrap_around, window, cx);
                 }),
             )
             .on_action(cx.listener(|this, _: &DeploySearch, _, cx| {

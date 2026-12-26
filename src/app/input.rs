@@ -1,4 +1,5 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use editor::Direction;
 use gpui::{Context, Keystroke, Modifiers, Window};
 
 use super::{
@@ -74,16 +75,23 @@ impl Root {
             }
             KeyCode::Char(typed @ ('/' | '?')) if command => {
                 self.start_search(cx);
-                let backwards = typed == '?';
-                self.prompt = Some(Prompt::new(PromptKind::Search { backwards }, String::new()));
+                let to = if typed == '/' {
+                    Direction::Next
+                } else {
+                    Direction::Prev
+                };
+                self.prompt = Some(Prompt::new(PromptKind::Search(to), String::new()));
             }
-            KeyCode::Char(repeat @ ('n' | 'N')) if command && self.search.is_set() => {
-                self.find_next(repeat == 'N', window, cx);
+            KeyCode::Char('n') if command && self.search.is_set() => self.find_next(window, cx),
+            KeyCode::Char('N') if command && self.search.is_set() => {
+                self.find_previous(window, cx);
             }
             KeyCode::Char('*') if first && mode == Mode::HelixNormal => self.search_selection(cx),
-            KeyCode::Char('*') if first && normal => self.search_word(false, window, cx),
+            KeyCode::Char('*') if first && normal => {
+                self.search_word(Direction::Next, window, cx);
+            }
             KeyCode::Char('#') if first && mode == Mode::Normal => {
-                self.search_word(true, window, cx);
+                self.search_word(Direction::Prev, window, cx);
             }
             KeyCode::Esc if normal => {
                 self.search.hide();
