@@ -8,7 +8,7 @@ Nothing here changes what zedlib does, except the bug marked below.
 Each step is one or more small commits. All suites and reference screens must pass after each one.
 
 - [x] 0. Characterization tests
-- [ ] 1. Small types: prompt, vim mode, positions, problem kind
+- [x] 1. Small types: prompt, vim mode, positions, problem kind
 - [ ] 2. Picker: one enum for its kinds, and real fields for its entries
 - [ ] 3. Split `render::frame`: first work out what to show, then draw it
 - [ ] 4. Take `Root` apart, one feature at a time
@@ -65,6 +65,10 @@ Fix: one enum, where each kind holds its own data.
 | List entries, `src/picker.rs` | one string, split on two spaces to find the path again | path, place and detail |
 | Chosen agent, `src/comments.rs` | its address stored as a file path | an entry type of its own |
 | Notices, about 40 places | plain text | `info` and `error` helpers |
+
+Step 1 did the first three rows. Positions use types that Zed already has: `DisplayPoint` in the
+text, and gpui's `Point` and `Size` for cells. Notices stay plain text, as nothing treats an error
+differently from other messages. The list entries and the chosen agent belong to step 2.
 
 Bug, found by reading and not reproduced yet: `space e` cuts off the name of a file that has two
 spaces in it, because of how list entries are split. Fix it in its own commit.

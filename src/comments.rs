@@ -11,10 +11,15 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use futures::future::{Either, select};
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
-use language::{Buffer, DiagnosticSeverity, Point, ToPoint as _};
+use language::{Buffer, Point, ToPoint as _};
 use serde_json::Value;
 
-use crate::{Root, picker, render, session::SavedComment};
+use crate::{
+    Root, lsp, picker,
+    prompt::{Prompt, PromptKind},
+    render,
+    session::SavedComment,
+};
 
 /// Longer selections are only named, as the agent can read the file.
 const MAX_LINES: u32 = 12;
@@ -53,12 +58,9 @@ impl Comment {
             text += "\n```";
         }
         for entry in buffer.diagnostics_in_range::<_, Point>(whole, false) {
-            let kind = match entry.diagnostic.severity {
-                DiagnosticSeverity::ERROR => "error",
-                DiagnosticSeverity::WARNING => "warning",
-                _ => continue,
-            };
-            if entry.diagnostic.is_primary {
+            if entry.diagnostic.is_primary
+                && let Some(kind) = lsp::problem_kind(entry.diagnostic.severity)
+            {
                 text += &format!("\n{kind}: {}", entry.diagnostic.message);
             }
         }
@@ -160,7 +162,7 @@ impl Root {
         let rows = self.commented_rows(cx);
         let existing = self.comment_on(&rows, cx);
         let text = existing.map_or_else(String::new, |index| self.comments[index].text.clone());
-        self.prompt = Some(('c', text));
+        self.prompt = Some(Prompt::new(PromptKind::Comment, text));
     }
 
     /// Empty text removes the comment.

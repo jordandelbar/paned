@@ -9,7 +9,13 @@ use language::{Buffer, Point, Selection, ToOffset as _};
 use project::search::{SearchQuery, SearchResult};
 use util::paths::PathMatcher;
 
-use crate::{Root, picker::Picker, render};
+use crate::{
+    Root,
+    mode::Mode,
+    picker::Picker,
+    prompt::{Prompt, PromptKind},
+    render,
+};
 
 /// Project search stops here; the picker's own filter narrows the rest.
 const LIMIT: usize = 1000;
@@ -168,13 +174,17 @@ impl Root {
 
     /// Shows the first match for a half typed search.
     pub fn preview_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((kind @ ('/' | '?'), text)) = self.prompt.clone() else {
+        let Some(Prompt {
+            kind: PromptKind::Search { backwards },
+            text,
+        }) = self.prompt.clone()
+        else {
             return;
         };
         self.restore_selections(window, cx);
         self.search = None;
         // Half typed patterns are often invalid, which only matters once Enter is pressed.
-        if !text.is_empty() && self.set_search(&text, kind == '?', false) {
+        if !text.is_empty() && self.set_search(&text, backwards, false) {
             self.find_next(false, window, cx);
         }
         self.notice.clear();
@@ -191,7 +201,7 @@ impl Root {
         cx.notify();
 
         let editor = self.tab().editor.clone();
-        let mode = editor.update(cx, |editor, cx| render::vim_mode(editor, window, cx));
+        let mode = editor.update(cx, |editor, cx| Mode::of(editor, window, cx));
         let buffer = self.tab().buffer.read(cx).snapshot();
         let (newest, tail) = {
             let editor = editor.read(cx);
@@ -207,7 +217,7 @@ impl Root {
                 .next()
                 .map_or(0, char::len_utf8)
         };
-        let visual = mode.starts_with("visual");
+        let visual = mode == Mode::Visual;
         let current = match visual {
             // Vim searches from the cursor, which is one end of a visual selection.
             true if reversed => newest.start..after(newest.start),
@@ -231,7 +241,7 @@ impl Root {
             } else {
                 after(start)..found.start
             }
-        } else if mode.starts_with("helix") {
+        } else if mode.is_helix() {
             found
         } else {
             found.start..found.start
@@ -243,7 +253,7 @@ impl Root {
                 return;
             };
             // Helix keeps the earlier selections while in select mode.
-            let mut ranges = if mode == "helix_select" {
+            let mut ranges = if mode == Mode::HelixSelect {
                 editor.selections.disjoint_anchor_ranges().collect()
             } else {
                 Vec::new()

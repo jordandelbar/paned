@@ -8,8 +8,8 @@ use unicode_width::UnicodeWidthStr as _;
 
 use crate::{
     Root,
+    mode::Mode,
     popup::{self, Line, Look, Popup, Text},
-    render,
 };
 
 /// Someone who knows the next key has pressed it by then. Below gpui's own timeout of a second.
@@ -20,8 +20,8 @@ impl Root {
     /// Whether more keys are expected, either by gpui or by a Helix command such as `]`.
     fn expects_keys(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let editor = self.tab().editor.clone();
-        let mode = editor.update(cx, |editor, cx| render::vim_mode(editor, window, cx));
-        mode == "waiting" || (mode != "insert" && window.has_pending_keystrokes())
+        let mode = editor.update(cx, |editor, cx| Mode::of(editor, window, cx));
+        mode == Mode::Waiting || (mode != Mode::Insert && window.has_pending_keystrokes())
     }
 
     pub fn pending_keys_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {

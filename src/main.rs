@@ -7,9 +7,11 @@ mod extensions;
 mod follow;
 mod hints;
 mod lsp;
+mod mode;
 mod mouse;
 mod picker;
 mod popup;
+mod prompt;
 mod render;
 mod search;
 mod session;
@@ -61,6 +63,8 @@ use workspace::{
 };
 
 use lsp::Goto;
+use mode::Mode;
+use prompt::{Prompt, PromptKind};
 
 /// gpui's no-op text system advances every glyph by 0.6em, so a 10px font gives a 6x10 cell.
 const CELL_WIDTH: f32 = 6.;
@@ -168,8 +172,7 @@ pub struct Root {
     comments: Vec<comments::Comment>,
     /// Positions to return to with ctrl-o.
     jumps: Vec<(Entity<Buffer>, language::Anchor)>,
-    /// The prompt's kind (`:`, `/`, `?`, `r` for rename, `p` for project search, or `c` for a comment) and the text typed after it.
-    pub prompt: Option<(char, String)>,
+    pub prompt: Option<Prompt>,
     pub search: Option<search::Search>,
     /// The selections and search from before `/` or `?`, restored by escape.
     origin: Option<search::Origin>,
@@ -273,7 +276,7 @@ impl Render for Root {
                 }),
             )
             .on_action(cx.listener(|this, _: &DeploySearch, _, cx| {
-                this.prompt = Some(('p', String::new()));
+                this.prompt = Some(Prompt::new(PromptKind::ProjectSearch, String::new()));
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Follow, _, cx| this.start_follow(cx)))
@@ -641,56 +644,6 @@ impl Root {
             },
         }
         cx.notify();
-    }
-
-    fn prompt_key(&mut self, key: event::KeyEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, prompt)) = self.prompt.as_mut() else {
-            return;
-        };
-        match key.code {
-            KeyCode::Enter => {
-                let Some((kind, text)) = self.prompt.take() else {
-                    return;
-                };
-                if kind == ':' {
-                    self.run_command(&text, window, cx);
-                } else if kind == 'c' {
-                    self.finish_comment(&text, cx);
-                } else if kind == 'r' {
-                    self.rename(text, cx);
-                } else if kind == 'p' {
-                    self.search_project(&text, cx);
-                } else {
-                    // The preview moved the cursor, so go back to search from where it was.
-                    self.restore_origin(window, cx);
-                    if text.is_empty() || self.set_search(&text, kind == '?', false) {
-                        self.remember_position(cx);
-                        self.find_next(false, window, cx);
-                    }
-                }
-            }
-            KeyCode::Esc => self.cancel_prompt(window, cx),
-            KeyCode::Backspace => {
-                if prompt.pop().is_none() {
-                    self.cancel_prompt(window, cx);
-                }
-                self.preview_search(window, cx);
-            }
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                prompt.clear();
-                self.preview_search(window, cx);
-            }
-            KeyCode::Char(character) => {
-                prompt.push(character);
-                self.preview_search(window, cx);
-            }
-            _ => {}
-        }
-    }
-
-    fn cancel_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt = None;
-        self.restore_origin(window, cx);
     }
 }
 
@@ -1140,25 +1093,29 @@ fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Con
             // Zed handles these keys in its workspace, which does not exist here. Left alone they
             // would do nothing, and the text typed after them would run as normal mode commands.
             let editor = root.tab().editor.clone();
-            let mode = editor.update(cx, |editor, cx| render::vim_mode(editor, window, cx));
-            let normal = matches!(mode.as_str(), "normal" | "helix_normal");
-            let selecting = mode.starts_with("visual") || mode == "helix_select";
+            let mode = editor.update(cx, |editor, cx| Mode::of(editor, window, cx));
+            let normal = mode.is_normal();
             match key.code {
-                KeyCode::Char(kind @ (':' | '/' | '?'))
-                    if (normal || selecting)
+                KeyCode::Char(typed @ (':' | '/' | '?'))
+                    if (normal || mode.is_selecting())
                         && !window.has_pending_keystrokes()
                         && !key
                             .modifiers
                             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                 {
-                    if kind != ':' {
+                    let kind = if typed == ':' {
+                        PromptKind::Command
+                    } else {
                         root.start_search(cx);
-                    }
-                    root.prompt = Some((kind, String::new()));
+                        PromptKind::Search {
+                            backwards: typed == '?',
+                        }
+                    };
+                    root.prompt = Some(Prompt::new(kind, String::new()));
                     return;
                 }
                 KeyCode::Char(repeat @ ('n' | 'N'))
-                    if (normal || selecting)
+                    if (normal || mode.is_selecting())
                         && root.search.is_some()
                         && !window.has_pending_keystrokes()
                         && !key
@@ -1169,10 +1126,10 @@ fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Con
                     return;
                 }
                 KeyCode::Char('*') if normal && !window.has_pending_keystrokes() => {
-                    root.search_selection(false, mode == "helix_normal", window, cx);
+                    root.search_selection(false, mode == Mode::HelixNormal, window, cx);
                     return;
                 }
-                KeyCode::Char('#') if mode == "normal" && !window.has_pending_keystrokes() => {
+                KeyCode::Char('#') if mode == Mode::Normal && !window.has_pending_keystrokes() => {
                     root.search_selection(true, false, window, cx);
                     return;
                 }
@@ -1205,12 +1162,12 @@ fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Con
             root.picker_query_changed(cx);
         }
         Event::Paste(text) => match root.prompt.as_mut() {
-            Some((_, prompt)) => {
-                prompt.extend(text.chars().filter(|c| !c.is_control()));
+            Some(prompt) => {
+                prompt.text.extend(text.chars().filter(|c| !c.is_control()));
                 root.preview_search(window, cx);
             }
             None => root.tab().editor.clone().update(cx, |editor, cx| {
-                if render::vim_mode(editor, window, cx) == "insert" {
+                if Mode::of(editor, window, cx) == Mode::Insert {
                     editor.insert(&text.replace("\r\n", "\n").replace('\r', "\n"), window, cx);
                 }
             }),

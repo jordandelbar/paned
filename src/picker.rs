@@ -27,7 +27,7 @@ use theme::ActiveTheme as _;
 use crate::{
     Root, lsp,
     popup::{self, Look},
-    render,
+    render::{self, Cell},
 };
 
 const LIMIT: usize = 100;
@@ -617,7 +617,7 @@ impl Root {
 
     pub fn picker_click(
         &mut self,
-        (column, row): (u16, u16),
+        at: Cell,
         rows: u16,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -627,10 +627,10 @@ impl Root {
             .as_mut()
             .filter(|picker| !picker.symbols.is_empty())
         {
-            let (area, row) = (&picker.area, usize::from(row));
-            if !area.columns.contains(&usize::from(column)) || !area.rows.contains(&row) {
+            let area = &picker.area;
+            if !area.contains(at) {
                 self.close_picker(window, cx);
-            } else if let Some(row) = row.checked_sub(area.rows.start + render::SYMBOL_LIST_TOP)
+            } else if let Some(row) = at.y.checked_sub(area.rows.start + render::SYMBOL_LIST_TOP)
                 && row < area.step
             {
                 picker.selected = area.scrolled + row;
@@ -639,7 +639,7 @@ impl Root {
             return;
         }
         if let Some(picker) = self.picker.as_mut()
-            && let Some(row) = usize::from(row).checked_sub(1)
+            && let Some(row) = at.y.checked_sub(1)
             && picker.first_shown(rows) + row < picker.matches.len()
         {
             picker.selected = picker.first_shown(rows) + row;

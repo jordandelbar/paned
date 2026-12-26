@@ -10,7 +10,10 @@ use gpui::{
 };
 use unicode_width::UnicodeWidthChar as _;
 
-use crate::{CELL_HEIGHT, CELL_WIDTH, Root, render};
+use crate::{
+    CELL_HEIGHT, CELL_WIDTH, Root,
+    render::{self, Cell},
+};
 
 const SCROLL_ROWS: f64 = 3.;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -25,7 +28,7 @@ pub const DISABLE: &str = "\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?1000l";
 #[derive(Default)]
 pub struct Mouse {
     /// When, where and how many times in a row the button was last pressed.
-    last: Option<(Instant, (u16, u16), usize)>,
+    last: Option<(Instant, Cell, usize)>,
     /// The button went down on text, so a drag selects.
     selecting: bool,
     unfocused: bool,
@@ -42,7 +45,7 @@ impl Mouse {
         self.unfocused || self.focused_at.is_some_and(|at| at.elapsed() < FOCUS_CLICK)
     }
 
-    fn clicks(&mut self, at: (u16, u16)) -> usize {
+    fn clicks(&mut self, at: Cell) -> usize {
         let count = match self.last {
             Some((when, place, count)) if place == at && when.elapsed() < DOUBLE_CLICK => {
                 count % 3 + 1
@@ -58,14 +61,17 @@ impl Root {
     pub fn mouse_event(&mut self, event: MouseEvent, window: &mut Window, cx: &mut Context<Self>) {
         let rows = window_rows(window);
         let bar_rows = self.bar_rows();
-        let in_popup = self.popup.columns.contains(&usize::from(event.column))
-            && self.popup.rows.contains(&usize::from(event.row));
+        let at = point(event.column.into(), event.row.into());
         let wheel = match event.kind {
             MouseEventKind::ScrollUp => -SCROLL_ROWS as isize,
             MouseEventKind::ScrollDown => SCROLL_ROWS as isize,
             _ => 0,
         };
-        if wheel != 0 && in_popup && self.picker.is_none() && self.scroll_popup(wheel, cx) {
+        if wheel != 0
+            && self.popup.contains(at)
+            && self.picker.is_none()
+            && self.scroll_popup(wheel, cx)
+        {
             return;
         }
         match event.kind {
@@ -80,15 +86,13 @@ impl Root {
                     return;
                 }
                 self.interrupt(cx);
-                let clicks = self.mouse.clicks((event.column, event.row));
+                let clicks = self.mouse.clicks(at);
                 if self.picker.is_some() {
-                    let at = (event.column, event.row);
                     self.picker_click(at, bar_rows + rows + 1, window, cx);
                 } else if event.row < bar_rows {
                     let columns = (window.viewport_size().width / px(CELL_WIDTH)).round() as usize;
                     let labels = self.tab_labels(cx);
-                    let clicked =
-                        render::label_at(&labels, self.active, columns, event.column.into());
+                    let clicked = render::label_at(&labels, self.active, columns, at.x);
                     if let Some(index) = clicked {
                         self.active = index;
                         self.focus_active(window, cx);

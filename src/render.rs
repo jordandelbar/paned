@@ -17,7 +17,7 @@ use editor::{
     DisplayPoint, Editor,
     display_map::{DisplayRow, DisplaySnapshot, ToDisplayPoint},
 };
-use gpui::{App, Context, FontStyle, FontWeight, Hsla, Rgba, Window};
+use gpui::{App, Context, FontStyle, FontWeight, Hsla, Rgba, Size, Window, point, size};
 use language::{CursorShape, LanguageAwareStyling};
 use multi_buffer::MultiBufferRow;
 use settings::IndentGuideColoring;
@@ -26,6 +26,7 @@ use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use crate::{
     Root, lsp,
+    mode::Mode,
     picker::Picker,
     popup::{self, Line, Look, Popup},
 };
@@ -39,6 +40,9 @@ const MAX_POPUP_ROWS: usize = 20;
 const MIN_COMMENT_WIDTH: usize = 5;
 const INDENT_GUIDE: char = '▏';
 
+/// A place on the screen, counted from its top left corner or from the text's.
+pub type Cell = gpui::Point<usize>;
+
 /// Where the box was last drawn, for scrolling it.
 #[derive(Default)]
 pub struct PopupArea {
@@ -51,11 +55,10 @@ pub struct PopupArea {
     pub scrolled: usize,
 }
 
-pub fn vim_mode(editor: &Editor, window: &mut Window, cx: &mut App) -> String {
-    editor
-        .key_context(window, cx)
-        .get("vim_mode")
-        .map_or_else(|| "no vim".into(), |mode| mode.to_string())
+impl PopupArea {
+    pub fn contains(&self, cell: Cell) -> bool {
+        self.columns.contains(&cell.x) && self.rows.contains(&cell.y)
+    }
 }
 
 /// The newest cursor's position in the file. Expanded hunks add rows to the multibuffer, so its own
@@ -98,12 +101,8 @@ fn color(color: Hsla) -> Color {
 }
 
 struct Selection {
-    range: Range<(u32, u32)>,
-    head: (u32, u32),
-}
-
-fn position(point: DisplayPoint) -> (u32, u32) {
-    (point.row().0, point.column())
+    range: Range<DisplayPoint>,
+    head: DisplayPoint,
 }
 
 /// The width of the change marker and line numbers, in cells.
@@ -201,15 +200,15 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let (snapshot, style, scroll, mode, shape, selections, newest) =
         editor_entity.update(cx, |editor, cx| {
             let snapshot = editor.display_snapshot(cx);
-            let mode = vim_mode(editor, window, cx);
+            let mode = Mode::of(editor, window, cx);
             let line_mode = editor.selections.line_mode();
-            let on_character = mode == "visual" || mode.starts_with("helix");
+            let on_character = mode == Mode::Visual || mode.is_helix();
             let selections = editor
                 .selections
                 .all_display(&snapshot)
                 .into_iter()
                 .map(|selection| {
-                    let (start, end) = (position(selection.start), position(selection.end));
+                    let (start, end) = (selection.start, selection.end);
                     let mut head = selection.head();
                     // Vim's cursor sits on the last selected character, Zed's sits after it.
                     if on_character && start != end && !selection.reversed {
@@ -222,14 +221,11 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
                         head = snapshot.clip_point(before, language::Bias::Left);
                     }
                     let range = if line_mode {
-                        (start.0, 0)..(end.0, u32::MAX)
+                        DisplayPoint::new(start.row(), 0)..DisplayPoint::new(end.row(), u32::MAX)
                     } else {
                         start..end
                     };
-                    Selection {
-                        range,
-                        head: position(head),
-                    }
+                    Selection { range, head }
                 })
                 .collect::<Vec<_>>();
             let newest = editor.selections.newest_anchor().id;
@@ -310,7 +306,9 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let fresh = visible_matches(&root.fresh(cx), &snapshot, first_row..end_row);
     let comments = root.shown_comments(cx);
     let mut cut_comments = vec![true; comments.len()];
-    let head_row = selections.get(newest).map(|selection| selection.head.0);
+    let head_row = selections
+        .get(newest)
+        .map(|selection| selection.head.row().0);
     let head_line = buffer_head(editor_entity.read(cx), cx).row;
     let mut on_deleted = false;
     let mut box_row = None;
@@ -321,16 +319,11 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         buffer,
     )
     .row;
-    let severity_color = |severity| match severity {
-        DiagnosticSeverity::ERROR => status_colors.error,
-        DiagnosticSeverity::WARNING => status_colors.warning,
-        DiagnosticSeverity::INFORMATION => status_colors.info,
-        _ => status_colors.hint,
-    };
+    let severity_color = |severity| lsp::severity_color(severity, &status_colors);
     let (mut errors, mut warnings) = (0, 0);
     let mut line_diagnostic: Option<(DiagnosticSeverity, String)> = None;
     // Words to mark where the server only reports a point, such as "expected a semicolon".
-    let mut marked_words = Vec::<(Range<(u32, u32)>, Hsla)>::new();
+    let mut marked_words = Vec::<(Range<DisplayPoint>, Hsla)>::new();
     let problems = buffer
         .diagnostics_in_range(language::Point::zero()..buffer.max_point())
         .filter(|entry| entry.diagnostic.is_primary)
@@ -346,7 +339,7 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
             if start.row == end.row && end.column - start.column <= 1 {
                 let (word, kind) = buffer.surrounding_word(start, None);
                 if kind == Some(language::CharKind::Word) {
-                    let display = |at| position(ToDisplayPoint::to_display_point(&at, &snapshot));
+                    let display = |at| ToDisplayPoint::to_display_point(&at, &snapshot);
                     marked_words.push((
                         display(word.start)..display(word.end),
                         severity_color(severity),
@@ -374,7 +367,7 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
 
     let symbol = root.picker.as_ref().and_then(|picker| picker.symbol());
     let symbol_rows = symbol.map(|(_, symbol)| symbol.rows.clone());
-    let nothing_open = root.tab().path.is_none() && buffer.is_empty() && mode != "insert";
+    let nothing_open = root.tab().path.is_none() && buffer.is_empty() && mode != Mode::Insert;
     let welcome = (nothing_open && !root.restoring).then(|| welcome(&root.search_root, &colors));
 
     for screen_row in 0..text_rows {
@@ -451,7 +444,7 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
                     .is_none_or(|next| next.wrapped_buffer_row.is_none())
         });
         if ended_line == Some(head_line) {
-            box_row = Some(screen_row);
+            box_row = Some(screen_row as usize);
         }
         let comments = comments
             .iter()
@@ -473,12 +466,15 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
             .collect::<Vec<_>>();
         loop {
             let next = chunks.next().filter(|(character, _)| *character != '\n');
-            let point = (row, byte_column);
+            let point = DisplayPoint::new(DisplayRow(row), byte_column);
             if let Some(selection) = selections.get(newest)
                 && selection.head == point
                 && cell >= first_column
             {
-                cursor_cell = Some((gutter + cell - first_column, screen_row));
+                cursor_cell = Some(gpui::point(
+                    gutter + cell - first_column,
+                    screen_row as usize,
+                ));
             }
             // Any other problem comes with the text's own style.
             let problem = marked_words
@@ -602,7 +598,7 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         }
         // The cursor line's diagnostic follows its text when there is room, as in Zed's inline
         // diagnostics, and goes to the status line otherwise.
-        if cursor_cell.is_some_and(|(_, y)| y == screen_row)
+        if cursor_cell.is_some_and(|cell| cell.y == screen_row as usize)
             && painted + MIN_DIAGNOSTIC_WIDTH <= columns
             && let Some((severity, message)) = line_diagnostic.take()
         {
@@ -642,12 +638,12 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         .match_count(cx)
         .map_or_else(String::new, |count| format!(" | {count}"));
     let mode = if root.follow.is_some() {
-        "FOLLOWING".into()
+        "FOLLOWING"
     } else {
-        mode.trim_start_matches("helix_").to_uppercase()
+        mode.label()
     };
     let line = match &root.prompt {
-        Some((kind, prompt)) => visible_prompt(*kind, prompt, left),
+        Some(prompt) => prompt.shown(left),
         None if root.notice.is_empty() && line_diagnostic.is_some() => {
             let message = line_diagnostic.map(|(_, message)| message);
             format!(" {} | {}", mode, message.unwrap_or_default())
@@ -714,20 +710,20 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
             border: colors.text_accent,
             cut: false,
         };
-        (!popup.lines.is_empty()).then_some(((gutter, box_row.unwrap_or(cell.1)), popup))
+        (!popup.lines.is_empty()).then_some((point(gutter, box_row.unwrap_or(cell.y)), popup))
     });
     let shown = popup.filter(|_| root.prompt.is_none() && root.picker.is_none());
     if shown.is_none() {
         root.popup = PopupArea::default();
     }
-    if let Some(((x, y), popup)) = shown {
+    if let Some((at, popup)) = shown {
         root.popup = draw_popup(
             &mut out,
             &popup,
             root.popup.scrolled,
-            (x, y),
+            at,
             bar_rows,
-            (columns, text_rows),
+            size(columns, text_rows as usize),
             &colors,
         )?;
     }
@@ -741,33 +737,33 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
                 &mut out,
                 &hints,
                 0,
-                (columns, text_rows),
+                point(columns, text_rows as usize),
                 bar_rows,
-                (columns, text_rows),
+                size(columns, text_rows as usize),
                 &colors,
             )?;
         }
     }
 
     let mut cursor = match &root.prompt {
-        Some((kind, prompt)) => Some((
-            visible_prompt(*kind, prompt, left).width(),
-            u32::from(rows.saturating_sub(1)),
+        Some(prompt) => Some(point(
+            prompt.shown(left).width(),
+            usize::from(rows.saturating_sub(1)),
         )),
-        None => cursor_cell.map(|(x, y)| (x, y + u32::from(bar_rows))),
+        None => cursor_cell.map(|cell| cell + point(0, usize::from(bar_rows))),
     };
     if let Some(picker) = root.picker.as_mut() {
         cursor = Some(draw_symbols(
             &mut out, picker, bar_rows, columns, text_rows, &colors,
         )?);
     }
-    if let Some((x, y)) = cursor.filter(|(x, _)| *x < columns) {
+    if let Some(cursor) = cursor.filter(|cursor| cursor.x < columns) {
         let shape = match shape {
             CursorShape::Bar => SetCursorStyle::SteadyBar,
             CursorShape::Underline => SetCursorStyle::SteadyUnderScore,
             CursorShape::Block | CursorShape::Hollow => SetCursorStyle::SteadyBlock,
         };
-        queue!(out, MoveTo(x as u16, y as u16), shape, Show)?;
+        queue!(out, MoveTo(cursor.x as u16, cursor.y as u16), shape, Show)?;
     }
     queue!(out, EndSynchronizedUpdate)?;
     Ok(out)
@@ -778,7 +774,7 @@ fn visible_matches(
     matches: &[Range<usize>],
     snapshot: &DisplaySnapshot,
     rows: Range<u32>,
-) -> Vec<Range<(u32, u32)>> {
+) -> Vec<Range<DisplayPoint>> {
     let multibuffer = snapshot.buffer_snapshot();
     let Some(buffer) = multibuffer.as_singleton() else {
         return Vec::new();
@@ -796,9 +792,7 @@ fn visible_matches(
     let end = buffer.point_to_offset(language::Point::new(*last, buffer.line_len(*last)));
     let display = |at: usize| {
         let anchor = multibuffer.anchor_in_buffer(buffer.anchor_before(at))?;
-        Some(position(ToDisplayPoint::to_display_point(
-            &anchor, snapshot,
-        )))
+        Some(ToDisplayPoint::to_display_point(&anchor, snapshot))
     };
     matches
         .iter()
@@ -936,7 +930,7 @@ fn preview_symbol(root: &mut Root, text_rows: u32, window: &mut Window, cx: &mut
             multibuffer.anchor_in_buffer(buffer.anchor_before(language::Point::new(row, 0)))
         });
         let Some(anchor) = anchor else { return };
-        let row = position(ToDisplayPoint::to_display_point(&anchor, &snapshot)).0 as f64;
+        let row = ToDisplayPoint::to_display_point(&anchor, &snapshot).row().0 as f64;
         let mut scroll = editor.scroll_position(cx);
         let on_screen = row - scroll.y;
         // Stays in place while the symbol starts in view.
@@ -955,7 +949,7 @@ fn draw_symbols(
     columns: usize,
     text_rows: u32,
     colors: &theme::ThemeColors,
-) -> io::Result<(usize, u32)> {
+) -> io::Result<Cell> {
     let widest = picker
         .symbols
         .values()
@@ -1049,7 +1043,7 @@ fn draw_symbols(
         scrolled: first,
     };
     let typed = picker.query.width().min(width.saturating_sub(2));
-    Ok((left + 2 + typed, top as u32 + 1))
+    Ok(point(left + 2 + typed, top + 1))
 }
 
 const WELCOME_WIDTH: usize = 46;
@@ -1114,15 +1108,16 @@ fn draw_popup(
     out: &mut Vec<u8>,
     popup: &Popup,
     scrolled: usize,
-    (x, y): (usize, u32),
+    at: Cell,
     bar_rows: u16,
-    (columns, text_rows): (usize, u32),
+    room: Size<usize>,
     colors: &theme::ThemeColors,
 ) -> io::Result<PopupArea> {
-    let below = text_rows.saturating_sub(y + 1);
+    let y = at.y;
+    let below = room.height.saturating_sub(y + 1);
     // With no room for more than the border, the text comes first.
     let edge = usize::from(below.max(y) > 2);
-    let wanted = (popup.lines.len().min(MAX_POPUP_ROWS) + 2 * edge) as u32;
+    let wanted = popup.lines.len().min(MAX_POPUP_ROWS) + 2 * edge;
     let (top, rows) = if wanted <= below || below >= y {
         (y + 1, wanted.min(below))
     } else {
@@ -1133,10 +1128,10 @@ fn draw_popup(
         Line::Rule => 0,
     });
     let width = (widths.max().unwrap_or(0) + 2)
-        .min(columns.saturating_sub(2 * edge))
+        .min(room.width.saturating_sub(2 * edge))
         .min(MAX_POPUP_WIDTH + 2);
-    let left = x.min(columns.saturating_sub(width + 2 * edge));
-    let (top, rows) = (top as usize, rows as usize - 2 * edge);
+    let left = at.x.min(room.width.saturating_sub(width + 2 * edge));
+    let rows = rows - 2 * edge;
     // A short popup still has to show the selection.
     let hidden = popup.lines.len().saturating_sub(rows);
     let first = popup.selected.map_or(scrolled.min(hidden), |selected| {
@@ -1248,31 +1243,6 @@ fn fit(text: &str, width: usize) -> String {
             used <= width
         })
         .collect()
-}
-
-/// The prompt with the end of a long text, where the cursor is.
-fn visible_prompt(kind: char, prompt: &str, columns: usize) -> String {
-    let label = prompt_label(kind);
-    let room = columns.saturating_sub(label.width() + 1);
-    let mut shown = prompt;
-    while shown.width() > room {
-        let mut rest = shown.chars();
-        rest.next();
-        shown = rest.as_str();
-    }
-    label + shown
-}
-
-fn prompt_label(kind: char) -> String {
-    if kind == 'r' {
-        "rename to: ".into()
-    } else if kind == 'c' {
-        "💬 ".into()
-    } else if kind == 'p' {
-        "search project: ".into()
-    } else {
-        kind.to_string()
-    }
 }
 
 fn picker_frame(

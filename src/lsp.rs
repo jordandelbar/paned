@@ -27,6 +27,7 @@ use crate::{
     Root, Tab,
     picker::{Match, Picker},
     popup::{self, Line, Look, Popup, with_code, wrap},
+    prompt::{Prompt, PromptKind},
     render,
 };
 
@@ -189,7 +190,7 @@ impl Root {
         let snapshot = buffer.read(cx).snapshot();
         let (word, _) = snapshot.surrounding_word(point, None);
         let word = snapshot.text_for_range(word).collect::<String>();
-        self.prompt = Some(('r', word.trim().to_string()));
+        self.prompt = Some(Prompt::new(PromptKind::Rename, word.trim().to_string()));
         cx.notify();
     }
 
@@ -353,10 +354,12 @@ pub fn problem_kind(severity: DiagnosticSeverity) -> Option<&'static str> {
     }
 }
 
-pub fn problem_color(severity: DiagnosticSeverity, cx: &App) -> Hsla {
+pub fn severity_color(severity: DiagnosticSeverity, colors: &theme::StatusColors) -> Hsla {
     match severity {
-        DiagnosticSeverity::ERROR => cx.theme().status().error,
-        _ => cx.theme().status().warning,
+        DiagnosticSeverity::ERROR => colors.error,
+        DiagnosticSeverity::WARNING => colors.warning,
+        DiagnosticSeverity::INFORMATION => colors.info,
+        _ => colors.hint,
     }
 }
 
@@ -407,7 +410,7 @@ fn explain(buffer: &MultiBufferSnapshot, row: u32, width: usize, cx: &App) -> Ve
         .filter(|entry| !is_repeat(entry, &entries))
         .filter_map(|entry| {
             let problem = entry.diagnostic;
-            let color = Some(problem_color(problem.severity, cx));
+            let color = Some(severity_color(problem.severity, cx.theme().status()));
             let text = format!("{}: {}", problem_kind(problem.severity)?, problem.message);
             let mut texts = Vec::new();
             for (index, line) in text.lines().enumerate() {
