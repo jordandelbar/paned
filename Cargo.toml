@@ -32,6 +32,7 @@ language_extension = { path = "../zed/crates/language_extension" }
 languages = { path = "../zed/crates/languages", features = ["load-grammars"] }
 lsp = { path = "../zed/crates/lsp" }
 managed_resources = { path = "../zed/crates/managed_resources" }
+multi_buffer = { path = "../zed/crates/multi_buffer" }
 paths = { path = "../zed/crates/paths" }
 project = { path = "../zed/crates/project" }
 settings = { path = "../zed/crates/settings" }

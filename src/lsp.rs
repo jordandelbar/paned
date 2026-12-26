@@ -11,6 +11,7 @@ use editor::{
 use gpui::{App, AppContext as _, Context, Entity, Task, TaskExt as _, Window};
 use language::{Buffer, Point, ToPoint as _};
 use project::{Location, LocationLink, ProjectTransaction};
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use crate::{
     Root, Tab,
@@ -343,15 +344,22 @@ fn window_start(selected: usize, len: usize) -> usize {
         .min(len.saturating_sub(1))
 }
 
-fn wrap(line: &str, width: usize) -> Vec<String> {
+pub fn wrap(line: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in line.split_inclusive(' ') {
-        let current = lines.last().map_or(0, |line| line.chars().count());
-        if current > 0 && current + word.trim_end().chars().count() > width {
+        let current = lines.last().map_or(0, |line| line.width());
+        if current > 0 && current + word.trim_end().width() > width {
             lines.push(String::new());
         }
-        if let Some(line) = lines.last_mut() {
-            line.push_str(word);
+        for character in word.chars() {
+            let current = lines.last().map_or(0, |line| line.width());
+            // Only words longer than a line get here with no room left.
+            if character != ' ' && current > 0 && current + character.width().unwrap_or(0) > width {
+                lines.push(String::new());
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push(character);
+            }
         }
     }
     lines
@@ -365,6 +373,8 @@ mod tests {
     fn wraps_at_words_and_keeps_blank_lines() {
         assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
         assert_eq!(wrap("", 8), [""]);
+        assert_eq!(wrap("a longest_word", 8), ["a ", "longest_", "word"]);
+        assert_eq!(wrap("💬💬💬", 4), ["💬💬", "💬"]);
     }
 
     #[test]

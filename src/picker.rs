@@ -45,6 +45,8 @@ pub struct Picker {
     pub stream: Option<Task<()>>,
     /// Lists files with uncommitted changes, kept up to date while open.
     pub changes: bool,
+    /// Set when choosing the agent that gets the comments.
+    pub agents: Vec<crate::comments::Agent>,
     /// The project search stopped early.
     pub limited: bool,
 }
@@ -70,6 +72,8 @@ impl Picker {
     pub fn count(&self) -> String {
         let kind = if self.changes {
             "changed files"
+        } else if !self.agents.is_empty() {
+            "agents, choose who gets the comments"
         } else if self.locations.is_some() {
             "results"
         } else {
@@ -277,7 +281,12 @@ impl Root {
         if let Some(chosen) = picker.matches.get(picker.selected) {
             let Match { path, location, .. } = chosen.clone();
             let review = picker.changes;
+            let agents = std::mem::take(&mut picker.agents);
             self.picker = None;
+            if !agents.is_empty() {
+                self.agent_picked(&agents, &path, cx);
+                return;
+            }
             match location {
                 Some((buffer, point)) => {
                     let window = self.window;

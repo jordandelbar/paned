@@ -12919,6 +12919,7 @@ dependencies = [
  "languages",
  "lsp",
  "managed_resources",
+ "multi_buffer",
  "paths",
  "project",
  "regex",

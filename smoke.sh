@@ -229,4 +229,26 @@ expect '1 of 3' 'hash goes backwards'
 keys v /; tmux_ send-keys -l 'end'; keys Enter d
 expect '1 nd foo' 'a visual selection extends to the match'
 keys ':' 'q' '!' Enter
+
+# Indent guides.
+sed -i 's/"editor.background"/"editor.indent_guide": "#141516", "editor.indent_guide_active": "#171819", &/' \
+  "$XDG_CONFIG_HOME/zed/themes/t.json"
+printf 'fn a() {\n    if b {\n        c();\n\n        d("    e");\n    }\n}\n' >"$work/a.rs"
+start
+expect '▏   if b {' 'an indented line has a guide'
+expect '▏   ▏   c();' 'a nested line has two'
+expect $'  4 ▏   ▏\n' 'guides continue through a blank line'
+expect 'd("    e");' 'spaces inside the text have none'
+keys j j
+expect '38;2;20;21;22m▏' 'guides use the theme color' -e
+expect '38;2;23;24;25m▏' 'the block with the cursor uses the active color' -e
+keys '>' '>'
+expect '▏   ▏   ▏   c();' 'indenting adds a guide'
+keys ':' 'q' '!' Enter
+sed -i 's/{ \/\/ comments/{ "indent_guides": { "enabled": false }, \/\/ comments/' "$XDG_CONFIG_HOME/zed/settings.json"
+start
+expect '     if b {' 'the Zed setting turns guides off'
+if [[ $(screen) == *▏* ]]; then echo 'FAILED: no guides are left'; screen; exit 1; fi
+echo 'ok: no guides are left'
+keys ':' 'q' '!' Enter
 echo 'all passed'

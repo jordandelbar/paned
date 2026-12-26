@@ -2,6 +2,8 @@
 # Plays an agent that edits files on disk while zedlib follows.
 set -euo pipefail
 unset WAYLAND_DISPLAY DISPLAY # Leaves the real clipboard alone.
+# Polling only sees one edit per second to a file, so a quick second one is lost.
+unset ZED_FILE_WATCHER_MODE
 cd "$(dirname "$0")"
 binary=$PWD/target/debug/zedlib
 work=$(mktemp -d)

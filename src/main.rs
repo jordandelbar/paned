@@ -1,6 +1,7 @@
 //! Zed's real `Editor` and `vim` crates, running in a headless gpui window and drawn to a terminal.
 
 mod clipboard;
+mod comments;
 mod config;
 mod extensions;
 mod follow;
@@ -73,6 +74,8 @@ const USAGE: &str = "usage: zedlib [file | directory]
   *                           search for the word (vim) or the selection (helix)
   space /                     search the whole project (also g / in vim)
   ctrl-s                      save (vim insert mode keeps Zed's own binding)
+  space m                     comment on the selected lines for the agent (empty removes it)
+  space M                     send the comments to the agent in this herdr tab or space
   mouse                       click, drag, double-click, wheel; also in pickers and the buffer line
 
   Changes since the last commit             helix        vim
@@ -92,6 +95,10 @@ gpui::actions!(
         PickBuffer,
         /// Picks one of the files with uncommitted changes.
         PickChange,
+        /// Writes a comment for the agent on the selected lines.
+        Comment,
+        /// Sends the comments to the agent in the same herdr tab or space.
+        SendComments,
         /// Shows changes on disk as they happen, until a key is pressed.
         Follow
     ]
@@ -131,9 +138,11 @@ pub struct Root {
     /// Set while following changes on disk.
     pub follow: Option<follow::Follow>,
     mouse: mouse::Mouse,
+    /// Written for the agent, and not sent yet.
+    comments: Vec<comments::Comment>,
     /// Positions to return to with ctrl-o.
     jumps: Vec<(Entity<Buffer>, language::Anchor)>,
-    /// The prompt's kind (`:`, `/`, `?`, `r` for rename, or `p` for project search) and the text typed after it.
+    /// The prompt's kind (`:`, `/`, `?`, `r` for rename, `p` for project search, or `c` for a comment) and the text typed after it.
     pub prompt: Option<(char, String)>,
     pub search: Option<search::Search>,
     /// The selections and search from before `/` or `?`, restored by escape.
@@ -197,6 +206,8 @@ impl Render for Root {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Follow, _, cx| this.start_follow(cx)))
+            .on_action(cx.listener(|this, _: &Comment, _, cx| this.start_comment(cx)))
+            .on_action(cx.listener(|this, _: &SendComments, _, cx| this.send_comments(cx)))
             .on_action(cx.listener(|this, _: &PickChange, _, cx| this.pick_change(cx)))
             .on_action(cx.listener(|this, _: &PickBuffer, _, cx| this.pick_buffer(cx)))
             .on_action(cx.listener(|this, _: &workspace::GoBack, window, cx| {
@@ -221,6 +232,13 @@ impl Root {
                 self.notice = format!(
                     "unsaved changes in {} (:q! discards them)",
                     tab.name(&self.search_root)
+                );
+                cx.notify();
+            }
+            None if !self.comments.is_empty() => {
+                self.notice = format!(
+                    "{} not sent (space M sends, :q! discards)",
+                    comments::counted(self.comments.len())
                 );
                 cx.notify();
             }
@@ -499,6 +517,8 @@ impl Root {
                 };
                 if kind == ':' {
                     self.run_command(&text, window, cx);
+                } else if kind == 'c' {
+                    self.finish_comment(&text, cx);
                 } else if kind == 'r' {
                     self.rename(text, cx);
                 } else if kind == 'p' {
@@ -517,6 +537,10 @@ impl Root {
                 if prompt.pop().is_none() {
                     self.cancel_prompt(window, cx);
                 }
+                self.preview_search(window, cx);
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                prompt.clear();
                 self.preview_search(window, cx);
             }
             KeyCode::Char(character) => {
@@ -731,7 +755,10 @@ fn init(cx: &mut App) -> Result<String> {
     // In Helix space does nothing by itself, so it can wait for the next key.
     let helix = "Editor && (vim_mode == helix_normal || vim_mode == helix_select)";
     cx.bind_keys([gpui::KeyBinding::new("space", gpui::NoAction, Some(helix))]);
+    let selecting = "Editor && (vim_mode == normal || vim_mode == helix_normal || vim_mode == visual || vim_mode == helix_select)";
     cx.bind_keys([
+        gpui::KeyBinding::new("space m", Comment, Some(selecting)),
+        gpui::KeyBinding::new("space shift-m", SendComments, Some(selecting)),
         gpui::KeyBinding::new("space b", PickBuffer, Some(normal)),
         gpui::KeyBinding::new("space g", PickChange, Some(normal)),
         gpui::KeyBinding::new("space shift-f", Follow, Some(normal)),
@@ -904,6 +931,7 @@ async fn open(
                 review: None,
                 follow: None,
                 mouse: Default::default(),
+                comments: Vec::new(),
                 jumps: Vec::new(),
                 prompt: None,
                 search: None,

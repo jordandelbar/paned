@@ -19,6 +19,8 @@ use editor::{
 };
 use gpui::{App, Context, FontStyle, FontWeight, Hsla, Rgba, Window};
 use language::{CursorShape, LanguageAwareStyling};
+use multi_buffer::MultiBufferRow;
+use settings::IndentGuideColoring;
 use theme::ActiveTheme as _;
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
@@ -27,6 +29,9 @@ use crate::{Root, lsp, picker::Picker};
 /// Below this many free cells, a diagnostic is not worth starting after the text.
 const MIN_DIAGNOSTIC_WIDTH: usize = 24;
 const MAX_POPUP_WIDTH: usize = 72;
+/// Room for a comment's icon and "…" after a long line.
+const MIN_COMMENT_WIDTH: usize = 5;
+const INDENT_GUIDE: char = '▏';
 
 pub fn vim_mode(editor: &Editor, window: &mut Window, cx: &mut App) -> String {
     editor
@@ -87,6 +92,76 @@ fn position(point: DisplayPoint) -> (u32, u32) {
 pub fn gutter(snapshot: &DisplaySnapshot) -> usize {
     let lines = snapshot.buffer_snapshot().max_point().row + 1;
     lines.to_string().len().max(3) + 3
+}
+
+struct IndentGuide {
+    rows: Range<u32>,
+    cell: usize,
+    color: Hsla,
+}
+
+/// The guides Zed would draw on these rows, the cursor's own block in the active color.
+// ponytail: ignores `line_width` and `background_coloring`, a cell has one thin line.
+fn indent_guides(
+    editor: &mut Editor,
+    snapshot: &DisplaySnapshot,
+    rows: Range<u32>,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> Vec<IndentGuide> {
+    let buffer = snapshot.buffer_snapshot();
+    let buffer_row = |row| {
+        let point = DisplayPoint::new(DisplayRow(row), 0).to_point(snapshot);
+        MultiBufferRow(point.row)
+    };
+    let visible = buffer_row(rows.start)..buffer_row(rows.end.saturating_sub(1));
+    let Some(guides) = editor.indent_guides(visible, snapshot, cx) else {
+        return Vec::new();
+    };
+    let active = editor
+        .find_active_indent_guide_indices(&guides, snapshot, window, cx)
+        .unwrap_or_default();
+    let theme = cx.theme();
+    let display_row = |row, column| {
+        let point = language::Point::new(row, column);
+        ToDisplayPoint::to_display_point(&point, snapshot).row().0
+    };
+    guides
+        .iter()
+        .enumerate()
+        .filter_map(|(index, guide)| {
+            let active = active.contains(&index);
+            let color = match guide.settings.coloring {
+                IndentGuideColoring::Disabled => return None,
+                IndentGuideColoring::Fixed if active => theme.colors().editor_indent_guide_active,
+                IndentGuideColoring::Fixed => theme.colors().editor_indent_guide,
+                IndentGuideColoring::IndentAware => theme
+                    .accents()
+                    .color_for_index(guide.depth)
+                    .alpha(if active { 0.4 } else { 0.2 }),
+            };
+            let end = display_row(guide.end_row.0, buffer.line_len(guide.end_row));
+            Some(IndentGuide {
+                rows: display_row(guide.start_row.0, 0)..end + 1,
+                cell: guide.indent_level() as usize,
+                color,
+            })
+        })
+        .collect()
+}
+
+/// The newest selection, as positions in the file.
+pub fn buffer_selection(editor: &Editor, cx: &App) -> (language::Point, language::Point) {
+    let snapshot = editor.buffer().read(cx).snapshot(cx);
+    let newest = editor.selections.newest_anchor();
+    let point = |anchor| {
+        let (anchor, buffer) = snapshot.anchor_to_buffer_anchor(anchor)?;
+        Some(language::ToPoint::to_point(&anchor, buffer))
+    };
+    (
+        point(newest.start).unwrap_or_default(),
+        point(newest.end).unwrap_or_default(),
+    )
 }
 
 // ponytail: repaints every row on each change; diff against the last frame if it shows over ssh.
@@ -175,6 +250,10 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let digits = gutter - 3;
     let foreground = style.text.color;
     let background = colors.editor_background;
+    let mut guides = editor_entity.update(cx, |editor, cx| {
+        indent_guides(editor, &snapshot, first_row..end_row, window, cx)
+    });
+    guides.sort_by_key(|guide| guide.cell);
 
     let mut out = Vec::with_capacity(16 * 1024);
     queue!(out, BeginSynchronizedUpdate, Hide)?;
@@ -199,7 +278,7 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
                 .chars()
                 .map(move |character| (character, highlight))
         });
-    let mut infos = snapshot.row_infos(DisplayRow(first_row));
+    let mut infos = snapshot.row_infos(DisplayRow(first_row)).peekable();
     let highlight = root.search.as_ref().is_some_and(|search| search.highlight);
     let found = if highlight {
         visible_matches(&root.matches(cx), &snapshot, first_row..end_row)
@@ -207,6 +286,12 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         Vec::new()
     };
     let fresh = visible_matches(&root.fresh(cx), &snapshot, first_row..end_row);
+    let comments = root.shown_comments(cx);
+    let mut cut_comments = vec![true; comments.len()];
+    let head_row = selections.get(newest).map(|selection| selection.head.0);
+    let head_line = buffer_head(editor_entity.read(cx), cx).row;
+    let mut on_deleted = false;
+    let mut box_row = None;
     let mut cursor_cell = None;
 
     let cursor_row = editor::ToPoint::to_point(
@@ -296,9 +381,35 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         let row_background = info.diff_status.map_or(background, |status| {
             background.blend(hunk_color(status.kind).opacity(0.18))
         });
+        let deleted = info.diff_status.is_some_and(|status| status.is_deleted());
+        // The line whose last part this is, as long lines can wrap.
+        let ended_line = info.buffer_row.or(info.wrapped_buffer_row).filter(|_| {
+            !deleted
+                && infos
+                    .peek()
+                    .is_none_or(|next| next.wrapped_buffer_row.is_none())
+        });
+        if ended_line == Some(head_line) {
+            box_row = Some(screen_row);
+        }
+        let comments = comments
+            .iter()
+            .enumerate()
+            .filter(|(_, (rows, _))| ended_line.is_some_and(|line| line + 1 == rows.end));
+        // The cursor's line keeps all of its room, as the box shows the comment there.
+        let text_columns = if head_row != Some(row) && comments.clone().next().is_some() {
+            columns.saturating_sub(MIN_COMMENT_WIDTH)
+        } else {
+            columns
+        };
+        on_deleted |= deleted && head_row == Some(row);
         let mut byte_column = 0u32;
         let mut cell = 0usize;
         let mut painted = gutter;
+        let guides = guides
+            .iter()
+            .filter(|guide| guide.rows.contains(&row) && guide.cell >= first_column)
+            .collect::<Vec<_>>();
         loop {
             let next = chunks.next().filter(|(character, _)| *character != '\n');
             let point = (row, byte_column);
@@ -357,9 +468,12 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
                 break;
             };
             byte_column += character.len_utf8() as u32;
-            let character = printable(character);
+            let guide = guides
+                .iter()
+                .find(|guide| character == ' ' && guide.cell == cell);
+            let character = guide.map_or_else(|| printable(character), |_| INDENT_GUIDE);
             let width = character.width().unwrap_or(0);
-            let visible = cell >= first_column && painted + width <= columns;
+            let visible = cell >= first_column && painted + width <= text_columns;
             cell += width;
             if !visible {
                 continue;
@@ -369,9 +483,10 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
                 out,
                 SetAttribute(Attribute::Reset),
                 SetBackgroundColor(color(cell_background)),
-                SetForegroundColor(color(
-                    background.blend(highlight.color.unwrap_or(foreground))
-                ))
+                SetForegroundColor(color(match guide {
+                    Some(guide) => cell_background.blend(guide.color),
+                    None => background.blend(highlight.color.unwrap_or(foreground)),
+                }))
             )?;
             if highlight.font_weight.is_some_and(|w| w >= FontWeight::BOLD) {
                 queue!(out, SetAttribute(Attribute::Bold))?;
@@ -395,6 +510,35 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
             SetAttribute(Attribute::Reset),
             SetBackgroundColor(color(row_background))
         )?;
+        // Guides continue through blank lines, which have no spaces to draw them on.
+        for guide in guides {
+            let at = gutter + guide.cell - first_column;
+            if (painted..columns).contains(&at) {
+                queue!(
+                    out,
+                    Print(" ".repeat(at - painted)),
+                    SetForegroundColor(color(row_background.blend(guide.color))),
+                    Print(INDENT_GUIDE)
+                )?;
+                painted = at + 1;
+            }
+        }
+        for (index, (_, comment)) in comments {
+            let whole = format!("  {comment}");
+            let room = columns.saturating_sub(painted);
+            cut_comments[index] = whole.width() > room;
+            let comment = if cut_comments[index] && room >= MIN_COMMENT_WIDTH {
+                fit(&whole, room - 1) + "…"
+            } else {
+                fit(&whole, room)
+            };
+            queue!(
+                out,
+                SetForegroundColor(color(colors.text_accent)),
+                Print(&comment)
+            )?;
+            painted += comment.width();
+        }
         // The cursor line's diagnostic follows its text when there is room, as in Zed's inline
         // diagnostics, and goes to the status line otherwise.
         if cursor_cell.is_some_and(|(_, y)| y == screen_row)
@@ -435,7 +579,7 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
         mode.to_uppercase()
     };
     let line = match &root.prompt {
-        Some((kind, prompt)) => format!("{}{prompt}", prompt_label(*kind)),
+        Some((kind, prompt)) => visible_prompt(*kind, prompt, columns),
         None if root.notice.is_empty() && line_diagnostic.is_some() => {
             let message = line_diagnostic.map(|(_, message)| message);
             format!(" {} | {}", mode, message.unwrap_or_default())
@@ -461,20 +605,36 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
                 character
             }
         })
-        .take(columns)
         .collect::<String>();
+    let line = fit(&line, columns);
+    let padding = " ".repeat(columns - line.width());
     queue!(
         out,
         MoveTo(0, rows.saturating_sub(1)),
         SetAttribute(Attribute::Reset),
         SetBackgroundColor(color(colors.status_bar_background)),
         SetForegroundColor(color(foreground)),
-        Print(format!("{line:<columns$}"))
+        Print(format!("{line}{padding}"))
     )?;
 
     let popup = cursor_cell.and_then(|cell| {
         let width = columns.saturating_sub(4).min(MAX_POPUP_WIDTH);
-        Some((cell, lsp::popup(editor_entity.read(cx), width, cx)?))
+        if let Some(popup) = lsp::popup(editor_entity.read(cx), width, cx) {
+            return Some((cell, popup));
+        }
+        // Keeps the line numbers in view.
+        let width = width.min(columns.saturating_sub(gutter + 2));
+        let lines = comments
+            .iter()
+            .zip(cut_comments)
+            .filter(|((rows, _), cut)| *cut && !on_deleted && rows.contains(&head_line))
+            .flat_map(|((_, comment), _)| lsp::wrap(comment, width))
+            .collect::<Vec<_>>();
+        let popup = lsp::Popup {
+            lines,
+            selected: None,
+        };
+        (!popup.lines.is_empty()).then_some(((gutter, box_row.unwrap_or(cell.1)), popup))
     });
     if let Some(((x, y), popup)) = popup
         && root.prompt.is_none()
@@ -492,7 +652,7 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
 
     let cursor = match &root.prompt {
         Some((kind, prompt)) => Some((
-            prompt_label(*kind).width() + prompt.width(),
+            visible_prompt(*kind, prompt, columns).width(),
             u32::from(rows.saturating_sub(1)),
         )),
         None => cursor_cell.map(|(x, y)| (x, y + u32::from(bar_rows))),
@@ -680,9 +840,24 @@ fn fit(text: &str, width: usize) -> String {
         .collect()
 }
 
+/// The prompt with the end of a long text, where the cursor is.
+fn visible_prompt(kind: char, prompt: &str, columns: usize) -> String {
+    let label = prompt_label(kind);
+    let room = columns.saturating_sub(label.width() + 1);
+    let mut shown = prompt;
+    while shown.width() > room {
+        let mut rest = shown.chars();
+        rest.next();
+        shown = rest.as_str();
+    }
+    label + shown
+}
+
 fn prompt_label(kind: char) -> String {
     if kind == 'r' {
         "rename to: ".into()
+    } else if kind == 'c' {
+        "💬 ".into()
     } else if kind == 'p' {
         "search project: ".into()
     } else {
