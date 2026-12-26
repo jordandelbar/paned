@@ -316,7 +316,7 @@ impl Root {
                 let severity = entry.diagnostic.severity;
                 let kind = lsp::problem_kind(severity)?;
                 let mut found = self.location(buffer.clone(), entry.range.start, cx)?;
-                let place = found.name.split("  ").next()?;
+                let place = self.place(&found.path, entry.range.start.row);
                 let message = entry.diagnostic.message.as_str().lines().next()?;
                 found.name = format!("{place}  {kind}: {message}");
                 Some((severity, found))

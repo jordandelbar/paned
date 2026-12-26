@@ -1,7 +1,7 @@
 # Refactoring plan
 
 Smells are named after Martin Fowler's catalog. Line numbers are from commit `9333df42`.
-Nothing here changes what zedlib does, except the bug marked below.
+Nothing here changes what zedlib does, except for the bug marked below.
 
 ## Steps
 
@@ -70,8 +70,8 @@ Step 1 did the first three rows. Positions use types that Zed already has: `Disp
 text, and gpui's `Point` and `Size` for cells. Notices stay plain text, as nothing treats an error
 differently from other messages. The list entries and the chosen agent belong to step 2.
 
-Bug, found by reading and not reproduced yet: `space e` cuts off the name of a file that has two
-spaces in it, because of how list entries are split. Fix it in its own commit.
+Bug, fixed in its own commit: `space e` cut off the name of a file that has two spaces in it,
+because list entries were split on them.
 
 ## Other smells
 

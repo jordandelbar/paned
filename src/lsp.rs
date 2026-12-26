@@ -1,7 +1,11 @@
 //! Language server features whose Zed versions need a workspace: navigation, rename, code actions.
 //! Completion, hover and diagnostics run inside `Editor` and only need drawing, in `render`.
 
-use std::{ops::Range, path::PathBuf, sync::Arc};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use ::lsp::{CompletionItemKind, NumberOrString};
 use anyhow::Result;
@@ -92,15 +96,20 @@ impl Root {
         .detach_and_log_err(cx);
     }
 
+    /// For example `src/main.rs:12`.
+    pub fn place(&self, path: &Path, row: u32) -> String {
+        let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
+        format!("{}:{}", shown.display(), row + 1)
+    }
+
     /// A picker entry for a position in a file, showing its line.
     pub fn location(&self, buffer: Entity<Buffer>, point: Point, cx: &App) -> Option<Match> {
         let path = path_of(&buffer, cx)?;
         let text = buffer.read(cx);
         let line = Point::new(point.row, 0)..Point::new(point.row, text.line_len(point.row));
         let line = text.text_for_range(line).collect::<String>();
-        let shown = path.strip_prefix(&self.search_root).unwrap_or(&path);
         Some(Match {
-            name: format!("{}:{}  {}", shown.display(), point.row + 1, line.trim()),
+            name: format!("{}  {}", self.place(&path, point.row), line.trim()),
             path,
             location: Some((buffer, Some(point))),
             ..Match::default()

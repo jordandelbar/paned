@@ -146,10 +146,12 @@ echo 'ok: and nothing else'
 echo 'ok: in a box with its parts divided'
 
 # The error list, after an agent breaks a file that is not open here.
-printf 'pub fn broken() -> u32 {\n    let unused = 1;\n    "no"\n}\n' >"$work/src/other.rs"
+printf 'pub fn broken() -> u32 {\n    let unused = 1;\n    "no"\n}\n#[path = "two  spaces.rs"]\nmod two;\n' >"$work/src/other.rs"
+printf 'pub const TWO: u32 = "two";\n' >"$work/src/two  spaces.rs"
 sed -i '1i mod other;' "$work/src/main.rs"
 sleep 1; keys Space e
 expect 'src/other.rs:3  error: ' 'space e finds an error in a file changed on disk' 400
+expect 'src/two  spaces.rs:1  error: ' 'with the whole name of a file with two spaces'
 expect 'errors and warnings' 'and says what it lists'
 for _ in $(seq 60); do [[ $(screen) == *'main.rs:10  error: mismatched'* ]] && break; sleep 0.2; done
 [[ $(screen | grep -c 'main.rs:10  error') == 1 ]] || { echo 'FAILED: rust-analyzer and cargo count once'; screen; exit 1; }
