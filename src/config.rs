@@ -79,9 +79,7 @@ fn overrides(helix: bool, cell_height: f32) -> Value {
         "buffer_font_size": cell_height,
         "buffer_line_height": { "custom": 1.0 },
         "cursor_blink": false,
-        "telemetry": { "diagnostics": false, "metrics": false },
-        // The system clipboard is unreachable from a headless window, so yanks stay in registers.
-        "vim": { "use_system_clipboard": "never" }
+        "telemetry": { "diagnostics": false, "metrics": false }
     })
 }
 
@@ -129,6 +127,5 @@ mod tests {
         assert_eq!(user["theme"], "X");
         assert_eq!(user["helix_mode"], false);
         assert_eq!(user["vim"]["gdefault"], true);
-        assert_eq!(user["vim"]["use_system_clipboard"], "never");
     }
 }

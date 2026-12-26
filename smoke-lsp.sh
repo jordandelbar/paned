@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks language server features with the rust-analyzer on PATH.
 set -euo pipefail
+unset WAYLAND_DISPLAY DISPLAY # Leaves the real clipboard alone.
 cd "$(dirname "$0")"
 binary=$PWD/target/debug/zedlib
 work=$(mktemp -d)

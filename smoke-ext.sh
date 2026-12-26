@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks extension languages with a copy of the TOML extension that Zed has installed.
 set -euo pipefail
+unset WAYLAND_DISPLAY DISPLAY # Leaves the real clipboard alone.
 cd "$(dirname "$0")"
 binary=$PWD/target/debug/zedlib
 source=${XDG_DATA_HOME:-$HOME/.local/share}/zed/extensions

@@ -83,6 +83,12 @@ fn position(point: DisplayPoint) -> (u32, u32) {
     (point.row().0, point.column())
 }
 
+/// The width of the change marker and line numbers, in cells.
+pub fn gutter(snapshot: &DisplaySnapshot) -> usize {
+    let lines = snapshot.buffer_snapshot().max_point().row + 1;
+    lines.to_string().len().max(3) + 3
+}
+
 // ponytail: repaints every row on each change; diff against the last frame if it shows over ssh.
 pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io::Result<Vec<u8>> {
     let (columns, rows) = terminal::size()?;
@@ -165,8 +171,8 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let first_row = scroll.y.max(0.) as u32;
     let first_column = scroll.x.max(0.) as usize;
     let end_row = (first_row + text_rows).min(snapshot.max_point().row().0 + 1);
-    let digits = (buffer.max_point().row + 1).to_string().len().max(3);
-    let gutter = digits + 3;
+    let gutter = gutter(&snapshot);
+    let digits = gutter - 3;
     let foreground = style.text.color;
     let background = colors.editor_background;
 
@@ -582,6 +588,19 @@ fn draw_buffer_line(
     )
 }
 
+/// The buffer whose label covers a column.
+pub fn label_at(labels: &[String], active: usize, columns: usize, column: usize) -> Option<usize> {
+    let widths = labels
+        .iter()
+        .map(|label| label.width() + 2)
+        .collect::<Vec<_>>();
+    let mut end = 0;
+    (first_label(&widths, active, columns)..labels.len()).find(|index| {
+        end += widths[*index];
+        column < end
+    })
+}
+
 /// The first label to draw so that the active one fits.
 fn first_label(widths: &[usize], active: usize, columns: usize) -> usize {
     (0..active)
@@ -673,8 +692,7 @@ fn prompt_label(kind: char) -> String {
 
 fn picker_frame(picker: &Picker, columns: usize, rows: u16, cx: &App) -> io::Result<Vec<u8>> {
     let colors = cx.theme().colors();
-    let list_rows = usize::from(rows).saturating_sub(1).max(1);
-    let first = (picker.selected + 1).saturating_sub(list_rows);
+    let first = picker.first_shown(rows);
     let mut out = Vec::with_capacity(8 * 1024);
     queue!(out, BeginSynchronizedUpdate, Hide)?;
 

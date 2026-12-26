@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Drives the real binary in tmux against a throwaway git repository.
 set -euo pipefail
+unset WAYLAND_DISPLAY DISPLAY # Leaves the real clipboard alone.
 cd "$(dirname "$0")"
 binary=$PWD/target/debug/zedlib
 work=$(mktemp -d)

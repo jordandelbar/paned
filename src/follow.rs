@@ -29,6 +29,7 @@ impl Root {
         self.remember_position(cx);
         for tab in &mut self.tabs {
             tab.seen = tab.buffer.read(cx).version();
+            tab.news = false;
         }
         self.follow = Some(Follow::default());
         self.notice = "waiting for changes, any key stops".into();
@@ -73,6 +74,29 @@ impl Root {
             .map(|entry| worktree.absolutize(&entry.path))
             .collect();
         self.files_changed(paths, cx);
+    }
+
+    /// Notes what each reload brought, even for files that are not shown because another one changed
+    /// at the same time. Otherwise their next change would lead to this one.
+    pub fn reloaded(&mut self, buffer: &Entity<Buffer>, cx: &mut Context<Self>) {
+        if self.follow.is_none() {
+            return;
+        }
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.buffer == *buffer) else {
+            return;
+        };
+        let buffer = buffer.read(cx);
+        let fresh = buffer
+            .edits_since::<usize>(&tab.seen)
+            .map(|edit| buffer.anchor_after(edit.new.start)..buffer.anchor_before(edit.new.end))
+            .collect::<Vec<_>>();
+        tab.seen = buffer.version();
+        if !fresh.is_empty() {
+            tab.fresh = fresh;
+            tab.news = true;
+        }
+        let path = tab.path.clone();
+        self.files_changed(path.into_iter().collect(), cx);
     }
 
     pub fn files_changed(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
@@ -133,17 +157,14 @@ impl Root {
             self.notice = format!("{name} has unsaved edits here, and changed on disk");
             return;
         }
-        // Nothing new means that the file is still being reloaded, which reports a change again.
-        let fresh = buffer
-            .edits_since::<usize>(&tab.seen)
-            .map(|edit| buffer.anchor_after(edit.new.start)..buffer.anchor_before(edit.new.end))
-            .collect::<Vec<_>>();
-        let Some(first) = fresh.first() else {
+        // Without news the file is still being reloaded, which reports a change again.
+        if !std::mem::take(&mut tab.news) {
+            return;
+        }
+        let Some(first) = tab.fresh.first() else {
             return;
         };
         let target = (tab.buffer.clone(), Some(first.start));
-        tab.fresh = fresh;
-        tab.seen = buffer.version();
         self.active = index;
         self.focus_active(window, cx);
         self.follow_target(target, window, cx);

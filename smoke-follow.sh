@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Plays an agent that edits files on disk while zedlib follows.
 set -euo pipefail
+unset WAYLAND_DISPLAY DISPLAY # Leaves the real clipboard alone.
 cd "$(dirname "$0")"
 binary=$PWD/target/debug/zedlib
 work=$(mktemp -d)
@@ -54,6 +55,13 @@ expect '    line 151' 'and removed lines show'
 sed 's/^other 77$/renamed over/' "$work/src/b.txt" >"$work/src/b.txt.tmp.1"
 mv "$work/src/b.txt.tmp.1" "$work/src/b.txt"
 expect 'FOLLOWING | src/b.txt | 77:1' 'opens another file, written through a temporary one'
+sed -i 's/^line 10$/passed over/' "$work/a.txt"; sleep 0.05; sed -i 's/^other 120$/shown/' "$work/src/b.txt"
+expect 'FOLLOWING | src/b.txt | 120:1' 'of two files changed together, shows the latest'
+sleep 2.5
+sed -i 's/^line 180$/newest/' "$work/a.txt"
+expect 'FOLLOWING | a.txt | 17' 'the other one goes to its next change, not the one passed over'
+sed -i 's/^other 77x*$/&/; s/^renamed over$/back again/' "$work/src/b.txt"
+expect 'FOLLOWING | src/b.txt | 77:1' 'and back to the second file'
 expect '    other 77' 'with its old line'
 printf 'fresh one\nfresh two\n' >"$work/src/new.txt"
 expect 'FOLLOWING | src/new.txt' 'opens a new file'

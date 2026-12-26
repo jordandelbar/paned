@@ -61,6 +61,12 @@ impl Picker {
         self.locations.get_or_insert_default().extend(found);
     }
 
+    /// The index in the list's first row, on a screen of `rows`.
+    pub fn first_shown(&self, rows: u16) -> usize {
+        let list_rows = usize::from(rows).saturating_sub(1).max(1);
+        (self.selected + 1).saturating_sub(list_rows)
+    }
+
     pub fn count(&self) -> String {
         let kind = if self.changes {
             "changed files"
@@ -285,6 +291,16 @@ impl Root {
                 }
                 None => self.open_file(path, review, cx),
             }
+        }
+    }
+
+    pub fn picker_click(&mut self, row: u16, rows: u16, cx: &mut Context<Self>) {
+        if let Some(picker) = self.picker.as_mut()
+            && let Some(row) = usize::from(row).checked_sub(1)
+            && picker.first_shown(rows) + row < picker.matches.len()
+        {
+            picker.selected = picker.first_shown(rows) + row;
+            self.confirm_picker(cx);
         }
     }
 

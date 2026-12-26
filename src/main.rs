@@ -1,9 +1,11 @@
 //! Zed's real `Editor` and `vim` crates, running in a headless gpui window and drawn to a terminal.
 
+mod clipboard;
 mod config;
 mod extensions;
 mod follow;
 mod lsp;
+mod mouse;
 mod picker;
 mod render;
 mod search;
@@ -22,7 +24,9 @@ use crossterm::{
         self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind,
         KeyModifiers,
     },
-    execute, terminal,
+    execute,
+    style::Print,
+    terminal,
 };
 use editor::{
     Editor,
@@ -69,6 +73,7 @@ const USAGE: &str = "usage: zedlib [file | directory]
   *                           search for the word (vim) or the selection (helix)
   space /                     search the whole project (also g / in vim)
   ctrl-s                      save (vim insert mode keeps Zed's own binding)
+  mouse                       click, drag, double-click, wheel; also in pickers and the buffer line
 
   Changes since the last commit             helix        vim
   list the changed files                    space g      space g
@@ -104,8 +109,10 @@ pub struct Tab {
     buffer: Entity<Buffer>,
     /// `None` for the empty buffer shown before a file is picked.
     pub path: Option<PathBuf>,
-    /// The version that follow mode last showed.
+    /// The version after the last reload, while following.
     seen: clock::Global,
+    /// `fresh` has not been shown yet.
+    news: bool,
     /// What the last followed change added, highlighted until escape or the next change.
     fresh: Vec<std::ops::Range<language::Anchor>>,
     _subscriptions: [Subscription; 2],
@@ -123,6 +130,7 @@ pub struct Root {
     review: Option<Entity<Buffer>>,
     /// Set while following changes on disk.
     pub follow: Option<follow::Follow>,
+    mouse: mouse::Mouse,
     /// Positions to return to with ctrl-o.
     jumps: Vec<(Entity<Buffer>, language::Anchor)>,
     /// The prompt's kind (`:`, `/`, `?`, `r` for rename, or `p` for project search) and the text typed after it.
@@ -295,6 +303,14 @@ impl Root {
     fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus_handle = gpui::Focusable::focus_handle(&self.tab().editor, cx);
         window.focus(&focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Someone has started using the file: never move the cursor for them any more.
+    fn interrupt(&mut self, cx: &mut Context<Self>) {
+        self.notice.clear();
+        self.review = None;
+        self.stop_follow();
         cx.notify();
     }
 
@@ -554,14 +570,13 @@ impl Tab {
                         this.start_extensions(&language, cx);
                     }
                     if matches!(event, BufferEvent::Reloaded) {
-                        let reloaded = this.tabs.iter().find(|tab| tab.buffer == buffer);
-                        let path = reloaded.and_then(|tab| tab.path.clone());
-                        this.files_changed(path.into_iter().collect(), cx);
+                        this.reloaded(&buffer, cx);
                     }
                 }),
             ],
             editor,
             seen: buffer.read(cx).version(),
+            news: false,
             fresh: Vec::new(),
             buffer,
             path,
@@ -649,7 +664,8 @@ impl TerminalGuard {
         execute!(
             io::stdout(),
             terminal::EnterAlternateScreen,
-            EnableBracketedPaste
+            EnableBracketedPaste,
+            Print(mouse::ENABLE)
         )?;
         Ok(guard)
     }
@@ -658,6 +674,7 @@ impl TerminalGuard {
 fn restore_terminal() {
     let restored = execute!(
         io::stdout(),
+        Print(mouse::DISABLE),
         DisableBracketedPaste,
         SetCursorStyle::DefaultUserShape,
         Show,
@@ -886,6 +903,7 @@ async fn open(
                 picker: None,
                 review: None,
                 follow: None,
+                mouse: Default::default(),
                 jumps: Vec::new(),
                 prompt: None,
                 search: None,
@@ -907,10 +925,7 @@ async fn open(
 fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Context<Root>) {
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release => {
-            root.notice.clear();
-            // Never move the cursor once someone has started using the file.
-            root.review = None;
-            root.stop_follow();
+            root.interrupt(cx);
             if root.picker.is_some() {
                 root.picker_key(key, window, cx);
                 return;
@@ -974,6 +989,9 @@ fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Con
                 });
             }
         }
+        Event::Mouse(event) => root.mouse_event(event, window, cx),
+        Event::FocusGained => root.mouse.focus_changed(true),
+        Event::FocusLost => root.mouse.focus_changed(false),
         Event::Paste(text) if root.picker.is_some() => {
             if let Some(picker) = root.picker.as_mut() {
                 picker
@@ -1090,25 +1108,28 @@ fn main() -> Result<()> {
     });
 
     let failure = Arc::new(std::sync::Mutex::new(None));
-    gpui_platform::headless().with_assets(assets::Assets).run({
-        let failure = failure.clone();
-        move |cx| {
-            let initialized = init(cx);
-            cx.spawn(async move |cx| {
-                let result = match initialized {
-                    Ok(notice) => run(path, notice, sender, receiver, cx).await,
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = result
-                    && let Ok(mut failure) = failure.lock()
-                {
-                    *failure = Some(error);
-                }
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-        }
-    });
+    let platform = clipboard::TerminalPlatform::new(gpui_platform::current_platform(true));
+    gpui::Application::with_platform(std::rc::Rc::new(platform))
+        .with_assets(assets::Assets)
+        .run({
+            let failure = failure.clone();
+            move |cx| {
+                let initialized = init(cx);
+                cx.spawn(async move |cx| {
+                    let result = match initialized {
+                        Ok(notice) => run(path, notice, sender, receiver, cx).await,
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = result
+                        && let Ok(mut failure) = failure.lock()
+                    {
+                        *failure = Some(error);
+                    }
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+        });
     drop(guard);
     let failure = failure.lock().ok().and_then(|mut failure| failure.take());
     failure.map_or(Ok(()), Err)
