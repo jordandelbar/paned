@@ -171,6 +171,11 @@ for _ in $(seq 60); do [[ $(screen) == *'main.rs:10  error: mismatched'* ]] && b
 echo 'ok: rust-analyzer and cargo count once'
 [[ $(screen -e) =~ 38\;2\;([0-9;]+)merror:.\[38\;2\;([0-9;]+)m && ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]] || { echo 'FAILED: colors'; screen -e; exit 1; }
 echo 'ok: with errors in their own color'
+keys Escape; printf 'pub fn fine() {}\n' >"$work/src/fine.rs"
+keys Space f; sleep 0.3; tmux_ send-keys -l 'fine.rs'; expect '> src/fine.rs' 'a new file is listed'; keys Enter; expect 'src/fine.rs | 1:1' 'opens a file without errors'
+sleep 0.5; [[ $(screen | tail -1) != *'✘'* ]] || { echo 'FAILED: the bar only counts this file'; screen; exit 1; }
+echo 'ok: the bar only counts this file'
+keys Space e; expect 'src/other.rs:3  error: ' 'the list still has the others'
 tmux_ send-keys -l 'other.rs:3'; sleep 0.3; keys Enter
 expect 'src/other.rs' 'enter opens it'
 expect 'error: mismatched types' 'and shows the error in full'

@@ -1,0 +1,100 @@
+# Refactoring plan
+
+Smells are named after Martin Fowler's catalog. Line numbers are from commit `9333df42`.
+Nothing here changes what zedlib does, except the bug marked below.
+
+## Steps
+
+Each step is one or more small commits. All suites and reference screens must pass after each one.
+
+- [ ] 0. Characterization tests
+- [ ] 1. Small types: prompt, vim mode, positions, problem kind
+- [ ] 2. Picker: one enum for its kinds, and real fields for its entries
+- [ ] 3. Split `render::frame`: first work out what to show, then draw it
+- [ ] 4. Take `Root` apart, one feature at a time
+- [ ] 5. Move files into the target shape
+
+## 0. Characterization tests
+
+The suites check that some text appears, so a wrong color or a shifted box can slip through.
+Record full screens, colors included, from the version before refactoring, for about 40
+situations: every list, box, prompt and mode, in wide and narrow panes. They must stay identical.
+
+The 8 scripts also each have their own copy of the same helpers, with slightly different waits.
+Move those to one shared file.
+
+## Worst smells
+
+### Long Method: `render::frame` (`src/render.rs:186`, 591 lines)
+
+Nearly every feature goes through it. It gathers the editor's state, scans the errors, paints each
+cell, places comments, builds the bottom bar and chooses which box to show. It also has side
+effects: it scrolls the code to the selected symbol, and stores where the box was drawn.
+
+Fix: Extract Function, Split Phase.
+
+### Large Class: `Root` (`src/main.rs:153`, 25 fields)
+
+11 of the 15 files add methods to it, and most of them use its fields directly. The files are
+split, but the code is not modular. These fields only make sense together:
+
+- `tabs`, `active`
+- `search`, `origin`
+- `show_hints`, `hint_timer`
+- `session`, `whole_session`, `restoring`
+
+Fix: Extract Class.
+
+### Flags instead of kinds: `Picker` (`src/picker.rs`)
+
+One struct serves eight lists, told apart by `changes`, `problems`, `project_symbols`, or whether
+`symbols` or `agents` is empty. Nothing stops two from being set at once, and a new list needs
+edits in four or five places (Shotgun Surgery).
+
+Fix: one enum, where each kind holds its own data.
+
+## Primitive Obsession
+
+| Where | Now | Should be |
+|---|---|---|
+| Prompt, `src/main.rs:172` | `(char, String)`: `'c'` comment, `'r'` rename, `'p'` project search | `enum PromptKind` |
+| Vim mode, 5 files | text such as `"helix_normal"`, checked with `starts_with` | `enum Mode` with `is_normal()`, `is_selecting()` |
+| Positions | number pairs: `(x, y)`, `(row, column)`, `(columns, rows)` | `Cell`, `TextPosition`, `Size` |
+| List entries, `src/picker.rs` | one string, split on two spaces to find the path again | path, place and detail |
+| Chosen agent, `src/comments.rs` | its address stored as a file path | an entry type of its own |
+| Notices, about 40 places | plain text | `info` and `error` helpers |
+
+Bug, found by reading and not reproduced yet: `space e` cuts off the name of a file that has two
+spaces in it, because of how list entries are split. Fix it in its own commit.
+
+## Other smells
+
+- Long Method: `open` (`src/main.rs:928`, 185 lines), `picker_frame` (124), `draw_popup` (121),
+  `popup::markdown` (114), `handle_event` (107).
+- Duplicated Code: waiting and then updating the window (about 8 places), names and colors of
+  errors and warnings (3), the "bad pattern" message (2), box borders in `draw_popup` and
+  `draw_symbols`.
+- Data Clumps: `out`, `colors`, `columns`, `text_rows` and `bar_rows` go through the drawing code
+  together. Introduce a `Canvas`.
+- Flag Arguments: `save(all, force, quit)`, `set_search`, `search_selection`.
+- Temporary Field: `seen`, `news` and `fresh` are on every tab, only follow mode uses them.
+- Feature Envy: substitute, search and mouse mostly work on the active tab's editor. `Tab` should
+  offer `cursor()`, `go_to()` and so on.
+
+## Leave alone
+
+- `clipboard.rs` looks like a Middle Man, but gpui requires those methods.
+- `substitute.rs` has the best shape of all files.
+- The keymap and action tables are long, but only lists.
+
+## Target shape
+
+    main.rs     start-up and event loop only
+    app/        Root, tabs, prompt, commands, keys
+    features/   search, comments, follow, session, changes, problems
+    picker/     the list itself, and one file per kind
+    render/     canvas, text rows, bottom bar, boxes, welcome
+    zed/        config, extensions, clipboard, language servers
+
+Each feature owns its state, and others reach it through a few functions instead of through
+`Root`'s fields.

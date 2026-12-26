@@ -331,13 +331,16 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let mut line_diagnostic: Option<(DiagnosticSeverity, String)> = None;
     // Words to mark where the server only reports a point, such as "expected a semicolon".
     let mut marked_words = Vec::<(Range<(u32, u32)>, Hsla)>::new();
-    for entry in buffer.diagnostics_in_range(language::Point::zero()..buffer.max_point()) {
-        if !entry.diagnostic.is_primary {
-            continue;
-        }
+    let problems = buffer
+        .diagnostics_in_range(language::Point::zero()..buffer.max_point())
+        .filter(|entry| entry.diagnostic.is_primary)
+        .collect::<Vec<_>>();
+    for entry in &problems {
         let severity = entry.diagnostic.severity;
-        errors += usize::from(severity == DiagnosticSeverity::ERROR);
-        warnings += usize::from(severity == DiagnosticSeverity::WARNING);
+        if !lsp::is_repeat(entry, &problems) {
+            errors += usize::from(severity == DiagnosticSeverity::ERROR);
+            warnings += usize::from(severity == DiagnosticSeverity::WARNING);
+        }
         if severity <= DiagnosticSeverity::WARNING {
             let (start, end) = (entry.range.start, entry.range.end);
             if start.row == end.row && end.column - start.column <= 1 {
@@ -616,16 +619,11 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
 
     let dirty = if root.is_dirty(cx) { " [+]" } else { "" };
     let name = root.tab().name(&root.search_root);
-    // For the whole project as in Zed. A file from outside it still counts its own.
-    let project = root.problem_counts(cx);
+    // Errors and warnings are this file's, `space e` has the project's.
     let mut marks = [
         ("💬", root.unsent_comments(), colors.text_accent),
-        ("✘", errors.max(project.error_count), status_colors.error),
-        (
-            "▲",
-            warnings.max(project.warning_count),
-            status_colors.warning,
-        ),
+        ("✘", errors, status_colors.error),
+        ("▲", warnings, status_colors.warning),
     ]
     .into_iter()
     .filter(|(_, count, _)| *count > 0)

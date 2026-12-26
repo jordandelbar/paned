@@ -20,7 +20,7 @@ use language::{
 };
 use markdown::Markdown;
 use multi_buffer::{MultiBufferRow, MultiBufferSnapshot};
-use project::{DiagnosticSummary, Location, LocationLink, ProjectTransaction};
+use project::{Location, LocationLink, ProjectTransaction};
 use theme::ActiveTheme as _;
 
 use crate::{
@@ -305,10 +305,6 @@ impl Root {
             self.explain = true;
             cx.notify();
         }
-    }
-
-    pub fn problem_counts(&self, cx: &App) -> DiagnosticSummary {
-        self.project.read(cx).diagnostic_summary(false, cx)
     }
 
     /// What the language servers are busy with, for the status line.
