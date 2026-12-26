@@ -1,5 +1,3 @@
-//! Shows changes since the last commit, with their old lines.
-
 use std::ops::Range;
 
 use editor::{Anchor, Direction, actions::ExpandAllDiffHunks};
@@ -11,9 +9,7 @@ use crate::app::Root;
 
 #[derive(Default)]
 pub struct Changes {
-    /// A file opened from the list of changes, whose hunks have not been shown yet.
     review: Option<Entity<Buffer>>,
-    /// The change whose old lines were shown by going to it.
     opened: Option<(Entity<MultiBuffer>, Range<Anchor>)>,
 }
 
@@ -29,7 +25,6 @@ impl Changes {
 }
 
 impl Root {
-    /// Goes to the file's first hunk and expands all of them.
     pub fn review(&mut self, buffer: Entity<Buffer>, window: &mut Window, cx: &mut Context<Self>) {
         self.changes.review = Some(buffer);
         self.show_review(window, cx);
@@ -54,7 +49,6 @@ impl Root {
         });
     }
 
-    /// Goes to the next or previous change and shows its old lines, until the next one is shown.
     pub fn go_to_change(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
         self.close_change(cx);
         let editor = self.tab().editor.clone();

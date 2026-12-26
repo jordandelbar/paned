@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Unsaved edits survive a closed pane or a crash.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"

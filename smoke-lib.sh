@@ -1,4 +1,3 @@
-# Shared by the test scripts, which source it after `set -euo pipefail`.
 # Leaves the real clipboard and herdr alone.
 unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID
 # tmux runs commands in this shell, and fish expands $PATH in its own way.

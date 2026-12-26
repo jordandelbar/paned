@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Plays an agent that edits files on disk while zedlib follows.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 # Polling only sees one edit per second to a file, so a quick second one is lost.

@@ -1,5 +1,3 @@
-//! `/`, `?`, `n`, `N`, `*` and project search, using Zed's search engine.
-
 use std::{ops::Range, rc::Rc};
 
 use anyhow::Result;
@@ -23,7 +21,6 @@ const LIMIT: usize = 1000;
 
 #[derive(PartialEq)]
 pub enum Case {
-    /// Capitals only matter if the pattern has one.
     Smart,
     Exact,
 }
@@ -43,7 +40,6 @@ struct Query {
     backwards: bool,
     /// Escape hides the highlights, while `n` still repeats the search.
     highlight: bool,
-    /// Matches in one version of one buffer.
     cache: Option<(Entity<Buffer>, clock::Global, Matches)>,
 }
 
@@ -98,7 +94,6 @@ pub fn has_capital(pattern: &str) -> bool {
     })
 }
 
-/// The next match from the `current` range, wrapping around the ends of the file.
 fn step(matches: &[Range<usize>], current: &Range<usize>, backwards: bool) -> Option<usize> {
     if backwards {
         let before = matches
@@ -123,8 +118,7 @@ fn offset(editor: &Editor, anchor: Anchor, cx: &App) -> usize {
 }
 
 impl Root {
-    /// Matches in the active buffer, for stepping and for highlighting.
-    // ponytail: searches the whole buffer on the main thread after each edit; move it to the
+    // Searches the whole buffer on the main thread after each edit; move it to the
     // background if typing lags in huge files.
     pub fn matches(&mut self, cx: &App) -> Matches {
         let buffer = self.tab().buffer.clone();
@@ -146,7 +140,6 @@ impl Root {
         matches
     }
 
-    /// How many matches there are, and which one the cursor is on.
     pub fn match_count(&mut self, cx: &App) -> Option<String> {
         if !self.search.is_shown() {
             return None;
@@ -187,7 +180,6 @@ impl Root {
         self.search.origin = Some((selections, self.search.query.take()));
     }
 
-    /// Undoes what previewing a search did to the selections.
     fn restore_selections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((selections, _)) = &self.search.origin else {
             return;
@@ -201,7 +193,6 @@ impl Root {
         });
     }
 
-    /// Returns to the state from before the search prompt opened.
     pub fn restore_origin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.restore_selections(window, cx);
         if let Some((_, query)) = self.search.origin.take() {
@@ -209,7 +200,6 @@ impl Root {
         }
     }
 
-    /// Shows the first match for a half typed search.
     pub fn preview_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Prompt {
             kind: PromptKind::Search { backwards },
@@ -289,7 +279,6 @@ impl Root {
             let (Some(start), Some(end)) = (anchor(selected.start), anchor(selected.end)) else {
                 return;
             };
-            // Helix keeps the earlier selections while in select mode.
             let mut ranges = if mode == Mode::HelixSelect {
                 editor.selections.disjoint_anchor_ranges().collect()
             } else {
@@ -303,7 +292,6 @@ impl Root {
         });
     }
 
-    /// `*` in Helix makes the selection the search text, and stays in place.
     pub fn search_selection(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let editor = self.tab().editor.read(cx);
@@ -321,7 +309,6 @@ impl Root {
         }
     }
 
-    /// `*` and `#` in Vim jump to another use of the word under the cursor.
     pub fn search_word(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if let Some(pattern) = self.word_pattern(cx)
@@ -344,7 +331,6 @@ impl Root {
         Some(format!(r"\b{}\b", regex::escape(&word)))
     }
 
-    /// Lists matches from the whole project, including unsaved edits, as they are found.
     pub fn search_project(&mut self, text: &str, cx: &mut Context<Self>) {
         // This also highlights the text, and lets `n` continue, in the file that gets picked.
         if text.is_empty() || !self.set_search(text, false, Case::Smart) {

@@ -23,7 +23,6 @@ use gpui::{
 /// A clipboard owner that hangs must not freeze the editor for longer than this.
 const TIMEOUT: Duration = Duration::from_millis(500);
 
-/// The headless platform with a working clipboard.
 pub struct TerminalPlatform {
     headless: Rc<dyn Platform>,
     /// The last copies, which know more than their text, such as the cursor each part came from.
@@ -76,7 +75,6 @@ fn paste_command(primary: bool) -> Option<Command> {
     Some(command)
 }
 
-/// Runs a clipboard program, returning what it printed if it succeeded in time.
 fn run(mut command: Command, input: Option<String>) -> Option<String> {
     let mut child = command
         .stdin(if input.is_some() {
@@ -137,7 +135,7 @@ fn paste(last: &RefCell<Option<ClipboardItem>>, primary: bool) -> Option<Clipboa
     }
 }
 
-/// Only the clipboard differs. Methods with a default that suits a terminal are left alone.
+/// Methods with a default that suits a terminal are left alone.
 impl Platform for TerminalPlatform {
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         paste(&self.clipboard, false)

@@ -1,5 +1,3 @@
-//! The terminal's cells, as one buffer of escape codes for each frame.
-
 use std::io;
 
 use crossterm::{
@@ -14,17 +12,14 @@ use unicode_width::UnicodeWidthChar as _;
 
 use super::popup;
 
-/// A place on the screen, counted from its top left corner or from the text's.
 pub type Cell = gpui::Point<usize>;
 
-/// The buffer line if there is a choice of buffers, the text, and the status line.
 pub struct Canvas {
     pub out: Vec<u8>,
     pub colors: ThemeColors,
     pub status: StatusColors,
     pub columns: usize,
     pub rows: usize,
-    /// Rows above the text.
     pub bar_rows: usize,
     pub text_rows: usize,
 }
@@ -43,7 +38,6 @@ impl Canvas {
         })
     }
 
-    /// Goes to a cell of the screen, and drops the style from before.
     pub fn start(&mut self, column: usize, row: usize, background: Hsla) -> io::Result<()> {
         queue!(self.out, MoveTo(column as u16, row as u16))?;
         self.restyle(background)
@@ -65,8 +59,6 @@ impl Canvas {
         queue!(self.out, Print(" ".repeat(columns)))
     }
 
-    /// Draws at most `width` cells of text, and returns how many it took. Code gets its own
-    /// background.
     pub fn text(
         &mut self,
         text: &popup::Text,
@@ -121,7 +113,6 @@ pub fn color(color: Hsla) -> Color {
     }
 }
 
-/// Makes text safe to print and at most `width` cells wide.
 pub fn fit(text: &str, width: usize) -> String {
     let mut used = 0;
     text.chars()

@@ -1,5 +1,3 @@
-//! `:s/pattern/replacement/flags` on the selected lines, `:%s` on the whole file, `:2,5s` on some.
-
 use std::ops::Range;
 
 use anyhow::{Result, bail};
@@ -14,7 +12,6 @@ use crate::app::Root;
 enum Lines {
     Selected,
     All,
-    /// Counted from 1, with both ends included.
     Numbered(u32, u32),
 }
 
@@ -30,11 +27,9 @@ pub struct Substitute {
     pattern: String,
     replacement: Vec<Piece>,
     every_match: bool,
-    /// Smart case if not set.
     case_sensitive: Option<bool>,
 }
 
-/// `None` if the command is not a substitution at all.
 pub fn parse(command: &str) -> Option<Result<Substitute>> {
     let command = command.trim_start();
     let (lines, rest) = if let Some(rest) = command.strip_prefix('%') {
@@ -156,7 +151,7 @@ impl Substitute {
 }
 
 impl Root {
-    // ponytail: matches within one line only, as almost every :s does.
+    // Matches within one line only, as almost every :s does.
     pub fn substitute(&mut self, substitute: Substitute, cx: &mut Context<Self>) -> Result<()> {
         let mut pattern = substitute.pattern.clone();
         if pattern.is_empty()

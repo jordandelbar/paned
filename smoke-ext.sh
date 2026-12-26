@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Checks extension languages with a copy of the TOML extension that Zed has installed.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 source=${XDG_DATA_HOME:-$HOME/.local/share}/zed/extensions

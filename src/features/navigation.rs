@@ -1,5 +1,3 @@
-//! Definitions, references and the way back, which need a workspace in Zed.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -59,13 +57,11 @@ impl Root {
         .detach();
     }
 
-    /// For example `src/main.rs:12`.
     pub fn place(&self, path: &Path, row: u32) -> String {
         let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
         format!("{}:{}", shown.display(), row + 1)
     }
 
-    /// A picker entry for a position in a file, showing its line.
     pub fn location(&self, buffer: Entity<Buffer>, point: Point, cx: &App) -> Option<Match> {
         let path = path_of(&buffer, cx)?;
         let text = buffer.read(cx);

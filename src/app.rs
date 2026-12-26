@@ -1,5 +1,3 @@
-//! The state of the whole program. Each feature keeps its own part of it.
-
 mod commands;
 mod input;
 mod keys;
@@ -41,22 +39,17 @@ pub enum Message {
 pub struct Root {
     pub project: Entity<Project>,
     pub tabs: Tabs,
-    /// The directory the file picker searches.
     pub search_root: PathBuf,
     pub picker: Option<Picker>,
     pub changes: Changes,
-    /// Set while following changes on disk.
     pub follow: Option<Follow>,
     pub mouse: Mouse,
-    /// Written for the agent, and not sent yet.
     pub comments: Vec<Comment>,
-    /// Positions to return to with ctrl-o.
     pub jumps: Vec<(Entity<Buffer>, language::Anchor)>,
     pub prompt: Option<Prompt>,
     pub search: Search,
     pub extensions: Option<Extensions>,
     pub notice: String,
-    /// Shows the errors on the cursor's line in full, until the next key.
     pub explain: bool,
     pub popup: PopupArea,
     pub hints: Hints,
@@ -66,7 +59,7 @@ pub struct Root {
 }
 
 impl Root {
-    /// Runs `then` once `task` is done. A window that is gone by then needs nothing any more.
+    /// A window that is gone by then needs nothing any more.
     pub fn after<T: 'static>(
         &self,
         task: impl Future<Output = T> + 'static,
@@ -94,7 +87,6 @@ impl Root {
         cx.notify();
     }
 
-    /// Whether there is a box that does not fit.
     fn scroll_popup(&mut self, lines: isize, cx: &mut Context<Self>) -> bool {
         let popup = &mut self.popup;
         popup.scrolled = popup

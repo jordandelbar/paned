@@ -1,5 +1,3 @@
-//! Rename and code actions, which can change more than one file.
-
 use anyhow::Result;
 use editor::code_context_menus::{CodeActionsItem, CodeContextMenu};
 use gpui::{Context, Task};
@@ -13,7 +11,6 @@ use crate::app::{
 };
 
 impl Root {
-    /// Asks for the new name in the status line, starting from the current one.
     pub fn start_rename(&mut self, cx: &mut Context<Self>) {
         let (buffer, point) = self.cursor(cx);
         let snapshot = buffer.read(cx).snapshot();

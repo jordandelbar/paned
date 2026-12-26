@@ -1,5 +1,3 @@
-//! What to do next, shown while no file is open.
-
 use std::{io, path::Path};
 
 use theme::ThemeColors;

@@ -1,5 +1,3 @@
-//! The line at the bottom: a prompt, a message, or where the cursor is.
-
 use std::io;
 
 use gpui::{App, Context, point};
@@ -11,7 +9,6 @@ use super::{
 };
 use crate::app::Root;
 
-/// Returns where the cursor goes if there is a prompt.
 pub fn draw_status_line(
     canvas: &mut Canvas,
     root: &mut Root,
@@ -88,7 +85,6 @@ fn message(
     line
 }
 
-/// What the language servers are busy with, for the status line.
 pub fn server_progress(root: &Root, cx: &App) -> Option<String> {
     root.project
         .read(cx)

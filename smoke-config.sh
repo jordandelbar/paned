@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Changes to Zed's settings and keymap while zedlib runs.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"

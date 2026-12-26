@@ -1,6 +1,3 @@
-//! Comments on the code for a coding agent in another herdr terminal. They are only shown, never
-//! written to the file, and nothing leaves zedlib before `space M`.
-
 use std::{
     ops::Range,
     path::{Path, PathBuf},
@@ -106,8 +103,6 @@ fn hc(arguments: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-/// The agents in this herdr tab, or else in this space, or else anywhere. Also tells whether they
-/// are near enough to send to without asking.
 fn find_agents(own: &str) -> Result<(Vec<Agent>, bool)> {
     let terminal: Value = serde_json::from_slice(&hc(&["get", own, "--json"])?)?;
     let label = |name: &str| Some(format!("{name}={}", terminal["labels"][name].as_str()?));
@@ -140,7 +135,6 @@ fn find_agents(own: &str) -> Result<(Vec<Agent>, bool)> {
 }
 
 impl Root {
-    /// The active file's lines that a comment typed now is about.
     pub fn commented_rows(&self, cx: &mut Context<Self>) -> Range<u32> {
         self.tab().editor.clone().update(cx, |editor, cx| {
             let (start, end) = render::buffer_selection(editor, cx);
@@ -171,7 +165,6 @@ impl Root {
         self.prompt = Some(Prompt::new(PromptKind::Comment, text));
     }
 
-    /// Empty text removes the comment.
     pub fn finish_comment(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim().to_string();
         let rows = self.commented_rows(cx);
@@ -201,7 +194,6 @@ impl Root {
         };
     }
 
-    /// The comments to show in the active file, with their rows.
     pub fn shown_comments(&self, cx: &App) -> Vec<(Range<u32>, String)> {
         self.comments
             .iter()

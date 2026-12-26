@@ -1,5 +1,3 @@
-//! Remembers a project's open files, cursors, unsaved edits and unsent comments between runs.
-
 use std::{
     collections::HashMap,
     io::Write as _,
@@ -17,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::Root;
 
 /// The most typing that a crash or a closed terminal can lose.
-// ponytail: writes the whole text of each unsaved file; save only the edits if huge files lag.
+// Writes the whole text of each unsaved file; save only the edits if huge files lag.
 const DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -66,7 +64,6 @@ pub struct SavedComment {
     pub text: String,
 }
 
-/// `$XDG_STATE_HOME/zedlib/%home%me%project.json`
 fn file_for(folder: &Path) -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -108,12 +105,9 @@ impl Saved {
 
 pub struct Session {
     saved: Saved,
-    /// Started on a folder instead of a file.
     whole: bool,
     restoring: bool,
-    /// Unsaved edits to files that have not been opened yet.
     unsaved: HashMap<PathBuf, Unsaved>,
-    /// Quitting without the unsaved edits.
     discard: bool,
     timer: Option<Task<()>>,
 }
@@ -177,7 +171,7 @@ impl Root {
         }
     }
 
-    // ponytail: two zedlibs in one project share a session, and the last one to save wins.
+    // Two zedlibs in one project share a session, and the last one to save wins.
     pub fn save_session(&mut self, cx: &App) {
         // Until everything is back, the saved session has more than this one.
         if self.session.restoring {
@@ -198,7 +192,6 @@ impl Root {
         cx.quit();
     }
 
-    /// Runs on every edit and save, and stores at most one version for each `DELAY`.
     pub fn unsaved_changed(&mut self, cx: &mut Context<Self>) {
         if self.session.timer.is_none() {
             let delay = cx.background_executor().timer(DELAY);
@@ -209,7 +202,6 @@ impl Root {
         }
     }
 
-    /// Brings back the unsaved edits to a file that is being opened. Undo takes them out again.
     pub fn restore_unsaved(
         &mut self,
         buffer: &Entity<Buffer>,

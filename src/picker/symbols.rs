@@ -1,5 +1,3 @@
-//! Functions, types and so on, in the active file or in the whole project.
-
 use std::{collections::BTreeMap, ops::Range, path::PathBuf};
 
 use fuzzy_nucleo::{MaxResults, StringMatchCandidate, StringMatchOptions};
@@ -22,19 +20,14 @@ pub struct Symbol {
     pub rows: Range<u32>,
 }
 
-/// The active file's symbols, which are listed over the code and not in its place.
 pub struct Outline {
     pub symbols: BTreeMap<Point, Symbol>,
-    /// The symbol that the code was last scrolled to.
     pub previewed: Option<Point>,
-    /// Where the code was before.
     pub origin: gpui::Point<f64>,
-    /// Where the list was last drawn.
     pub area: render::PopupArea,
 }
 
 impl Root {
-    /// Lists the functions, types and so on in the active file, starting at the cursor's.
     pub fn pick_symbol(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let row = self.tab().cursor(cx).row;

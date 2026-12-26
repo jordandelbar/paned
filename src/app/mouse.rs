@@ -1,5 +1,3 @@
-//! Mouse input. Zed's own editor element does the selecting, from cells translated to its pixels.
-
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -25,9 +23,7 @@ pub const DISABLE: &str = "\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?1000l";
 
 #[derive(Default)]
 pub struct Mouse {
-    /// When, where and how many times in a row the button was last pressed.
     last: Option<(Instant, Cell, usize)>,
-    /// The button went down on text, so a drag selects.
     selecting: bool,
     unfocused: bool,
     focused_at: Option<Instant>,
@@ -173,8 +169,7 @@ fn window_rows(window: &Window) -> u16 {
     (window.viewport_size().height / px(CELL_HEIGHT)).round() as u16
 }
 
-/// Where the editor drew the character in a cell. It gives every character the same width, unlike
-/// the terminal.
+/// The editor gives every character the same width, unlike the terminal.
 fn pixels(
     editor: &mut Editor,
     column: u16,

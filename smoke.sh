@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Drives the real binary in tmux against a throwaway git repository.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 
@@ -128,7 +127,6 @@ expect '[no file]' 'closing the last buffer leaves an empty one'
 keys ':' q Enter
 sleep 1
 if tmux_ capture-pane -p | grep -q 'HELIX'; then echo 'FAILED: :q'; exit 1; fi
-# Search, in helix mode.
 seq -f 'let value_%g = "text";' 1 60 >"$work/a.rs"
 start
 expect 'NORMAL | a.rs' 'reopens for searching'
@@ -165,7 +163,6 @@ keys Space /; type_ 'qqqq'; keys Enter
 expect 'not found in the project: qqqq' 'a project search can find nothing'
 keys ':' 'q' '!' Enter
 
-# Reviewing changes, in helix mode.
 git -C "$work" checkout -q -- .
 echo err >>"$work/.git/info/exclude"
 mkdir -p "$work/more"; echo 'fn added() {}' >"$work/more/fresh.rs"
@@ -205,7 +202,6 @@ keys ':' q Enter; sleep 1
 if [[ -e $work/src/deep/needle_file.rs ]]; then echo 'FAILED: looking at a deleted file restored it'; exit 1; fi
 echo 'ok: looking at a deleted file does not restore it'
 
-# Search, in vim mode.
 sed -i 's/"helix_mode": true, //' "$XDG_CONFIG_HOME/zed/settings.json"
 printf 'foo bar\nfoobar foo\nend foo\n' >"$work/a.rs"
 start
@@ -218,7 +214,6 @@ keys v /; type_ 'end'; keys Enter d
 expect '1 nd foo' 'a visual selection extends to the match'
 keys ':' 'q' '!' Enter
 
-# Indent guides.
 sed -i 's/"editor.background"/"editor.indent_guide": "#141516", "editor.indent_guide_active": "#171819", &/' \
   "$XDG_CONFIG_HOME/zed/themes/t.json"
 printf 'fn a() {\n    if b {\n        c();\n\n        d("    e");\n    }\n}\n' >"$work/a.rs"

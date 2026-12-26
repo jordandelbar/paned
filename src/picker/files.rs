@@ -1,5 +1,3 @@
-//! The project's files, by fuzzy search.
-
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

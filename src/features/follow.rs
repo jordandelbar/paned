@@ -1,5 +1,3 @@
-//! Follow mode: shows each change on disk as it happens, such as an agent's edits.
-
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use editor::actions::ExpandAllDiffHunks;
@@ -18,19 +16,13 @@ const BURST: usize = 20;
 pub struct Follow {
     changed: Vec<PathBuf>,
     timer: Option<Task<()>>,
-    /// The change on screen. Without a position, the file's first hunk is shown.
     target: Option<(Entity<Buffer>, Option<language::Anchor>)>,
-    /// The hunks that are already expanded, as diffs are updated after their file.
     shown: Vec<Range<language::Anchor>>,
 }
 
-/// What changes on disk brought to an open file.
 pub struct News {
-    /// The version after the last reload.
     seen: clock::Global,
-    /// `added` has not been shown yet.
     unread: bool,
-    /// What the last change added, highlighted until escape or the next change.
     added: Vec<Range<language::Anchor>>,
 }
 
@@ -43,7 +35,6 @@ impl News {
         }
     }
 
-    /// Only what changes from here on is news.
     fn restart(&mut self, buffer: &Buffer) {
         self.seen = buffer.version();
         self.unread = false;
@@ -83,7 +74,6 @@ impl Root {
         }
     }
 
-    /// The text that arrived with the change shown last.
     pub fn fresh(&self, cx: &App) -> Vec<Range<usize>> {
         let tab = self.tab();
         let buffer = tab.buffer.read(cx);
@@ -235,7 +225,6 @@ impl Root {
         self.expand_followed(window, cx);
     }
 
-    /// Runs whenever the editor changes, and expands hunks that were not there before.
     pub fn expand_followed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let editor = self.tab().editor.clone();
         let buffer = self.tab().buffer.clone();

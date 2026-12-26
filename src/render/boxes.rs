@@ -1,5 +1,3 @@
-//! Boxes over the text: docs, errors, completions, comments, key hints and the file's symbols.
-
 use std::{io, ops::Range};
 
 use editor::display_map::ToDisplayPoint;
@@ -19,17 +17,13 @@ use crate::{
 };
 
 const MAX_WIDTH: usize = 72;
-/// Longer boxes scroll.
 const MAX_ROWS: usize = 20;
 
-/// Where a box was last drawn, for scrolling and clicking it.
 #[derive(Default)]
 pub struct PopupArea {
     pub columns: Range<usize>,
     pub rows: Range<usize>,
-    /// Half of its lines.
     pub step: usize,
-    /// How many lines do not fit. 0 if there is nothing to scroll.
     pub hidden: usize,
     pub scrolled: usize,
 }
@@ -40,7 +34,6 @@ impl PopupArea {
     }
 }
 
-/// The box at the cursor, with the cell in the text that it belongs to.
 fn cursor_popup(
     canvas: &Canvas,
     root: &Root,
@@ -79,7 +72,6 @@ fn cursor_popup(
     ))
 }
 
-/// Draws the box at the cursor and the key hints, unless something is being typed or picked.
 pub fn draw_popups(
     canvas: &mut Canvas,
     root: &mut Root,
@@ -99,14 +91,12 @@ pub fn draw_popups(
     let width = canvas.columns.saturating_sub(4).min(MAX_WIDTH);
     let rows = canvas.text_rows.saturating_sub(2).min(MAX_ROWS);
     if let Some(hints) = root.hint_box(window, width, rows, cx) {
-        // In the corner, from the bottom up.
         let corner = point(canvas.columns, canvas.text_rows);
         draw_popup(canvas, &hints, 0, corner)?;
     }
     Ok(())
 }
 
-/// Draws below a cell in the text, or above it when there is more room there.
 fn draw_popup(
     canvas: &mut Canvas,
     popup: &Popup,
@@ -192,14 +182,12 @@ fn draw_popup(
 
 struct Border {
     left: usize,
-    /// Between the sides.
     width: usize,
     background: Hsla,
     color: Hsla,
 }
 
 impl Border {
-    /// A line across, with a text near its right end.
     fn line(
         &self,
         canvas: &mut Canvas,
@@ -224,16 +212,14 @@ impl Border {
     }
 }
 
-/// The border, what is typed, and a line.
 pub const SYMBOL_LIST_TOP: usize = 3;
 
-/// How many symbols are listed at once. The code below has to stay in view.
+/// The code below has to stay in view.
 fn symbol_list_rows(count: usize, text_rows: usize) -> usize {
     let room = (text_rows / 2).saturating_sub(SYMBOL_LIST_TOP);
     count.min(12).min(room.max(1))
 }
 
-/// Scrolls the code to the symbol that was just selected, below the list.
 pub fn preview_symbol(
     root: &mut Root,
     text_rows: usize,
@@ -272,7 +258,6 @@ pub fn preview_symbol(
     });
 }
 
-/// Draws the list of symbols over the code, and returns where the cursor goes.
 pub fn draw_symbols(
     canvas: &mut Canvas,
     picker: &Picker,

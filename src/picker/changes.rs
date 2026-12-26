@@ -1,5 +1,3 @@
-//! Files with uncommitted changes.
-
 use git::status::StageStatus;
 use gpui::{App, Context};
 use project::git_store::StatusEntry;
@@ -11,7 +9,6 @@ use crate::{
     render::popup::{self, Look},
 };
 
-/// For example `modified +3 -1, staged`.
 fn describe(entry: &StatusEntry, colors: &StatusColors) -> popup::Text {
     let status = entry.status;
     let plain = Look::default();

@@ -1,5 +1,3 @@
-//! The open files, and the buffer line that lists them.
-
 use std::path::{Path, PathBuf};
 
 use editor::Editor;
@@ -14,13 +12,11 @@ use crate::{
     render,
 };
 
-/// An open file. Tabs stay open so that undo history and unsaved changes survive switching.
+/// Tabs stay open so that undo history and unsaved changes survive switching.
 pub struct Tab {
     pub editor: Entity<Editor>,
     pub buffer: Entity<Buffer>,
-    /// `None` for the empty buffer shown before a file is picked.
     pub path: Option<PathBuf>,
-    /// What followed changes brought.
     pub news: News,
     _subscriptions: [Subscription; 2],
 }
@@ -88,7 +84,6 @@ impl Tab {
         if self.is_dirty(cx) { " [+]" } else { "" }
     }
 
-    /// The cursor's position in the file.
     pub fn cursor(&self, cx: &App) -> Point {
         render::buffer_head(self.editor.read(cx), cx)
     }
@@ -116,7 +111,7 @@ impl Tab {
     }
 }
 
-/// Never empty, and one of them is on screen.
+/// Never empty, so there always is a current one.
 pub struct Tabs {
     all: Vec<Tab>,
     active: usize,
@@ -158,12 +153,10 @@ impl Tabs {
         self.all.iter().any(|tab| tab.buffer == *buffer)
     }
 
-    /// Adds one without showing it.
     pub fn add(&mut self, tab: Tab) {
         self.all.push(tab);
     }
 
-    /// Shows a new one, in place of an empty one.
     fn open(&mut self, tab: Tab, cx: &App) {
         let current = self.current();
         if current.path.is_none() && !current.is_dirty(cx) {
@@ -185,7 +178,6 @@ impl Tabs {
         };
     }
 
-    /// Closes the current one. `empty` takes its place if it was the only one.
     fn close(&mut self, empty: impl FnOnce() -> Tab) -> Tab {
         let closed = self.all.remove(self.active);
         if self.all.is_empty() {
@@ -195,7 +187,6 @@ impl Tabs {
         closed
     }
 
-    /// Names for the buffer line: file names, or paths where two files share a name.
     pub fn labels(&self, root: &Path, cx: &App) -> Vec<String> {
         let file_name = |tab: &Tab| Some(tab.path.as_ref()?.file_name()?.to_owned());
         let label = |tab: &Tab| {
@@ -217,7 +208,6 @@ impl Root {
         self.tabs.current()
     }
 
-    /// The active buffer and the cursor's position in it.
     pub fn cursor(&self, cx: &App) -> (Entity<Buffer>, Point) {
         let tab = self.tab();
         (tab.buffer.clone(), tab.cursor(cx))
@@ -290,7 +280,6 @@ impl Root {
         self.focus_active(window, cx);
     }
 
-    /// Rows taken by the buffer line, which only appears when there is a choice of buffers.
     pub fn bar_rows(&self) -> u16 {
         u16::from(self.tabs.all.len() > 1)
     }

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Checks language server features with the rust-analyzer on PATH.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data" XDG_STATE_HOME="$work/.data/state"
@@ -122,7 +121,6 @@ if [[ $(screen) == *wwoeur* ]]; then echo 'FAILED: undo'; screen; exit 1; fi
 keys ':' 1 Enter O; type_ 'use missing::x;'; keys Escape ':' w Enter
 expect 'unresolved import `missing`' 'errors from cargo check show after saving' 300
 
-# The error box.
 keys ':' 1 Enter ']' d
 expect 'error: ' 'jumping to an error shows it in full'
 expect '(rust' 'with where it comes from'
@@ -145,7 +143,6 @@ echo 'ok: and nothing else'
 [[ $(screen) == *'╭─'* && $(screen) != *'---'* ]] || { echo 'FAILED: a rule for ---'; screen; exit 1; }
 echo 'ok: in a box with its parts divided'
 
-# The error list, after an agent breaks a file that is not open here.
 printf 'pub fn broken() -> u32 {\n    let unused = 1;\n    "no"\n}\n#[path = "two  spaces.rs"]\nmod two;\n' >"$work/src/other.rs"
 printf 'pub const TWO: u32 = "two";\n' >"$work/src/two  spaces.rs"
 sed -i '1i mod other;' "$work/src/main.rs"

@@ -1,5 +1,3 @@
-//! Zed's vim or helix mode, which it only tells by name.
-
 use editor::Editor;
 use gpui::{App, Window};
 
@@ -11,12 +9,9 @@ pub enum Mode {
     Visual,
     HelixNormal,
     HelixSelect,
-    /// A command such as `d` needs a motion.
     Operator,
-    /// A command such as `f`, or `]` in Helix, needs one more key.
     Waiting,
     Literal,
-    /// Neither vim nor helix mode is on.
     Off,
 }
 
@@ -49,7 +44,6 @@ impl Mode {
         matches!(self, Self::HelixNormal | Self::HelixSelect)
     }
 
-    /// For the status line, where vim and helix need no telling apart.
     pub fn label(self) -> &'static str {
         match self {
             Self::Normal | Self::HelixNormal => "NORMAL",

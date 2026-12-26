@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Key hints, and the user's own Zed keymap.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"

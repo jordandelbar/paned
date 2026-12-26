@@ -1,5 +1,3 @@
-//! Lists that take the whole screen, such as the files to open.
-
 use std::io;
 
 use gpui::{Hsla, point};
@@ -8,7 +6,6 @@ use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 use super::canvas::{Canvas, Cell, printable};
 use crate::picker::{Match, Picker};
 
-/// Draws an entry of a list after `left` cells, and returns where it ends.
 fn draw_match(
     canvas: &mut Canvas,
     found: &Match,
@@ -58,7 +55,6 @@ fn draw_match(
     Ok(painted + canvas.text(&found.details, room, background, background)?)
 }
 
-/// Returns where the cursor goes.
 pub fn draw_list(
     canvas: &mut Canvas,
     picker: &Picker,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mouse and clipboard, in helix and vim mode. Stand-ins for wl-copy and wl-paste keep the real clipboard out of it.
+# Stand-ins for wl-copy and wl-paste keep the real clipboard out of it.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 fail() { echo "FAILED: $1"; echo "clipboard: $(cat "$work/clip" 2>/dev/null)"; screen; exit 1; }
@@ -52,7 +52,6 @@ expect '| 1:1' 'and leaves the cursor where it was'
 click 6 0; expect '| 10:1' 'clicks follow the scrolled text'
 for _ in 1 2 3 4 5; do mouse 64 20 10 M; done; expect '  1 line 1 has' 'the wheel stops at the top'
 
-# Pickers and the buffer line
 keys Space f; expect '2 files' 'the picker opens'
 click 5 2; expect 'other 1' 'a click opens the file it is on'
 expect '| b.txt | 1:1' 'the second file is active'
@@ -62,7 +61,6 @@ click 8 3; expect '| 3:3' 'clicks allow for the buffer line'
 keys Space f; mouse 65 5 5 M; sleep 0.3; [[ $(screen) == *'> b.txt'* ]] || fail 'the wheel moves through a picker'; echo 'ok: the wheel moves through a picker'
 keys Escape; sleep 0.7
 
-# Following
 keys Space F; expect 'FOLLOWING' 'following starts'
 type_ $'\e[O'; sleep 0.1; click 8 4; type_ $'\e[I'; sleep 0.4
 expect 'FOLLOWING' 'a click that comes just before focus only focuses'

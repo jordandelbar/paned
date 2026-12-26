@@ -1,5 +1,3 @@
-//! Errors and warnings from language servers.
-
 use std::{ops::Range, sync::Arc};
 
 use ::lsp::NumberOrString;
@@ -19,7 +17,6 @@ use crate::{
 };
 
 impl Root {
-    /// The first error or warning on each line that has one.
     fn problem_lines(&self, cx: &App) -> Vec<Point> {
         let buffer = self.tab().buffer.read(cx).snapshot();
         let mut points = buffer
@@ -137,7 +134,6 @@ pub fn init(cx: &mut App) {
     set_diagnostic_renderer(NoRenderer, cx);
 }
 
-/// Everything the servers said about the problems on a line, worst first.
 pub fn explain(buffer: &MultiBufferSnapshot, row: u32, width: usize, cx: &App) -> Vec<Line> {
     let line = Point::new(row, 0)..Point::new(row, buffer.line_len(MultiBufferRow(row)));
     let entries = buffer

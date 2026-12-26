@@ -1,5 +1,3 @@
-//! Draws the editor's `DisplaySnapshot` as terminal cells, in place of Zed's `EditorElement`.
-
 mod boxes;
 mod canvas;
 mod lists;
@@ -31,7 +29,7 @@ use canvas::{Canvas, fit};
 use rows::{Drawn, Marks};
 use view::{Problems, View};
 
-// ponytail: repaints every row on each change; diff against the last frame if it shows over ssh.
+// Repaints every row on each change; diff against the last frame if it shows over ssh.
 pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io::Result<Vec<u8>> {
     let mut canvas = Canvas::new(root.bar_rows(), cx)?;
     queue!(canvas.out, BeginSynchronizedUpdate, Hide)?;
@@ -60,7 +58,6 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     Ok(canvas.out)
 }
 
-/// Returns the cursor, which is in the text, in the prompt or in the list of symbols.
 fn draw_editor(
     canvas: &mut Canvas,
     root: &mut Root,
@@ -106,8 +103,7 @@ fn draw_editor(
     Ok((cursor, view.shape))
 }
 
-/// The newest cursor's position in the file. Expanded hunks add rows to the multibuffer, so its own
-/// points do not match file lines.
+/// Expanded hunks add rows to the multibuffer, so its own points do not match file lines.
 pub fn buffer_head(editor: &Editor, cx: &App) -> language::Point {
     let snapshot = editor.buffer().read(cx).snapshot(cx);
     let newest = editor.selections.newest_anchor();
@@ -126,13 +122,11 @@ pub fn buffer_head(editor: &Editor, cx: &App) -> language::Point {
     buffer.offset_to_point(on_character)
 }
 
-/// The width of the change marker and line numbers, in cells.
 pub fn gutter(snapshot: &DisplaySnapshot) -> usize {
     let lines = snapshot.buffer_snapshot().max_point().row + 1;
     lines.to_string().len().max(3) + 3
 }
 
-/// The newest selection, as positions in the file.
 pub fn buffer_selection(editor: &Editor, cx: &App) -> (language::Point, language::Point) {
     let snapshot = editor.buffer().read(cx).snapshot(cx);
     let newest = editor.selections.newest_anchor();
@@ -175,7 +169,6 @@ fn draw_buffer_line(canvas: &mut Canvas, labels: &[String], active: usize) -> io
     canvas.blank(columns - painted)
 }
 
-/// The buffer whose label covers a column.
 pub fn label_at(labels: &[String], active: usize, columns: usize, column: usize) -> Option<usize> {
     let widths = labels
         .iter()
@@ -188,7 +181,6 @@ pub fn label_at(labels: &[String], active: usize, columns: usize, column: usize)
     })
 }
 
-/// The first label to draw so that the active one fits.
 fn first_label(widths: &[usize], active: usize, columns: usize) -> usize {
     (0..active)
         .find(|first| widths[*first..=active].iter().sum::<usize>() <= columns)

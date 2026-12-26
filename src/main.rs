@@ -1,10 +1,7 @@
-//! Zed's real `Editor` and `vim` crates, running in a headless gpui window and drawn to a terminal.
-
 mod app;
 mod picker;
 mod render;
 
-/// What zedlib adds to the editor, or does in place of Zed's workspace.
 mod features {
     pub mod changes;
     pub mod comments;
@@ -18,7 +15,6 @@ mod features {
     pub mod substitute;
 }
 
-/// Zed's own parts, set up to run without its window.
 mod zed {
     pub mod clipboard;
     pub mod config;

@@ -1,5 +1,3 @@
-//! What the editor shows, worked out before any of it is drawn.
-
 use std::ops::Range;
 
 use ::lsp::DiagnosticSeverity;
@@ -25,14 +23,11 @@ pub struct View {
     pub mode: Mode,
     pub shape: CursorShape,
     selections: Vec<Selection>,
-    /// The part on screen.
     pub rows: Range<u32>,
     pub first_column: usize,
-    /// The width of the change marker and line numbers, in cells.
     pub gutter: usize,
-    /// Where the cursor is in the file.
     pub position: Point,
-    /// The cursor's row in the multibuffer, which also counts the old lines of open changes.
+    /// Differs from the row in `position` by the old lines of open changes.
     pub multibuffer_row: u32,
 }
 
@@ -78,7 +73,6 @@ impl View {
             .any(|selection| selection.range.contains(&point))
     }
 
-    /// Whether one of the cursors that the terminal does not draw is here.
     pub fn is_other_cursor(&self, point: DisplayPoint) -> bool {
         self.selections
             .iter()
@@ -122,12 +116,10 @@ fn selections(editor: &mut Editor, snapshot: &DisplaySnapshot, mode: Mode) -> Ve
         .collect()
 }
 
-/// What language servers say about the file.
 #[derive(Default)]
 pub struct Problems {
     pub errors: usize,
     pub warnings: usize,
-    /// The start of the worst one on the cursor's line.
     pub on_line: Option<(DiagnosticSeverity, String)>,
     /// Words to mark where the server only reports a point, such as "expected a semicolon".
     pub words: Vec<(Range<DisplayPoint>, Hsla)>,

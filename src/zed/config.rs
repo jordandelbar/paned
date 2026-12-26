@@ -1,5 +1,3 @@
-//! Applies the user's Zed settings and themes, with the few overrides a terminal needs.
-
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -11,7 +9,6 @@ use serde_json::{Value, json};
 use settings::{KeymapFile, KeymapFileLoadResult, SettingsStore};
 use theme::{ActiveTheme as _, ThemeRegistry};
 
-/// The user's settings and keymap, as last read.
 #[derive(PartialEq)]
 pub struct Files([Option<String>; 2]);
 
@@ -24,14 +21,12 @@ impl Files {
     }
 }
 
-/// What has to exist before settings can be applied.
 pub fn init(cx: &mut App) {
     let store = SettingsStore::new(cx, &settings::default_settings());
     cx.set_global(store);
     theme_settings::init(theme::LoadThemes::All(Box::new(assets::Assets)), cx);
 }
 
-/// Applies settings and themes, returning whether helix mode is on and any problem worth showing.
 pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (bool, String) {
     let mut notice = String::new();
     // Vim is the fallback, as quitting and saving need a modal editor's `:` prompt.
@@ -40,7 +35,7 @@ pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (bool, String) 
     let mut with_defaults = defaults();
     merge(&mut with_defaults, user);
     let mut user = with_defaults;
-    // ponytail: "system" means dark, as a headless window cannot see the desktop's preference; ask
+    // "system" means dark, as a headless window cannot see the desktop's preference; ask
     // the terminal for its background colour (OSC 11) if light terminals matter.
     if user["theme"]["mode"] == json!("system") {
         user["theme"]["mode"] = json!("dark");
@@ -88,14 +83,13 @@ pub fn settings() -> Result<Value> {
     Ok(value)
 }
 
-/// What the user's settings may change.
 fn defaults() -> Value {
     // On its own, rust-analyzer only looks for functions where no type matches.
     let options = json!({ "workspace": { "symbol": { "search": { "kind": "all_symbols" } } } });
     json!({ "lsp": { "rust-analyzer": { "initialization_options": options } } })
 }
 
-/// The user's own key bindings. Some are for parts of Zed that are not in here, and are left out.
+/// Some are for parts of Zed that are not in here, and are left out.
 pub fn keymap(cx: &App) -> Result<Vec<KeyBinding>> {
     let path = paths::keymap_file();
     if !path.exists() {

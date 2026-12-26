@@ -1,5 +1,3 @@
-//! Docs from language servers, as text for a box.
-
 use std::sync::Arc;
 
 use gpui::App;
@@ -16,7 +14,6 @@ struct Layout {
     lines: Vec<Line>,
     current: Text,
     columns: usize,
-    /// Text goes right under a heading.
     after_heading: bool,
 }
 
@@ -28,7 +25,6 @@ impl Layout {
         }
     }
 
-    /// Starts a block, with a blank line before it.
     fn gap(&mut self) {
         self.flush();
         let after_heading = std::mem::take(&mut self.after_heading);
@@ -56,7 +52,6 @@ impl Layout {
     }
 }
 
-/// What the next item of the innermost list starts with. Numbered lists have their next number.
 fn bullet(lists: &mut [Option<u64>]) -> String {
     let indent = "  ".repeat(lists.len().saturating_sub(1));
     match lists.last_mut() {
@@ -68,8 +63,7 @@ fn bullet(lists: &mut [Option<u64>]) -> String {
     }
 }
 
-/// Lays out what a language server says about a symbol.
-// ponytail: links lose their address and tables are not aligned, neither is common in docs.
+// Links lose their address and tables are not aligned, neither is common in docs.
 pub fn markdown(parsed: &ParsedMarkdown, columns: usize, cx: &App) -> Vec<Line> {
     let mut layout = Layout {
         lines: Vec::new(),

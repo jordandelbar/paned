@@ -1,5 +1,3 @@
-//! The contents of the boxes next to the cursor: menus, errors, docs and long comments.
-
 use ::lsp::CompletionItemKind;
 use editor::{
     Editor,
@@ -20,14 +18,12 @@ pub struct Popup {
     pub lines: Vec<Line>,
     pub selected: Option<usize>,
     pub border: Hsla,
-    /// A menu with more than `lines`.
     pub cut: bool,
 }
 
 #[derive(Clone, PartialEq)]
 pub enum Line {
     Text(Text),
-    /// A line across the box.
     Rule,
 }
 
@@ -35,11 +31,9 @@ pub type Text = Vec<(char, Look)>;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Look {
-    /// The normal text color if not set.
     pub color: Option<Hsla>,
     pub bold: bool,
     pub italic: bool,
-    /// Inline code, on its own background.
     pub code: bool,
 }
 
@@ -67,7 +61,6 @@ pub fn text(text: &str, look: Look) -> Text {
     text.chars().map(|character| (character, look)).collect()
 }
 
-/// A name from a language server in the theme's colors, with the typed characters in bold.
 pub fn label(label: &CodeLabel, matched: &[usize], cx: &App) -> Text {
     let theme = cx.theme();
     let player = theme.players().local();
@@ -88,7 +81,6 @@ pub fn label(label: &CodeLabel, matched: &[usize], cx: &App) -> Text {
         .collect()
 }
 
-/// Shows text between backticks as code, without them.
 pub fn with_code(line: &str, look: Look) -> Text {
     if line.matches('`').count() % 2 == 1 {
         return text(line, look);
@@ -174,8 +166,6 @@ fn completion_kind(kind: Option<CompletionItemKind>, cx: &App) -> (char, Hsla) {
     (letter, color.unwrap_or(cx.theme().colors().text_muted))
 }
 
-/// The completion menu, code action menu or hover text that Zed would show now, or else the problems
-/// on the `explained` line.
 pub fn popup(editor: &Editor, explained: Option<u32>, width: usize, cx: &App) -> Option<Popup> {
     let menu = editor.context_menu().borrow();
     if let Some(menu) = menu.as_ref().filter(|menu| menu.visible()) {
@@ -250,7 +240,6 @@ pub fn popup(editor: &Editor, explained: Option<u32>, width: usize, cx: &App) ->
     })
 }
 
-/// The first row to show so that `selected` stays visible.
 fn window_start(selected: usize, len: usize) -> usize {
     (selected + 1)
         .saturating_sub(MENU_ROWS)

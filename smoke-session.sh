@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Symbols, :s, the welcome screen, and what comes back after quitting.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
@@ -58,7 +57,6 @@ command_ 's/(/x/'; expect 'bad pattern' 'a bad pattern is explained'
 command_ 's/nowhere/x/'; expect 'not found: nowhere' 'and so is a missing one'
 keys ':' q '!' Enter; expect QUIT 'quits'
 
-# The welcome screen and sessions.
 saved() { cat "$work"/state/zedlib/*project.json; }
 rm -rf "$work/state"
 start

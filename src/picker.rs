@@ -1,5 +1,3 @@
-//! The fuzzy file picker, using the same matcher and file index as Zed's file finder.
-
 mod changes;
 mod files;
 mod problems;
@@ -26,18 +24,14 @@ pub use symbols::{Outline, Symbol};
 
 const LIMIT: usize = 100;
 
-/// What Enter does with an entry.
 #[derive(Clone)]
 pub enum Target {
-    /// Not loaded yet.
     File(PathBuf),
     Buffer {
         buffer: Entity<Buffer>,
         path: PathBuf,
-        /// Stays where the cursor was if not set.
         point: Option<Point>,
     },
-    /// One of the project's symbols, whose file may not be loaded.
     Symbol {
         symbol: Box<project::Symbol>,
         path: PathBuf,
@@ -47,11 +41,8 @@ pub enum Target {
 
 #[derive(Clone)]
 pub struct Match {
-    /// Relative to the project root if it is a path. Empty if `details` say it all.
     pub name: String,
-    /// Byte offsets of the matched characters in `name`.
     pub positions: Vec<usize>,
-    /// Shown after the name.
     pub details: popup::Text,
     pub target: Target,
 }
@@ -70,14 +61,12 @@ impl Match {
         Self { details, ..self }
     }
 
-    /// Whether it has the lowercase `query` in the text that is shown.
     fn contains(&self, query: &str) -> bool {
         let details = self.details.iter().map(|(character, _)| character);
         let text = format!("{}  {}", self.name, details.collect::<String>());
         text.to_lowercase().contains(query)
     }
 
-    /// The position in a file that is loaded.
     pub fn point(&self) -> Option<Point> {
         match &self.target {
             Target::Buffer { point, .. } => *point,
@@ -91,18 +80,12 @@ impl Match {
 }
 
 pub enum Kind {
-    /// The project's files, by fuzzy search.
     Files,
-    /// Files with uncommitted changes, kept up to date while open.
     Changes,
-    /// Errors and warnings, kept up to date while open.
     Problems,
-    /// Open buffers, or places in files.
     Results,
-    /// Who gets the comments.
     Agents,
     Outline(Outline),
-    /// The symbols that language servers find in the whole project.
     ProjectSymbols,
 }
 
@@ -110,16 +93,13 @@ pub struct Picker {
     pub kind: Kind,
     pub query: String,
     pub matches: Vec<Match>,
-    /// What `query` filters, for the kinds that do not search on their own.
     entries: Vec<Match>,
     pub selected: usize,
     /// Enter was pressed before the matches for the current query arrived.
     confirm: bool,
     cancel: Arc<AtomicBool>,
     search: Option<Task<()>>,
-    /// Still adding to `entries`.
     pub stream: Option<Task<()>>,
-    /// There are more than those in `entries`.
     pub limited: bool,
 }
 
@@ -143,7 +123,6 @@ impl Picker {
         self.entries.extend(found);
     }
 
-    /// The index in the list's first row, on a screen of `rows`.
     pub fn first_shown(&self, rows: u16) -> usize {
         let list_rows = usize::from(rows).saturating_sub(1).max(1);
         (self.selected + 1).saturating_sub(list_rows)
@@ -165,18 +144,15 @@ impl Picker {
         };
     }
 
-    /// Without going around the ends, as for the wheel.
     pub fn scroll(&mut self, rows: isize) {
         self.selected = self.selected.saturating_add_signed(rows).min(self.last());
     }
 
-    /// Replaces the matches, and stays on the same row if there still is one.
     fn show(&mut self, matches: Vec<Match>) {
         self.matches = matches;
         self.selected = self.selected.min(self.last());
     }
 
-    /// The selected symbol of the active file, and its position.
     pub fn symbol(&self) -> Option<(Point, &Symbol)> {
         let Kind::Outline(outline) = &self.kind else {
             return None;
@@ -213,7 +189,6 @@ impl Drop for Picker {
 }
 
 impl Root {
-    /// Recomputes the matches, after typing or when the index changes.
     pub fn refresh_picker(&mut self, cx: &mut Context<Self>) {
         let Some(picker) = &self.picker else {
             return;

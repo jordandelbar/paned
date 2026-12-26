@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Builds, then runs every test at the same time.
 set -euo pipefail
 cd "$(dirname "$0")"
 cargo build --quiet

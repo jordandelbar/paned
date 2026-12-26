@@ -1,5 +1,3 @@
-//! zedlib's own actions and keys, and what Zed's actions do here.
-
 use anyhow::Result;
 use editor::{
     Direction,
@@ -28,23 +26,14 @@ use crate::{features::navigation::Goto, zed::config};
 gpui::actions!(
     zedlib,
     [
-        /// Picks one of the open buffers.
         PickBuffer,
-        /// Picks one of the files with uncommitted changes.
         PickChange,
-        /// Picks one of the project's errors and warnings.
         PickProblem,
-        /// Picks one of the active file's functions, types and so on.
         PickSymbol,
-        /// Picks one of the whole project's functions, types and so on.
         PickProjectSymbol,
-        /// Shows the errors and warnings on the cursor's line in full, or goes to the next ones.
         ShowProblem,
-        /// Writes a comment for the agent on the selected lines.
         Comment,
-        /// Sends the comments to the agent in the same herdr tab or space.
         SendComments,
-        /// Shows changes on disk as they happen, until a key is pressed.
         Follow
     ]
 );
@@ -146,7 +135,6 @@ impl Render for Root {
     }
 }
 
-/// Replaces all key bindings.
 pub fn bind(helix: bool, user: Vec<KeyBinding>, cx: &mut App) -> Result<()> {
     cx.clear_key_bindings();
     let mut keymaps = vec!["keymaps/default-linux.json", "keymaps/vim.json"];

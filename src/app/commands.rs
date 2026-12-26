@@ -1,5 +1,3 @@
-//! Opening, saving and quitting, and what can be typed after `:`.
-
 use std::path::PathBuf;
 
 use gpui::{Context, TaskExt as _, Window};
@@ -10,11 +8,8 @@ use crate::features::substitute;
 
 #[derive(Default)]
 pub struct Save {
-    /// Every changed file, and not only the one on screen.
     pub all: bool,
-    /// Even if the file has changed on disk.
     pub force: bool,
-    /// Afterwards, if all went well.
     pub quit: bool,
 }
 
@@ -35,7 +30,6 @@ impl Root {
         }
     }
 
-    /// With `review`, goes to the file's first hunk and expands all of them.
     pub fn open_file(&mut self, path: PathBuf, review: bool, cx: &mut Context<Self>) {
         let open = self
             .project
@@ -56,7 +50,6 @@ impl Root {
         .detach();
     }
 
-    /// Saves the active tab, or every changed one, formatting first when Zed's settings say so.
     pub fn save(&mut self, how: Save, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let tabs = self

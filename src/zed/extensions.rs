@@ -1,5 +1,3 @@
-//! Languages and servers from installed Zed extensions.
-//!
 //! Zed's own `ExtensionStore` is not used: on startup it installs, updates and removes extensions
 //! in the folder it shares with Zed. This only reads what Zed has already installed.
 
@@ -26,7 +24,6 @@ pub struct Extensions {
     index: ExtensionIndex,
     proxy: Arc<ExtensionHostProxy>,
     host: Arc<WasmHost>,
-    /// Extensions whose code has been started, or has failed to start.
     started: HashSet<Arc<str>>,
 }
 
@@ -34,7 +31,6 @@ fn installed_dir() -> PathBuf {
     paths::extensions_dir().join("installed")
 }
 
-/// Registers the languages of every installed extension. Grammars load when a file needs them.
 pub fn init(
     languages: Arc<LanguageRegistry>,
     fs: Arc<dyn fs::Fs>,
@@ -125,8 +121,7 @@ fn load_language(dir: PathBuf, files: QueryFiles) -> Result<LoadedLanguage> {
 }
 
 impl Root {
-    /// Starts the extensions that have a server for `language`. Zed's project then connects open
-    /// buffers to them. Compiling an extension takes a while, so each waits until it is needed.
+    /// Compiling an extension takes a while, so each waits until it is needed.
     pub fn start_extensions(&mut self, language: &LanguageName, cx: &mut Context<Self>) {
         let Some(extensions) = self.extensions.as_mut() else {
             return;

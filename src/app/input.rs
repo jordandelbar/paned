@@ -1,5 +1,3 @@
-//! What the terminal sends: keys, pasted text and the mouse.
-
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use gpui::{Context, Keystroke, Modifiers, Window};
 
@@ -42,7 +40,6 @@ impl Root {
         }
     }
 
-    /// Whether the key scrolled a box.
     fn scroll_key(&mut self, key: KeyEvent, cx: &mut Context<Self>) -> bool {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let step = self.popup.step as isize;
@@ -57,8 +54,6 @@ impl Root {
 
     /// Zed handles these keys in its workspace, which does not exist here. Left alone they would do
     /// nothing, and the text typed after them would run as normal mode commands.
-    ///
-    /// Returns whether the editor must not see the key.
     fn workspace_key(
         &mut self,
         key: KeyEvent,
@@ -119,8 +114,6 @@ impl Root {
     }
 }
 
-/// Follows gpui's Linux convention: shift is reported for letters and named keys, and folded into
-/// the character for symbols (`:` rather than `shift-;`).
 fn keystroke(key: KeyEvent) -> Option<Keystroke> {
     let mut modifiers = Modifiers {
         control: key.modifiers.contains(KeyModifiers::CONTROL),

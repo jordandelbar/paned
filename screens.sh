@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Compares whole screens, with their colors and cursor, to the ones in screens/.
-#   ./screens.sh          compare
-#   ./screens.sh record   replace them, after a change that is meant to be seen
 # The lsp screens hold messages from rustc and rust-analyzer, so record them again after an update.
 set -euo pipefail
 groups=(edit vim welcome follow lsp lists-wide lists-narrow boxes-wide boxes-narrow)
@@ -203,7 +200,6 @@ lists-*)
   type_ 'ma'; shot symbols-filtered 'symbols'
   keys C-u Escape; shot symbols-closed 'NORMAL'
   keys Space s; expect 'symbols' 'opens again'
-  # A click in the box, on one of its rows.
   row=$(screen | grep -n '│.*struct Counter' | head -1 | cut -d: -f1)
   column=$(screen | sed -n "${row}p" | sed 's/struct Counter.*//' | wc -m)
   click "$column" $((row - 1)); shot symbols-clicked 'NORMAL';;

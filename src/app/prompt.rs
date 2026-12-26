@@ -1,5 +1,3 @@
-//! The line at the bottom for typing commands, searches, names and comments.
-
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
@@ -40,7 +38,6 @@ impl Prompt {
         Self { kind, text }
     }
 
-    /// With the end of a long text, where the cursor is.
     pub fn shown(&self, columns: usize) -> String {
         let label = self.kind.label();
         let room = columns.saturating_sub(label.width() + 1);

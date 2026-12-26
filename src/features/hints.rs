@@ -1,5 +1,3 @@
-//! Lists the keys that can follow the ones just pressed, after a pause.
-
 use std::time::Duration;
 
 use gpui::{App, Context, KeyBindingContextPredicate, KeybindingKeystroke, Task, Window};
@@ -23,7 +21,6 @@ pub struct Hints {
 }
 
 impl Root {
-    /// Whether more keys are expected, either by gpui or by a Helix command such as `]`.
     fn expects_keys(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let editor = self.tab().editor.clone();
         let mode = editor.update(cx, |editor, cx| Mode::of(editor, window, cx));
@@ -72,7 +69,7 @@ impl Root {
         }
         let typed = window.pending_input_keystrokes().unwrap_or_default();
         let mut found: Vec<(String, String)> = Vec::new();
-        // The one that would run comes first. Actions for panels and panes do nothing in here.
+        // Actions for panels and panes do nothing in here.
         for binding in window.possible_bindings_for_input(typed) {
             // Without a key of its own to follow, only what the waiting command takes.
             let follows =
@@ -130,7 +127,6 @@ impl Root {
     }
 }
 
-/// Fills one column after the other. What does not fit is left out, with a sign that it is.
 fn in_columns(mut cells: Vec<Text>, columns: usize, rows: usize) -> Vec<Line> {
     let rows = rows.max(1);
     let cell_width = cells.iter().map(|cell| popup::width(cell)).max();
@@ -173,7 +169,6 @@ fn key_name(key: &KeybindingKeystroke) -> String {
     name
 }
 
-/// What an action does, from its name if it has no better words here.
 fn describe(action: &str) -> String {
     match action {
         "file_finder::Toggle" => "find a file".into(),
@@ -227,7 +222,6 @@ mod tests {
         };
         assert_eq!(widths(in_columns(cells(3), 40, 5)), [7, 7, 7]);
         assert_eq!(widths(in_columns(cells(5), 40, 3)), [17, 17, 7]);
-        // One column of two rows: a key and the sign.
         assert_eq!(widths(in_columns(cells(5), 10, 2)), [7, 1]);
     }
 

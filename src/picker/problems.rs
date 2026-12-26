@@ -1,5 +1,3 @@
-//! The project's errors and warnings.
-
 use std::collections::BTreeSet;
 
 use gpui::{App, Context, Entity, TaskExt as _};
@@ -22,7 +20,6 @@ impl Root {
         run_flycheck(self.project.clone(), None, cx).detach_and_log_err(cx);
     }
 
-    /// Fills the list of errors and warnings, if it is open.
     pub fn list_problems(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let listed = |picker: &Picker| matches!(picker.kind, Kind::Problems);
@@ -50,7 +47,7 @@ impl Root {
                     .flatten()
                     .flat_map(|buffer| this.problems(buffer, cx))
                     .collect::<Vec<_>>();
-                // Errors first. Files are already in order, and lines within them.
+                // Files are already in order, and lines within them.
                 found.sort_by_key(|(severity, _)| *severity);
                 let mut found = found
                     .into_iter()

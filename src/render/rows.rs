@@ -1,5 +1,3 @@
-//! Draws the file's lines, with everything that is shown on or after them.
-
 use std::{io, ops::Range};
 
 use buffer_diff::{DiffHunkStatus, DiffHunkStatusKind};
@@ -30,18 +28,12 @@ const MIN_DIAGNOSTIC_WIDTH: usize = 24;
 const MIN_COMMENT_WIDTH: usize = 5;
 const INDENT_GUIDE: char = '▏';
 
-/// What zedlib and Zed add to the text on screen.
 pub struct Marks {
-    /// Changes since the last commit, by row in the multibuffer.
     hunks: Vec<(Range<u32>, DiffHunkStatus)>,
     guides: Vec<IndentGuide>,
-    /// Search matches.
     found: Vec<Range<DisplayPoint>>,
-    /// What the last followed change added.
     fresh: Vec<Range<DisplayPoint>>,
-    /// With their lines in the file.
     pub comments: Vec<(Range<u32>, String)>,
-    /// The lines of the symbol selected in the list.
     symbol: Option<Range<u32>>,
 }
 
@@ -76,18 +68,12 @@ impl Marks {
     }
 }
 
-/// What later parts of the frame need to know about the drawn rows.
 #[derive(Default)]
 pub struct Drawn {
-    /// Where the cursor is in the text's cells, if that is on screen.
     pub cursor: Option<Cell>,
-    /// The last row of the cursor's line, as long lines can wrap.
     pub line_end: Option<usize>,
-    /// The cursor is on an old line of an open change.
     pub on_deleted: bool,
-    /// Which comments did not fit.
     pub cut_comments: Vec<bool>,
-    /// The problem on the cursor's line fit after it.
     pub showed_problem: bool,
 }
 
@@ -141,14 +127,11 @@ pub fn draw_rows(
 }
 
 struct Row {
-    /// In the editor, where the first one on screen depends on the scroll position.
     index: DisplayRow,
     on_screen: usize,
     info: RowInfo,
     status: Option<DiffHunkStatus>,
-    /// An old line of an open change.
     deleted: bool,
-    /// The line in the file whose last part this is, as long lines can wrap.
     ends_line: Option<u32>,
     background: Hsla,
     text_background: Hsla,
@@ -203,7 +186,6 @@ struct RowPainter<'a> {
     problems: &'a Problems,
     drawn: &'a mut Drawn,
     row: Row,
-    /// How many cells are done.
     painted: usize,
 }
 
@@ -274,7 +256,6 @@ impl RowPainter<'_> {
             }
             let background = self.background(at);
             let Some((character, highlight)) = next else {
-                // Shows that the end of the line is selected too.
                 let marked = self.view.is_selected(at) || self.view.is_other_cursor(at);
                 if marked && self.painted < self.canvas.columns {
                     self.canvas.restyle(background)?;
@@ -383,7 +364,6 @@ impl RowPainter<'_> {
         Ok(())
     }
 
-    /// The comments that show after this row, with their indexes.
     fn comments(&self) -> impl Iterator<Item = (usize, &'_ str)> + use<'_> {
         let comments = self.marks.comments.iter().enumerate();
         comments
@@ -410,8 +390,6 @@ impl RowPainter<'_> {
         Ok(())
     }
 
-    /// The problem on the cursor's line follows its text when there is room, as in Zed's inline
-    /// diagnostics, and goes to the status line otherwise.
     fn line_problem(&mut self) -> io::Result<()> {
         let has_cursor = self.drawn.cursor.map(|cell| cell.y) == Some(self.row.on_screen);
         if has_cursor
@@ -435,8 +413,7 @@ struct IndentGuide {
     color: Hsla,
 }
 
-/// The guides Zed would draw on these rows, the cursor's own block in the active color.
-// ponytail: ignores `line_width` and `background_coloring`, a cell has one thin line.
+// Ignores `line_width` and `background_coloring`, a cell has one thin line.
 fn indent_guides(
     editor: &mut Editor,
     snapshot: &DisplaySnapshot,
@@ -487,7 +464,6 @@ fn indent_guides(
     guides
 }
 
-/// Search matches on screen, as display positions.
 fn visible_matches(matches: &[Range<usize>], view: &View) -> Vec<Range<DisplayPoint>> {
     let snapshot = &view.snapshot;
     let multibuffer = snapshot.buffer_snapshot();

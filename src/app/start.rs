@@ -1,5 +1,3 @@
-//! Sets up Zed, and opens the project.
-
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
@@ -33,10 +31,8 @@ use crate::{
     },
 };
 
-/// How often to look for changes to Zed's config.
 const CONFIG_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Returns what to tell first, such as a mistake in Zed's config.
 pub fn init(cx: &mut App) -> Result<String> {
     release_channel::init(semver::Version::new(0, 1, 0), cx);
     config::init(cx);
@@ -61,7 +57,7 @@ pub fn init(cx: &mut App) -> Result<String> {
 }
 
 impl Root {
-    // ponytail: reads two small files each second, as they are often links that get replaced, which
+    // Reads two small files each second, as they are often links that get replaced, which
     // file watchers miss. Changes to theme files are only seen together with one of those.
     fn watch_config(&self, cx: &mut Context<Self>) {
         let mut applied = config::Files::read();
@@ -101,7 +97,6 @@ impl Root {
     }
 }
 
-/// `reserved` rows hold the buffer line and the status line.
 pub fn window_size(columns: u16, rows: u16, reserved: u16) -> gpui::Size<gpui::Pixels> {
     let text_rows = rows.saturating_sub(reserved).max(1);
     size(
@@ -110,7 +105,6 @@ pub fn window_size(columns: u16, rows: u16, reserved: u16) -> gpui::Size<gpui::P
     )
 }
 
-/// Also returns why there are no extensions, if that is a problem.
 fn new_project(cx: &mut App) -> (Entity<Project>, Option<Extensions>, Option<String>) {
     let mut notice = None;
     let client = Client::production(cx);
