@@ -10,7 +10,7 @@ Each step is one or more small commits. All suites and reference screens must pa
 - [x] 0. Characterization tests
 - [x] 1. Small types: prompt, vim mode, positions, problem kind
 - [x] 2. Picker: one enum for its kinds, and real fields for its entries
-- [ ] 3. Split `render::frame`: first work out what to show, then draw it
+- [x] 3. Split `render::frame`: first work out what to show, then draw it
 - [ ] 4. Take `Root` apart, one feature at a time
 - [ ] 5. Move files into the target shape
 
@@ -34,6 +34,11 @@ cell, places comments, builds the bottom bar and chooses which box to show. It a
 effects: it scrolls the code to the selected symbol, and stores where the box was drawn.
 
 Fix: Extract Function, Split Phase.
+
+Step 3 did this in `src/render/`. `view.rs` works out what to show, and `rows.rs`, `status.rs`,
+`boxes.rs`, `lists.rs` and `welcome.rs` each draw one part of the screen on a `Canvas`. The side
+effects are still there: `boxes.rs` scrolls the code to the selected symbol, and boxes store where
+they were drawn, for the mouse.
 
 ### Large Class: `Root` (`src/main.rs:153`, 25 fields)
 

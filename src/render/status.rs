@@ -1,0 +1,89 @@
+//! The line at the bottom: a prompt, a message, or where the cursor is.
+
+use std::io;
+
+use gpui::{Context, point};
+use unicode_width::UnicodeWidthStr as _;
+
+use super::{
+    canvas::{Canvas, Cell, fit},
+    view::{Problems, View},
+};
+use crate::Root;
+
+/// Returns where the cursor goes if there is a prompt.
+pub fn draw_status_line(
+    canvas: &mut Canvas,
+    root: &mut Root,
+    view: &View,
+    problems: &Problems,
+    showed_problem: bool,
+    cx: &mut Context<Root>,
+) -> io::Result<Option<Cell>> {
+    let columns = canvas.columns;
+    // Errors and warnings are this file's, `space e` has the project's.
+    let mut counts = [
+        ("💬", root.unsent_comments(), canvas.colors.text_accent),
+        ("✘", problems.errors, canvas.status.error),
+        ("▲", problems.warnings, canvas.status.warning),
+    ]
+    .into_iter()
+    .filter(|(_, count, _)| *count > 0)
+    .map(|(mark, count, color)| (format!("{mark} {count} "), color))
+    .collect::<Vec<_>>();
+    let mut counts_width = 1 + counts.iter().map(|(text, _)| text.width()).sum::<usize>();
+    if counts_width > columns / 2 {
+        counts.clear();
+        counts_width = 0;
+    }
+    let mut room = columns.saturating_sub(counts_width);
+    let line = match &root.prompt {
+        Some(prompt) => prompt.shown(room),
+        None => message(root, view, problems, showed_problem, cx),
+    };
+    let cursor = root.prompt.is_some().then(|| line.width());
+    let line = line.replace(char::is_control, " ");
+    // A message is only there until the next key, so it may cover the counts.
+    if root.prompt.is_none() && !root.notice.is_empty() && line.width() > room {
+        counts.clear();
+        room = columns;
+    }
+    let line = fit(&line, room);
+    let row = canvas.rows.saturating_sub(1);
+    canvas.start(0, row, canvas.colors.status_bar_background)?;
+    canvas.print(view.style.text.color, &line)?;
+    canvas.blank(columns.min(room + 1) - line.width())?;
+    for (text, color) in counts {
+        canvas.print(color, &text)?;
+    }
+    Ok(cursor.map(|column| point(column, row)))
+}
+
+fn message(
+    root: &mut Root,
+    view: &View,
+    problems: &Problems,
+    showed_problem: bool,
+    cx: &mut Context<Root>,
+) -> String {
+    let mode = match root.follow {
+        Some(_) => "FOLLOWING",
+        None => view.mode.label(),
+    };
+    if !root.notice.is_empty() {
+        return format!(" {mode} | {}", root.notice);
+    }
+    if let Some((_, problem)) = &problems.on_line
+        && !showed_problem
+    {
+        return format!(" {mode} | {problem}");
+    }
+    let name = root.tab().name(&root.search_root);
+    let dirty = if root.is_dirty(cx) { " [+]" } else { "" };
+    let (row, column) = (view.position.row + 1, view.position.column + 1);
+    let mut line = format!(" {mode} | {name}{dirty} | {row}:{column}");
+    for part in [root.match_count(cx), root.server_progress(cx)] {
+        line.extend(part.map(|part| format!(" | {part}")));
+    }
+    line
+}

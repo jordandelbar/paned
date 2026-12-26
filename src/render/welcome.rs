@@ -1,0 +1,78 @@
+//! What to do next, shown while no file is open.
+
+use std::{io, path::Path};
+
+use theme::ThemeColors;
+use unicode_width::UnicodeWidthStr as _;
+
+use super::canvas::Canvas;
+use crate::popup::{self, Look};
+
+const WIDTH: usize = 46;
+
+fn lines(folder: &Path, colors: &ThemeColors) -> Vec<popup::Text> {
+    let muted = Look::colored(colors.text_muted);
+    let key = Look::colored(colors.text_accent);
+    let title = Look {
+        bold: true,
+        ..Look::default()
+    };
+    let home = std::env::home_dir().and_then(|home| folder.strip_prefix(home).ok());
+    let folder = home.map_or_else(
+        || folder.display().to_string(),
+        |inside| format!("~/{}", inside.display()),
+    );
+    let mut lines = vec![popup::text("zedlib", title), popup::text(&folder, muted)];
+    let sections = [
+        (
+            "GET STARTED",
+            &[
+                ("Find a file", "space f"),
+                ("Search the project", "space /"),
+                ("See what changed", "space g"),
+                ("List errors and warnings", "space e"),
+                ("Follow an agent's changes", "space F"),
+            ][..],
+        ),
+        (
+            "IN A FILE",
+            &[
+                ("Go to a symbol, in the project", "space s, space S"),
+                ("Docs, or the full error", "space k, space d"),
+                ("Comment for the agent, send", "space m, space M"),
+                ("Save, quit", ":w, :q"),
+            ][..],
+        ),
+    ];
+    for (name, entries) in sections {
+        let rule = "─".repeat(WIDTH - name.width() - 1);
+        lines.push(popup::Text::new());
+        lines.push(popup::text(&format!("{name} {rule}"), muted));
+        for (label, keys) in entries {
+            let room = " ".repeat(WIDTH - label.width() - keys.width());
+            let mut line = popup::text(&format!("{label}{room}"), Look::default());
+            line.extend(popup::text(keys, key));
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+pub fn draw_welcome(canvas: &mut Canvas, folder: &Path) -> io::Result<()> {
+    let lines = lines(folder, &canvas.colors);
+    let background = canvas.colors.editor_background;
+    let above = canvas.text_rows.saturating_sub(lines.len()) / 2;
+    let left = canvas.columns.saturating_sub(WIDTH) / 2;
+    let room = canvas.columns - left;
+    for row in 0..canvas.text_rows {
+        canvas.start(0, canvas.bar_rows + row, background)?;
+        canvas.blank(left)?;
+        let line = row.checked_sub(above).and_then(|row| lines.get(row));
+        let used = match line {
+            Some(line) => canvas.text(line, room, background, background)?,
+            None => 0,
+        };
+        canvas.blank(room - used)?;
+    }
+    Ok(())
+}

@@ -7,6 +7,8 @@ if [[ ! -d $source/installed/toml ]] || ! command -v taplo >/dev/null; then
   echo 'skipped: needs the TOML extension in Zed, and taplo on PATH'; exit 0
 fi
 export XDG_CONFIG_HOME="$work/.config" XDG_DATA_HOME="$work/.data" XDG_STATE_HOME="$work/.data/state"
+# taplo only reports errors after downloading a list of schemas, so make that fail at once.
+export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
 extensions=$XDG_DATA_HOME/zed/extensions
 mkdir -p "$extensions/installed" "$XDG_CONFIG_HOME/zed"
 cp -r "$source/installed/toml" "$extensions/installed/"
