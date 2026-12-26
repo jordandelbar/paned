@@ -65,6 +65,12 @@ impl Tab {
                     if matches!(event, BufferEvent::Reloaded) {
                         this.reloaded(&buffer, cx);
                     }
+                    if matches!(
+                        event,
+                        BufferEvent::Edited { .. } | BufferEvent::Saved | BufferEvent::Reloaded
+                    ) {
+                        this.unsaved_changed(cx);
+                    }
                 }),
             ],
             editor,
@@ -228,6 +234,9 @@ impl Root {
         match self.tabs.iter().position(|tab| tab.buffer == buffer) {
             Some(index) => self.tabs.activate(index),
             None => {
+                if let Some(path) = &path {
+                    self.restore_unsaved(&buffer, path, cx);
+                }
                 let tab = Tab::new(self.project.clone(), buffer, path, window, cx);
                 self.tabs.open(tab, cx);
             }

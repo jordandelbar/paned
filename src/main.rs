@@ -52,6 +52,7 @@ const USAGE: &str = "usage: zedlib [file | directory]
   below stay as they are. Pause after space, g, ] or [ to see what can come next.
 
   Without a file, the files, cursors and unsent comments from last time in this project come back.
+  Unsaved edits do too if the terminal was closed, and undo takes them out again.
 
   space f, ctrl-p             find a file (normal mode, anywhere)
   space b, g n, g p           pick a buffer, next, previous (shift-l and shift-h too)

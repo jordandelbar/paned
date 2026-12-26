@@ -170,10 +170,7 @@ impl Root {
             "bc" => self.close_buffer(false, window, cx),
             "bc!" => self.close_buffer(true, window, cx),
             "q" | "qa" => self.quit(cx),
-            "q!" | "qa!" => {
-                self.save_session(cx);
-                cx.quit();
-            }
+            "q!" | "qa!" => self.quit_and_discard(cx),
             other => match other.parse::<u32>() {
                 Ok(line) => {
                     let point = language::Point::new(line.saturating_sub(1), 0);

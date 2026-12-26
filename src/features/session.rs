@@ -1,18 +1,24 @@
-//! Remembers a project's open files, cursors and unsent comments between runs.
+//! Remembers a project's open files, cursors, unsaved edits and unsent comments between runs.
 
 use std::{
-    fs,
+    collections::HashMap,
     io::Write as _,
     os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result};
-use gpui::{App, Context, Entity, Window};
+use fs::MTime;
+use gpui::{App, Context, Entity, Task, Window};
 use language::{Bias, Buffer, Point};
 use serde::{Deserialize, Serialize};
 
 use crate::app::Root;
+
+/// The most typing that a crash or a closed terminal can lose.
+// ponytail: writes the whole text of each unsaved file; save only the edits if huge files lag.
+const DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -27,6 +33,27 @@ struct File {
     path: PathBuf,
     row: u32,
     column: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unsaved: Option<Unsaved>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Unsaved {
+    text: String,
+    /// When the file they were made to was written, in seconds and nanoseconds. A later version of
+    /// the file is a conflict.
+    written: Option<(u64, u32)>,
+}
+
+impl Unsaved {
+    fn of(buffer: &Buffer) -> Option<Self> {
+        buffer.is_dirty().then(|| Self {
+            text: buffer.text(),
+            written: buffer
+                .saved_mtime()
+                .and_then(|time| time.to_seconds_and_nanos_for_persistence()),
+        })
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -54,7 +81,7 @@ impl Saved {
         let Some(path) = file_for(folder) else {
             return Ok(Self::default());
         };
-        match fs::read(&path) {
+        match std::fs::read(&path) {
             Ok(text) => {
                 serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))
             }
@@ -64,17 +91,17 @@ impl Saved {
 
     fn store(&self, folder: &Path) -> Result<()> {
         let path = file_for(folder).context("no folder to save the session in")?;
-        fs::create_dir_all(path.parent().unwrap_or(&path))?;
+        std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
         // Replaced in one step, so that a crash cannot leave half a file.
         let half = path.with_extension(format!("{}.tmp", std::process::id()));
-        let mut file = fs::OpenOptions::new()
+        let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
             .open(&half)?;
         file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        fs::rename(&half, &path)?;
+        std::fs::rename(&half, &path)?;
         Ok(())
     }
 }
@@ -84,14 +111,24 @@ pub struct Session {
     /// Started on a folder instead of a file.
     whole: bool,
     restoring: bool,
+    /// Unsaved edits to files that have not been opened yet.
+    unsaved: HashMap<PathBuf, Unsaved>,
+    /// Quitting without the unsaved edits.
+    discard: bool,
+    timer: Option<Task<()>>,
 }
 
 impl Session {
     pub fn new(saved: Saved, whole: bool) -> Self {
+        let files = saved.files.iter();
+        let unsaved = files.filter_map(|file| Some((file.path.clone(), file.unsaved.clone()?)));
         Self {
+            unsaved: unsaved.collect(),
             saved,
             whole,
             restoring: false,
+            discard: false,
+            timer: None,
         }
     }
 
@@ -103,15 +140,20 @@ impl Session {
 impl Root {
     fn current_session(&self, cx: &App) -> Saved {
         // Opening a single file, as git does for a commit message, leaves the other files saved.
-        let mut files = if self.session.whole {
-            Vec::new()
-        } else {
-            self.session.saved.files.clone()
-        };
+        let mut files = self.session.saved.files.clone();
+        for file in &mut files {
+            file.unsaved = self.session.unsaved.get(&file.path).cloned();
+        }
+        files.retain(|file| !self.session.whole || file.unsaved.is_some());
         for tab in self.tabs.iter() {
             let Some(path) = &tab.path else { continue };
-            let inside = path.strip_prefix(&self.search_root).ok();
-            if inside.is_none_or(|path| path.starts_with(".git")) {
+            let unsaved = Unsaved::of(tab.buffer.read(cx)).filter(|_| !self.session.discard);
+            let remember = match path.strip_prefix(&self.search_root) {
+                Ok(path) => !path.starts_with(".git"),
+                Err(_) => unsaved.is_some(),
+            };
+            if !remember {
+                files.retain(|file| file.path != *path);
                 continue;
             }
             let point = tab.cursor(cx);
@@ -119,6 +161,7 @@ impl Root {
                 path: path.clone(),
                 row: point.row,
                 column: point.column,
+                unsaved,
             };
             match files.iter_mut().find(|saved| saved.path == file.path) {
                 Some(saved) => *saved = file,
@@ -149,6 +192,55 @@ impl Root {
         }
     }
 
+    pub fn quit_and_discard(&mut self, cx: &mut Context<Self>) {
+        self.session.discard = true;
+        self.save_session(cx);
+        cx.quit();
+    }
+
+    /// Runs on every edit and save, and stores at most one version for each `DELAY`.
+    pub fn unsaved_changed(&mut self, cx: &mut Context<Self>) {
+        if self.session.timer.is_none() {
+            let delay = cx.background_executor().timer(DELAY);
+            self.session.timer = Some(self.after(delay, cx, |this, (), _, cx| {
+                this.session.timer = None;
+                this.save_session(cx);
+            }));
+        }
+    }
+
+    /// Brings back the unsaved edits to a file that is being opened. Undo takes them out again.
+    pub fn restore_unsaved(
+        &mut self,
+        buffer: &Entity<Buffer>,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(unsaved) = self.session.unsaved.remove(path) else {
+            return;
+        };
+        if buffer.read(cx).text() == unsaved.text {
+            return;
+        }
+        buffer.update(cx, |buffer, cx| {
+            let written = unsaved.written;
+            let written =
+                written.map(|(seconds, nanos)| MTime::from_seconds_and_nanos(seconds, nanos));
+            buffer.did_reload(buffer.version(), buffer.line_ending(), written, cx);
+            buffer.set_text(unsaved.text, cx);
+        });
+        let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
+        let conflict = if buffer.read(cx).has_conflict() {
+            ", which changed on disk since"
+        } else {
+            ""
+        };
+        self.notice = format!(
+            "unsaved edits are back in {}{conflict} (undo removes them)",
+            shown.display()
+        );
+    }
+
     /// Closing the terminal gives no chance to save, so files and comments are saved right away.
     pub fn autosave_session(&mut self, cx: &App) {
         let session = self.current_session(cx);
@@ -166,10 +258,10 @@ impl Root {
     pub fn restore_session(&mut self, cx: &mut Context<Self>) {
         let session = self.session.saved.clone();
         self.session.restoring = true;
-        let open = |path: &PathBuf, cx: &mut Context<Self>| {
+        let open = |path: &PathBuf, unsaved: bool, cx: &mut Context<Self>| {
             let path = path.clone();
             // Opening a missing file would create it on the next save.
-            let buffer = path.is_file().then(|| {
+            let buffer = (path.is_file() || unsaved).then(|| {
                 self.project
                     .update(cx, |project, cx| project.open_local_buffer(&path, cx))
             });
@@ -177,11 +269,11 @@ impl Root {
         };
         let mut files = Vec::new();
         for file in session.files.iter().filter(|_| self.session.whole) {
-            files.push(open(&file.path, cx));
+            files.push(open(&file.path, file.unsaved.is_some(), cx));
         }
         let mut commented = Vec::new();
         for comment in &session.comments {
-            commented.push(open(&comment.path, cx));
+            commented.push(open(&comment.path, false, cx));
         }
         let buffers = async move {
             let files = futures::future::join_all(files).await;
@@ -211,6 +303,14 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let started_on = self.tab().path.clone();
+        if let Some(path) = &started_on {
+            let (buffer, cursor) = self.cursor(cx);
+            self.restore_unsaved(&buffer, path, cx);
+            // Replacing the text pushes the cursor to its end.
+            if self.tab().cursor(cx) != cursor {
+                self.tab().go_to(cursor, window, cx);
+            }
+        }
         for (file, buffer) in saved.files.iter().zip(buffers) {
             if let Some(buffer) = buffer {
                 self.show(buffer, Some(file.path.clone()), window, cx);
