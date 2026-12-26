@@ -10,15 +10,30 @@ use project::search::{SearchQuery, SearchResult};
 use util::paths::PathMatcher;
 
 use crate::{
-    Root,
-    mode::Mode,
+    app::{
+        Root,
+        prompt::{Prompt, PromptKind},
+    },
     picker::{Kind, Picker},
-    prompt::{Prompt, PromptKind},
-    render,
+    zed::mode::Mode,
 };
 
 /// Project search stops here; the picker's own filter narrows the rest.
 const LIMIT: usize = 1000;
+
+#[derive(PartialEq)]
+pub enum Case {
+    /// Capitals only matter if the pattern has one.
+    Smart,
+    Exact,
+}
+
+/// The parser's message spans several lines and ends with the reason.
+pub fn bad_pattern(error: &dyn std::fmt::Display) -> String {
+    let error = format!("{error:#}");
+    let reason = error.lines().last().unwrap_or_default().trim();
+    format!("bad pattern: {reason}")
+}
 
 type Matches = Rc<Vec<Range<usize>>>;
 
@@ -147,8 +162,8 @@ impl Root {
         })
     }
 
-    pub fn set_search(&mut self, text: &str, backwards: bool, case_sensitive: bool) -> bool {
-        match build(text, case_sensitive || has_capital(text), false) {
+    pub fn set_search(&mut self, text: &str, backwards: bool, case: Case) -> bool {
+        match build(text, case == Case::Exact || has_capital(text), false) {
             Ok(compiled) => {
                 self.search.query = Some(Query {
                     text: text.into(),
@@ -160,10 +175,7 @@ impl Root {
                 true
             }
             Err(error) => {
-                // The parser's message spans several lines and ends with the reason.
-                let error = format!("{error:#}");
-                let reason = error.lines().last().unwrap_or_default().trim();
-                self.notice = format!("bad pattern: {reason}");
+                self.notice = bad_pattern(&error);
                 false
             }
         }
@@ -209,7 +221,7 @@ impl Root {
         self.restore_selections(window, cx);
         self.search.query = None;
         // Half typed patterns are often invalid, which only matters once Enter is pressed.
-        if !text.is_empty() && self.set_search(&text, backwards, false) {
+        if !text.is_empty() && self.set_search(&text, backwards, Case::Smart) {
             self.find_next(false, window, cx);
         }
         self.notice.clear();
@@ -291,46 +303,51 @@ impl Root {
         });
     }
 
-    /// `*` and `#`: Vim jumps to the next use of the word under the cursor, while Helix makes the
-    /// selection the search text and stays in place.
-    pub fn search_selection(
-        &mut self,
-        backwards: bool,
-        helix: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// `*` in Helix makes the selection the search text, and stays in place.
+    pub fn search_selection(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        let buffer = self.tab().buffer.read(cx).snapshot();
         let editor = self.tab().editor.read(cx);
         let newest = editor.selections.newest_anchor();
         let selected = offset(editor, newest.start, cx)..offset(editor, newest.end, cx);
+        let buffer = self.tab().buffer.read(cx);
         let selected = buffer.text_for_range(selected).collect::<String>();
-        let pattern = if helix && selected.chars().nth(1).is_some() {
-            regex::escape(&selected)
+        let pattern = if selected.chars().nth(1).is_some() {
+            Some(regex::escape(&selected))
         } else {
-            let head = render::buffer_head(editor, cx);
-            let (word, kind) = buffer.surrounding_word(head, None);
-            if kind != Some(language::CharKind::Word) {
-                self.notice = "no word under the cursor".into();
-                return;
-            }
-            let word = buffer.text_for_range(word).collect::<String>();
-            format!(r"\b{}\b", regex::escape(&word))
+            self.word_pattern(cx)
         };
-        if !self.set_search(&pattern, backwards, true) {
-            return;
+        if let Some(pattern) = pattern {
+            self.set_search(&pattern, false, Case::Exact);
         }
-        if !helix {
+    }
+
+    /// `*` and `#` in Vim jump to another use of the word under the cursor.
+    pub fn search_word(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if let Some(pattern) = self.word_pattern(cx)
+            && self.set_search(&pattern, backwards, Case::Exact)
+        {
             self.remember_position(cx);
             self.find_next(false, window, cx);
         }
     }
 
+    fn word_pattern(&mut self, cx: &App) -> Option<String> {
+        let tab = self.tab();
+        let buffer = tab.buffer.read(cx).snapshot();
+        let (word, kind) = buffer.surrounding_word(tab.cursor(cx), None);
+        if kind != Some(language::CharKind::Word) {
+            self.notice = "no word under the cursor".into();
+            return None;
+        }
+        let word = buffer.text_for_range(word).collect::<String>();
+        Some(format!(r"\b{}\b", regex::escape(&word)))
+    }
+
     /// Lists matches from the whole project, including unsaved edits, as they are found.
     pub fn search_project(&mut self, text: &str, cx: &mut Context<Self>) {
         // This also highlights the text, and lets `n` continue, in the file that gets picked.
-        if text.is_empty() || !self.set_search(text, false, false) {
+        if text.is_empty() || !self.set_search(text, false, Case::Smart) {
             return;
         }
         let Ok(query) = build(text, has_capital(text), true) else {

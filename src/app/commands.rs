@@ -1,0 +1,187 @@
+//! Opening, saving and quitting, and what can be typed after `:`.
+
+use std::path::PathBuf;
+
+use gpui::{Context, TaskExt as _, Window};
+use workspace::item::{Item as _, SaveOptions};
+
+use super::Root;
+use crate::features::substitute;
+
+#[derive(Default)]
+pub struct Save {
+    /// Every changed file, and not only the one on screen.
+    pub all: bool,
+    /// Even if the file has changed on disk.
+    pub force: bool,
+    /// Afterwards, if all went well.
+    pub quit: bool,
+}
+
+impl Root {
+    fn quit(&mut self, cx: &mut Context<Self>) {
+        match self.tabs.iter().find(|tab| tab.is_dirty(cx)) {
+            Some(tab) => {
+                self.notice = format!(
+                    "unsaved changes in {} (:q! discards them)",
+                    tab.name(&self.search_root)
+                );
+                cx.notify();
+            }
+            None => {
+                self.save_session(cx);
+                cx.quit();
+            }
+        }
+    }
+
+    /// With `review`, goes to the file's first hunk and expands all of them.
+    pub fn open_file(&mut self, path: PathBuf, review: bool, cx: &mut Context<Self>) {
+        let open = self
+            .project
+            .update(cx, |project, cx| project.open_local_buffer(&path, cx));
+        self.after(open, cx, move |this, opened, window, cx| {
+            match opened {
+                Ok(buffer) => {
+                    this.remember_position(cx);
+                    this.show(buffer.clone(), Some(path), window, cx);
+                    if review {
+                        this.review(buffer, window, cx);
+                    }
+                }
+                Err(error) => this.notice = format!("cannot open {}: {error:#}", path.display()),
+            }
+            cx.notify();
+        })
+        .detach();
+    }
+
+    /// Saves the active tab, or every changed one, formatting first when Zed's settings say so.
+    pub fn save(&mut self, how: Save, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let tabs = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(index, tab)| {
+                if how.all {
+                    tab.path.is_some() && tab.is_dirty(cx)
+                } else {
+                    *index == self.tabs.active()
+                }
+            })
+            .map(|(_, tab)| tab)
+            .collect::<Vec<_>>();
+        if tabs.iter().any(|tab| tab.path.is_none()) {
+            self.notice = "no file to save to (space f opens one)".into();
+            return;
+        }
+        if !how.force
+            && let Some(tab) = tabs.iter().find(|tab| tab.buffer.read(cx).has_conflict())
+        {
+            let name = tab.name(&self.search_root);
+            self.notice = format!("{name} changed on disk (:w! overwrites)");
+            return;
+        }
+        let project = self.project.clone();
+        let saves = tabs
+            .into_iter()
+            .map(|tab| (tab.editor.clone(), tab.buffer.clone()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(editor, buffer)| {
+                let save = editor.update(cx, |editor, cx| {
+                    editor.save(SaveOptions::default(), project.clone(), window, cx)
+                });
+                (save, buffer)
+            })
+            .collect::<Vec<_>>();
+        cx.spawn(async move |this, cx| {
+            let mut notice = String::from("saved");
+            let mut failed = false;
+            for (save, buffer) in saves {
+                if let Err(error) = save.await {
+                    // A broken formatter must not keep the file from being written.
+                    let plain = project.update(cx, |project, cx| project.save_buffer(buffer, cx));
+                    match plain.await {
+                        Ok(()) => notice = format!("saved unformatted: {error:#}"),
+                        Err(error) => {
+                            failed = true;
+                            notice = format!("save failed: {error:#}");
+                        }
+                    }
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.notice = notice;
+                if how.quit && !failed {
+                    this.quit(cx);
+                }
+                cx.notify();
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
+    pub fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if let Some(substitute) = substitute::parse(command) {
+            if let Err(error) = substitute.and_then(|command| self.substitute(command, cx)) {
+                self.notice = format!("{error:#}");
+            }
+            return;
+        }
+        match command.trim() {
+            "" => {}
+            "w" => self.save(Save::default(), window, cx),
+            "w!" => self.save(
+                Save {
+                    force: true,
+                    ..Save::default()
+                },
+                window,
+                cx,
+            ),
+            "wa" => self.save(
+                Save {
+                    all: true,
+                    ..Save::default()
+                },
+                window,
+                cx,
+            ),
+            "wq" | "x" => self.save(
+                Save {
+                    quit: true,
+                    ..Save::default()
+                },
+                window,
+                cx,
+            ),
+            "wqa" | "xa" => self.save(
+                Save {
+                    all: true,
+                    quit: true,
+                    ..Save::default()
+                },
+                window,
+                cx,
+            ),
+            "bc" => self.close_buffer(false, window, cx),
+            "bc!" => self.close_buffer(true, window, cx),
+            "q" | "qa" => self.quit(cx),
+            "q!" | "qa!" => {
+                self.save_session(cx);
+                cx.quit();
+            }
+            other => match other.parse::<u32>() {
+                Ok(line) => {
+                    let point = language::Point::new(line.saturating_sub(1), 0);
+                    self.tab().go_to(point, window, cx);
+                }
+                Err(_) => self.notice = format!("not a zedlib command: {other}"),
+            },
+        }
+        cx.notify();
+    }
+}

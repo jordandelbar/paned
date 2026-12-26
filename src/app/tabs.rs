@@ -7,9 +7,9 @@ use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
 use language::{Buffer, BufferEvent, Point};
 use project::Project;
 
+use super::Root;
 use crate::{
-    Root,
-    follow::News,
+    features::follow::News,
     picker::{Kind, Match, Picker, Target},
     render,
 };
@@ -209,6 +209,12 @@ impl Tabs {
 impl Root {
     pub fn tab(&self) -> &Tab {
         self.tabs.current()
+    }
+
+    /// The active buffer and the cursor's position in it.
+    pub fn cursor(&self, cx: &App) -> (Entity<Buffer>, Point) {
+        let tab = self.tab();
+        (tab.buffer.clone(), tab.cursor(cx))
     }
 
     pub fn show(

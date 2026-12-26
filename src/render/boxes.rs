@@ -9,13 +9,13 @@ use unicode_width::UnicodeWidthStr as _;
 
 use super::{
     canvas::{Canvas, Cell, fit},
+    popup::{self, Line, Look, Popup},
     rows::{Drawn, Marks},
     view::View,
 };
 use crate::{
-    Root, lsp,
+    app::Root,
     picker::{Kind, Match, Outline, Picker},
-    popup::{self, Line, Look, Popup},
 };
 
 const MAX_WIDTH: usize = 72;
@@ -52,7 +52,7 @@ fn cursor_popup(
     let cursor = drawn.cursor?;
     let width = canvas.columns.saturating_sub(4).min(MAX_WIDTH);
     let explained = root.explain.then_some(view.multibuffer_row);
-    if let Some(popup) = lsp::popup(root.tab().editor.read(cx), explained, width, cx) {
+    if let Some(popup) = popup::popup(root.tab().editor.read(cx), explained, width, cx) {
         return Some((cursor, popup));
     }
     // Keeps the line numbers in view.

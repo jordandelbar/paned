@@ -22,7 +22,7 @@ use super::{
     canvas::{Canvas, Cell, color, fit, printable},
     view::{Problems, View},
 };
-use crate::{Root, lsp};
+use crate::{app::Root, features::problems};
 
 /// Below this many free cells, a diagnostic is not worth starting after the text.
 const MIN_DIAGNOSTIC_WIDTH: usize = 24;
@@ -420,7 +420,7 @@ impl RowPainter<'_> {
         {
             let room = self.canvas.columns - self.painted;
             let message = fit(&format!("   {message}"), room);
-            let color = lsp::severity_color(*severity, &self.canvas.status);
+            let color = problems::severity_color(*severity, &self.canvas.status);
             self.canvas.print(color, &message)?;
             self.painted += message.width();
             self.drawn.showed_problem = true;

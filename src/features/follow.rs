@@ -7,7 +7,7 @@ use gpui::{App, Context, Entity, Task, Window};
 use language::{Buffer, ToOffset as _, ToPoint as _};
 use project::{PathChange, UpdatedEntriesSet, WorktreeId};
 
-use crate::Root;
+use crate::app::Root;
 
 /// Changes are collected for this long, so that quick edits do not make the screen flicker.
 const DELAY: Duration = Duration::from_millis(400);

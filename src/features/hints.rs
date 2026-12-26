@@ -7,9 +7,9 @@ use theme::ActiveTheme as _;
 use unicode_width::UnicodeWidthStr as _;
 
 use crate::{
-    Root,
-    mode::Mode,
-    popup::{self, Line, Look, Popup, Text},
+    app::Root,
+    render::popup::{self, Line, Look, Popup, Text},
+    zed::mode::Mode,
 };
 
 /// Someone who knows the next key has pressed it by then. Below gpui's own timeout of a second.

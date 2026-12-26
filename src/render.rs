@@ -3,6 +3,8 @@
 mod boxes;
 mod canvas;
 mod lists;
+mod markdown;
+pub mod popup;
 mod rows;
 mod status;
 mod view;
@@ -24,7 +26,7 @@ use unicode_width::UnicodeWidthStr as _;
 pub use boxes::{PopupArea, SYMBOL_LIST_TOP};
 pub use canvas::Cell;
 
-use crate::{Root, mode::Mode, picker::Kind};
+use crate::{app::Root, picker::Kind, zed::mode::Mode};
 use canvas::{Canvas, fit};
 use rows::{Drawn, Marks};
 use view::{Problems, View};
@@ -37,7 +39,7 @@ pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io
     let (cursor, shape) = match list.filter(|list| !matches!(list.kind, Kind::Outline(_))) {
         Some(list) => {
             let progress = match list.kind {
-                Kind::Problems => root.server_progress(cx),
+                Kind::Problems => status::server_progress(root, cx),
                 _ => None,
             };
             let cursor = lists::draw_list(&mut canvas, list, progress)?;

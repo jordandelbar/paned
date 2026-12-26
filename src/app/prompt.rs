@@ -4,7 +4,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
-use crate::Root;
+use super::Root;
+use crate::features::search::Case;
 
 #[derive(Clone, Copy)]
 pub enum PromptKind {
@@ -71,7 +72,7 @@ impl Root {
                     PromptKind::Search { backwards } => {
                         // The preview moved the cursor, so go back to search from where it was.
                         self.restore_origin(window, cx);
-                        if text.is_empty() || self.set_search(&text, backwards, false) {
+                        if text.is_empty() || self.set_search(&text, backwards, Case::Smart) {
                             self.remember_position(cx);
                             self.find_next(false, window, cx);
                         }

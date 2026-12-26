@@ -11,7 +11,7 @@ use gpui::{App, Entity, Hsla, Window};
 use language::{Bias, CharKind, CursorShape, Point};
 use theme::ActiveTheme as _;
 
-use crate::{lsp, mode::Mode};
+use crate::{features::problems, zed::mode::Mode};
 
 pub struct Selection {
     range: Range<DisplayPoint>,
@@ -144,7 +144,7 @@ impl Problems {
         for entry in &problems {
             let severity = entry.diagnostic.severity;
             let (start, end) = (entry.range.start, entry.range.end);
-            if !lsp::is_repeat(entry, &problems) {
+            if !problems::is_repeat(entry, &problems) {
                 found.errors += usize::from(severity == DiagnosticSeverity::ERROR);
                 found.warnings += usize::from(severity == DiagnosticSeverity::WARNING);
             }
@@ -155,7 +155,7 @@ impl Problems {
                 && let (word, Some(CharKind::Word)) = buffer.surrounding_word(start, None)
             {
                 let display = |at| ToDisplayPoint::to_display_point(&at, &view.snapshot);
-                let color = lsp::severity_color(severity, cx.theme().status());
+                let color = problems::severity_color(severity, cx.theme().status());
                 let word = display(word.start)..display(word.end);
                 found.words.push((word, color));
             }

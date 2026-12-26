@@ -2,14 +2,14 @@
 
 use std::io;
 
-use gpui::{Context, point};
+use gpui::{App, Context, point};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::{
     canvas::{Canvas, Cell, fit},
     view::{Problems, View},
 };
-use crate::Root;
+use crate::app::Root;
 
 /// Returns where the cursor goes if there is a prompt.
 pub fn draw_status_line(
@@ -82,8 +82,23 @@ fn message(
     let dirty = root.tab().dirty_mark(cx);
     let (row, column) = (view.position.row + 1, view.position.column + 1);
     let mut line = format!(" {mode} | {name}{dirty} | {row}:{column}");
-    for part in [root.match_count(cx), root.server_progress(cx)] {
+    for part in [root.match_count(cx), server_progress(root, cx)] {
         line.extend(part.map(|part| format!(" | {part}")));
     }
     line
+}
+
+/// What the language servers are busy with, for the status line.
+pub fn server_progress(root: &Root, cx: &App) -> Option<String> {
+    root.project
+        .read(cx)
+        .language_server_statuses(cx)
+        .find_map(|(_, status)| {
+            let work = status.pending_work.values().next()?;
+            let title = work.title.as_deref().or(work.message.as_deref())?;
+            let percentage = work
+                .percentage
+                .map_or_else(String::new, |percentage| format!(" {percentage}%"));
+            Some(format!("{}: {title}{percentage}", status.name.0))
+        })
 }

@@ -12,7 +12,7 @@ use gpui::{App, Hsla, Rgba};
 use theme::{ActiveTheme as _, StatusColors, ThemeColors};
 use unicode_width::UnicodeWidthChar as _;
 
-use crate::popup;
+use super::popup;
 
 /// A place on the screen, counted from its top left corner or from the text's.
 pub type Cell = gpui::Point<usize>;

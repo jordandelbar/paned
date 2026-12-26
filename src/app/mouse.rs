@@ -10,10 +10,8 @@ use gpui::{
 };
 use unicode_width::UnicodeWidthChar as _;
 
-use crate::{
-    CELL_HEIGHT, CELL_WIDTH, Root,
-    render::{self, Cell},
-};
+use super::{CELL_HEIGHT, CELL_WIDTH, Root};
+use crate::render::{self, Cell};
 
 const SCROLL_ROWS: f64 = 3.;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);

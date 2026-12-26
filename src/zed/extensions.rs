@@ -20,7 +20,7 @@ use language::{
 };
 use managed_resources::ManagedResourceStore;
 
-use crate::Root;
+use crate::app::Root;
 
 pub struct Extensions {
     index: ExtensionIndex,

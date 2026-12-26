@@ -7,7 +7,8 @@ use gpui::Context;
 use language::Point;
 use regex::{Regex, RegexBuilder};
 
-use crate::{Root, search::has_capital};
+use super::search::{bad_pattern, has_capital};
+use crate::app::Root;
 
 #[derive(Debug, PartialEq)]
 enum Lines {
@@ -172,12 +173,7 @@ impl Root {
         let regex = RegexBuilder::new(&pattern)
             .case_insensitive(!case_sensitive)
             .build()
-            .map_err(|error| {
-                // The parser's message spans several lines and ends with the reason.
-                let error = error.to_string();
-                let reason = error.lines().last().unwrap_or_default().trim();
-                anyhow::anyhow!("bad pattern: {reason}")
-            })?;
+            .map_err(|error| anyhow::anyhow!(bad_pattern(&error)))?;
         let buffer = self.tab().buffer.clone();
         let snapshot = buffer.read(cx).snapshot();
         let last = snapshot.max_point().row;

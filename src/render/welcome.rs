@@ -5,8 +5,10 @@ use std::{io, path::Path};
 use theme::ThemeColors;
 use unicode_width::UnicodeWidthStr as _;
 
-use super::canvas::Canvas;
-use crate::popup::{self, Look};
+use super::{
+    canvas::Canvas,
+    popup::{self, Look},
+};
 
 const WIDTH: usize = 46;
 

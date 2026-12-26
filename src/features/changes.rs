@@ -7,7 +7,7 @@ use gpui::{Context, Entity, Window};
 use language::{Buffer, Point, ToPoint as _};
 use multi_buffer::{MultiBuffer, MultiBufferRow};
 
-use crate::Root;
+use crate::app::Root;
 
 #[derive(Default)]
 pub struct Changes {

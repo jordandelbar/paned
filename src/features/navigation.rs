@@ -1,0 +1,155 @@
+//! Definitions, references and the way back, which need a workspace in Zed.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use gpui::{App, AppContext as _, Context, Entity, Task, Window};
+use language::{Buffer, Point, ToPoint as _};
+use project::{Location, LocationLink};
+
+use crate::{
+    app::Root,
+    picker::{Kind, Match, Picker, Target},
+    render::popup::{self, Look},
+};
+
+pub enum Goto {
+    Definition,
+    Declaration,
+    TypeDefinition,
+    Implementation,
+    References,
+}
+
+pub fn path_of(buffer: &Entity<Buffer>, cx: &gpui::App) -> Option<PathBuf> {
+    project::File::from_dyn(buffer.read(cx).file())
+        .map(|file| language::LocalFile::abs_path(file, cx))
+}
+
+fn targets(links: Result<Option<Vec<LocationLink>>>) -> Result<Vec<Location>> {
+    let links = links?.unwrap_or_default();
+    Ok(links.into_iter().map(|link| link.target).collect())
+}
+
+impl Root {
+    pub fn go_to(&mut self, kind: Goto, cx: &mut Context<Self>) {
+        let (buffer, point) = self.cursor(cx);
+        let locations: Task<Result<Vec<Location>>> = self.project.update(cx, |project, cx| {
+            let links = match kind {
+                Goto::Definition => project.definitions(&buffer, point, cx),
+                Goto::Declaration => project.declarations(&buffer, point, cx),
+                Goto::TypeDefinition => project.type_definitions(&buffer, point, cx),
+                Goto::Implementation => project.implementations(&buffer, point, cx),
+                Goto::References => {
+                    let references = project.references(&buffer, point, cx);
+                    return cx.background_spawn(async move {
+                        Ok(references.await?.unwrap_or_default())
+                    });
+                }
+            };
+            cx.background_spawn(async move { targets(links.await) })
+        });
+        self.after(locations, cx, |this, locations, window, cx| {
+            match locations {
+                Ok(locations) => this.show_locations(locations, window, cx),
+                Err(error) => this.notice = format!("{error:#}"),
+            }
+            cx.notify();
+        })
+        .detach();
+    }
+
+    /// For example `src/main.rs:12`.
+    pub fn place(&self, path: &Path, row: u32) -> String {
+        let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
+        format!("{}:{}", shown.display(), row + 1)
+    }
+
+    /// A picker entry for a position in a file, showing its line.
+    pub fn location(&self, buffer: Entity<Buffer>, point: Point, cx: &App) -> Option<Match> {
+        let path = path_of(&buffer, cx)?;
+        let text = buffer.read(cx);
+        let line = Point::new(point.row, 0)..Point::new(point.row, text.line_len(point.row));
+        let line = text.text_for_range(line).collect::<String>();
+        let place = self.place(&path, point.row);
+        let target = Target::Buffer {
+            buffer,
+            path,
+            point: Some(point),
+        };
+        Some(Match::new(place, target).with_details(popup::text(line.trim(), Look::default())))
+    }
+
+    fn show_locations(
+        &mut self,
+        locations: Vec<Location>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut places = locations
+            .into_iter()
+            .filter_map(|location| {
+                let point = location.range.start.to_point(location.buffer.read(cx));
+                Some((path_of(&location.buffer, cx)?, point, location.buffer))
+            })
+            .collect::<Vec<_>>();
+        places.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+        let mut matches = places
+            .into_iter()
+            .filter_map(|(_, point, buffer)| self.location(buffer, point, cx))
+            .collect::<Vec<_>>();
+        matches.dedup_by(|a, b| a.is_same(b));
+        match matches.len() {
+            0 => self.notice = "nothing found".into(),
+            1 => {
+                if let Some(Match {
+                    target:
+                        Target::Buffer {
+                            buffer,
+                            path,
+                            point,
+                        },
+                    ..
+                }) = matches.pop()
+                {
+                    self.jump(buffer, path, point, window, cx);
+                }
+            }
+            _ => self.picker = Some(Picker::new(Kind::Results, matches)),
+        }
+    }
+
+    pub fn jump(
+        &mut self,
+        buffer: Entity<Buffer>,
+        path: PathBuf,
+        point: Option<Point>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.remember_position(cx);
+        self.show(buffer, Some(path), window, cx);
+        if let Some(point) = point {
+            self.tab().go_to(point, window, cx);
+        }
+    }
+
+    pub fn remember_position(&mut self, cx: &mut Context<Self>) {
+        let (buffer, point) = self.cursor(cx);
+        let anchor = buffer.read(cx).anchor_before(point);
+        self.jumps.push((buffer, anchor));
+    }
+
+    pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((buffer, anchor)) = self.jumps.pop() else {
+            self.notice = "no earlier position".into();
+            cx.notify();
+            return;
+        };
+        let point = anchor.to_point(buffer.read(cx));
+        let path = path_of(&buffer, cx);
+        self.show(buffer, path, window, cx);
+        self.tab().go_to(point, window, cx);
+        cx.notify();
+    }
+}

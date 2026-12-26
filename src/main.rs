@@ -1,23 +1,30 @@
 //! Zed's real `Editor` and `vim` crates, running in a headless gpui window and drawn to a terminal.
 
-mod changes;
-mod clipboard;
-mod comments;
-mod config;
-mod extensions;
-mod follow;
-mod hints;
-mod lsp;
-mod mode;
-mod mouse;
+mod app;
 mod picker;
-mod popup;
-mod prompt;
 mod render;
-mod search;
-mod session;
-mod substitute;
-mod tabs;
+
+/// What zedlib adds to the editor, or does in place of Zed's workspace.
+mod features {
+    pub mod changes;
+    pub mod comments;
+    pub mod edits;
+    pub mod follow;
+    pub mod hints;
+    pub mod navigation;
+    pub mod problems;
+    pub mod search;
+    pub mod session;
+    pub mod substitute;
+}
+
+/// Zed's own parts, set up to run without its window.
+mod zed {
+    pub mod clipboard;
+    pub mod config;
+    pub mod extensions;
+    pub mod mode;
+}
 
 use std::{
     io::{self, Write as _},
@@ -25,53 +32,19 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{Context as _, Result, bail};
-use client::{Client, UserStore};
+use anyhow::{Result, bail};
 use crossterm::{
     cursor::{SetCursorStyle, Show},
-    event::{
-        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind,
-        KeyModifiers,
-    },
+    event::{self, DisableBracketedPaste, EnableBracketedPaste},
     execute,
     style::Print,
     terminal,
 };
-use editor::{
-    Direction,
-    actions::{
-        ConfirmCodeAction, FindAllReferences, GoToDeclaration, GoToDefinition, GoToDiagnostic,
-        GoToHunk, GoToImplementation, GoToPreviousDiagnostic, GoToPreviousHunk, GoToTypeDefinition,
-        Rename, ToggleAllDiffHunks, ToggleSelectedDiffHunks,
-    },
-};
 use futures::{StreamExt as _, channel::mpsc};
-use gpui::{
-    App, AppContext as _, AsyncApp, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
-    Keystroke, Modifiers, ParentElement as _, Render, Styled as _, Subscription, Task,
-    TaskExt as _, Window, WindowBounds, WindowHandle, WindowOptions, div, px, size,
-};
-use language::{Buffer, LanguageRegistry};
-use managed_resources::{
-    ManagedResourceStore, ResourceCommand, ResourcePermission, ResourcePermissionRequest,
-};
-use project::{LocalProjectFlags, Project};
-use settings::{KeybindSource, KeymapFile};
-use theme::ActiveTheme as _;
-use workspace::{
-    ActivateNextItem, ActivatePreviousItem, CloseActiveItem, DeploySearch, ToggleFileFinder,
-    item::{Item as _, SaveOptions},
-};
+use gpui::AsyncApp;
 
-use lsp::Goto;
-use mode::Mode;
-use picker::{Kind, Picker};
-use prompt::{Prompt, PromptKind};
-use tabs::{Tab, Tabs};
-
-/// gpui's no-op text system advances every glyph by 0.6em, so a 10px font gives a 6x10 cell.
-const CELL_WIDTH: f32 = 6.;
-const CELL_HEIGHT: f32 = 10.;
+use app::{Message, mouse, start};
+use zed::clipboard;
 
 const USAGE: &str = "usage: zedlib [file | directory]
 
@@ -111,390 +84,6 @@ const USAGE: &str = "usage: zedlib [file | directory]
   stage or unstage it (saves the file)      g O          d O
   put the original text back                g R          d p";
 
-gpui::actions!(
-    zedlib,
-    [
-        /// Picks one of the open buffers.
-        PickBuffer,
-        /// Picks one of the files with uncommitted changes.
-        PickChange,
-        /// Picks one of the project's errors and warnings.
-        PickProblem,
-        /// Picks one of the active file's functions, types and so on.
-        PickSymbol,
-        /// Picks one of the whole project's functions, types and so on.
-        PickProjectSymbol,
-        /// Shows the errors and warnings on the cursor's line in full, or goes to the next ones.
-        ShowProblem,
-        /// Writes a comment for the agent on the selected lines.
-        Comment,
-        /// Sends the comments to the agent in the same herdr tab or space.
-        SendComments,
-        /// Shows changes on disk as they happen, until a key is pressed.
-        Follow
-    ]
-);
-
-pub enum Message {
-    Terminal(Event),
-    TerminalClosed,
-    Redraw,
-}
-
-pub struct Root {
-    project: Entity<Project>,
-    tabs: Tabs,
-    /// The directory the file picker searches.
-    search_root: PathBuf,
-    pub picker: Option<Picker>,
-    changes: changes::Changes,
-    /// Set while following changes on disk.
-    pub follow: Option<follow::Follow>,
-    mouse: mouse::Mouse,
-    /// Written for the agent, and not sent yet.
-    comments: Vec<comments::Comment>,
-    /// Positions to return to with ctrl-o.
-    jumps: Vec<(Entity<Buffer>, language::Anchor)>,
-    pub prompt: Option<Prompt>,
-    pub search: search::Search,
-    extensions: Option<extensions::Extensions>,
-    pub notice: String,
-    /// Shows the errors on the cursor's line in full, until the next key.
-    pub explain: bool,
-    popup: render::PopupArea,
-    hints: hints::Hints,
-    pub session: session::Session,
-    window: gpui::AnyWindowHandle,
-    _subscriptions: Vec<Subscription>,
-}
-
-impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .key_context("Workspace")
-            .on_action(cx.listener(|this, _: &workspace::Save, window, cx| {
-                this.save(false, false, false, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ToggleFileFinder, _, cx| this.open_picker(cx)))
-            // Captured before the editor sees them: its own handlers need a workspace.
-            .capture_action(cx.listener(|this, _: &GoToDefinition, _, cx| {
-                cx.stop_propagation();
-                this.go_to(Goto::Definition, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &GoToDeclaration, _, cx| {
-                cx.stop_propagation();
-                this.go_to(Goto::Declaration, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &GoToTypeDefinition, _, cx| {
-                cx.stop_propagation();
-                this.go_to(Goto::TypeDefinition, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &GoToImplementation, _, cx| {
-                cx.stop_propagation();
-                this.go_to(Goto::Implementation, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &FindAllReferences, _, cx| {
-                cx.stop_propagation();
-                this.go_to(Goto::References, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &Rename, _, cx| {
-                cx.stop_propagation();
-                this.start_rename(cx);
-            }))
-            .capture_action(cx.listener(|this, action: &ConfirmCodeAction, _, cx| {
-                cx.stop_propagation();
-                this.confirm_code_action(action.item_ix, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &GoToHunk, window, cx| {
-                cx.stop_propagation();
-                this.go_to_change(Direction::Next, window, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &GoToPreviousHunk, window, cx| {
-                cx.stop_propagation();
-                this.go_to_change(Direction::Prev, window, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &ToggleSelectedDiffHunks, _, _| {
-                this.changes.forget_opened();
-            }))
-            // It hides all changes if one is open, which must be one that someone opened.
-            .capture_action(cx.listener(|this, _: &ToggleAllDiffHunks, _, cx| {
-                this.close_change(cx);
-            }))
-            // Zed's own skip warnings about unused code, and stop at hints.
-            .capture_action(cx.listener(|this, _: &GoToDiagnostic, window, cx| {
-                cx.stop_propagation();
-                this.next_problem(true, window, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &GoToPreviousDiagnostic, window, cx| {
-                cx.stop_propagation();
-                this.next_problem(false, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowProblem, window, cx| {
-                this.show_problem(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &PickSymbol, _, cx| this.pick_symbol(cx)))
-            .on_action(cx.listener(|this, _: &PickProjectSymbol, _, cx| {
-                this.pick_project_symbol(cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseActiveItem, window, cx| {
-                this.close_buffer(false, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &PickProblem, _, cx| this.pick_problem(cx)))
-            .on_action(cx.listener(|this, action: &ActivateNextItem, window, cx| {
-                this.cycle(true, action.wrap_around, window, cx);
-            }))
-            .on_action(
-                cx.listener(|this, action: &ActivatePreviousItem, window, cx| {
-                    this.cycle(false, action.wrap_around, window, cx);
-                }),
-            )
-            .on_action(cx.listener(|this, _: &DeploySearch, _, cx| {
-                this.prompt = Some(Prompt::new(PromptKind::ProjectSearch, String::new()));
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &Follow, _, cx| this.start_follow(cx)))
-            .on_action(cx.listener(|this, _: &Comment, _, cx| this.start_comment(cx)))
-            .on_action(cx.listener(|this, _: &SendComments, _, cx| this.send_comments(cx)))
-            .on_action(cx.listener(|this, _: &PickChange, _, cx| this.pick_change(cx)))
-            .on_action(cx.listener(|this, _: &PickBuffer, _, cx| this.pick_buffer(cx)))
-            .on_action(cx.listener(|this, _: &workspace::GoBack, window, cx| {
-                this.go_back(window, cx);
-            }))
-            .child(self.tab().editor.clone())
-    }
-}
-
-impl Root {
-    fn quit(&mut self, cx: &mut Context<Self>) {
-        match self.tabs.iter().find(|tab| tab.is_dirty(cx)) {
-            Some(tab) => {
-                self.notice = format!(
-                    "unsaved changes in {} (:q! discards them)",
-                    tab.name(&self.search_root)
-                );
-                cx.notify();
-            }
-            None => {
-                self.save_session(cx);
-                cx.quit();
-            }
-        }
-    }
-
-    /// With `review`, goes to the file's first hunk and expands all of them.
-    pub fn open_file(&mut self, path: PathBuf, review: bool, cx: &mut Context<Self>) {
-        let open = self
-            .project
-            .update(cx, |project, cx| project.open_local_buffer(&path, cx));
-        self.after(open, cx, move |this, opened, window, cx| {
-            match opened {
-                Ok(buffer) => {
-                    this.remember_position(cx);
-                    this.show(buffer.clone(), Some(path), window, cx);
-                    if review {
-                        this.review(buffer, window, cx);
-                    }
-                }
-                Err(error) => this.notice = format!("cannot open {}: {error:#}", path.display()),
-            }
-            cx.notify();
-        })
-        .detach();
-    }
-
-    /// Runs `then` once `task` is done. A window that is gone by then needs nothing any more.
-    fn after<T: 'static>(
-        &self,
-        task: impl Future<Output = T> + 'static,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
-    ) -> Task<()> {
-        let window = self.window;
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            window
-                .update(cx, |_, window, cx| {
-                    this.update(cx, |this, cx| then(this, result, window, cx))
-                })
-                .ok();
-        })
-    }
-
-    /// Someone has started using the file: never move the cursor for them any more.
-    fn interrupt(&mut self, cx: &mut Context<Self>) {
-        self.notice.clear();
-        self.explain = false;
-        self.popup = Default::default();
-        self.changes.stop_review();
-        self.stop_follow();
-        cx.notify();
-    }
-
-    /// Whether there is a box that does not fit.
-    fn scroll_popup(&mut self, lines: isize, cx: &mut Context<Self>) -> bool {
-        let popup = &mut self.popup;
-        popup.scrolled = popup
-            .scrolled
-            .saturating_add_signed(lines)
-            .min(popup.hidden);
-        cx.notify();
-        popup.hidden > 0
-    }
-
-    /// Saves the active tab, or every changed one, formatting first when Zed's settings say so.
-    fn save(
-        &mut self,
-        all: bool,
-        force: bool,
-        quit: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.notify();
-        let tabs = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(index, tab)| {
-                if all {
-                    tab.path.is_some() && tab.is_dirty(cx)
-                } else {
-                    *index == self.tabs.active()
-                }
-            })
-            .map(|(_, tab)| tab)
-            .collect::<Vec<_>>();
-        if tabs.iter().any(|tab| tab.path.is_none()) {
-            self.notice = "no file to save to (space f opens one)".into();
-            return;
-        }
-        if !force && let Some(tab) = tabs.iter().find(|tab| tab.buffer.read(cx).has_conflict()) {
-            let name = tab.name(&self.search_root);
-            self.notice = format!("{name} changed on disk (:w! overwrites)");
-            return;
-        }
-        let project = self.project.clone();
-        let saves = tabs
-            .into_iter()
-            .map(|tab| (tab.editor.clone(), tab.buffer.clone()))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|(editor, buffer)| {
-                let save = editor.update(cx, |editor, cx| {
-                    editor.save(SaveOptions::default(), project.clone(), window, cx)
-                });
-                (save, buffer)
-            })
-            .collect::<Vec<_>>();
-        cx.spawn(async move |this, cx| {
-            let mut notice = String::from("saved");
-            let mut failed = false;
-            for (save, buffer) in saves {
-                if let Err(error) = save.await {
-                    // A broken formatter must not keep the file from being written.
-                    let plain = project.update(cx, |project, cx| project.save_buffer(buffer, cx));
-                    match plain.await {
-                        Ok(()) => notice = format!("saved unformatted: {error:#}"),
-                        Err(error) => {
-                            failed = true;
-                            notice = format!("save failed: {error:#}");
-                        }
-                    }
-                }
-            }
-            this.update(cx, |this, cx| {
-                this.notice = notice;
-                if quit && !failed {
-                    this.quit(cx);
-                }
-                cx.notify();
-            })
-        })
-        .detach_and_log_err(cx);
-    }
-
-    fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        cx.notify();
-        if let Some(substitute) = substitute::parse(command) {
-            if let Err(error) = substitute.and_then(|command| self.substitute(command, cx)) {
-                self.notice = format!("{error:#}");
-            }
-            return;
-        }
-        match command.trim() {
-            "" => {}
-            "w" => self.save(false, false, false, window, cx),
-            "w!" => self.save(false, true, false, window, cx),
-            "wa" => self.save(true, false, false, window, cx),
-            "wq" | "x" => self.save(false, false, true, window, cx),
-            "wqa" | "xa" => self.save(true, false, true, window, cx),
-            "bc" => self.close_buffer(false, window, cx),
-            "bc!" => self.close_buffer(true, window, cx),
-            "q" | "qa" => self.quit(cx),
-            "q!" | "qa!" => {
-                self.save_session(cx);
-                cx.quit();
-            }
-            other => match other.parse::<u32>() {
-                Ok(line) => {
-                    let point = language::Point::new(line.saturating_sub(1), 0);
-                    self.tab().go_to(point, window, cx);
-                }
-                Err(_) => self.notice = format!("not a zedlib command: {other}"),
-            },
-        }
-        cx.notify();
-    }
-}
-
-/// Follows gpui's Linux convention: shift is reported for letters and named keys, and folded into
-/// the character for symbols (`:` rather than `shift-;`).
-fn keystroke(key: event::KeyEvent) -> Option<Keystroke> {
-    let mut modifiers = Modifiers {
-        control: key.modifiers.contains(KeyModifiers::CONTROL),
-        alt: key.modifiers.contains(KeyModifiers::ALT),
-        shift: key.modifiers.contains(KeyModifiers::SHIFT),
-        ..Default::default()
-    };
-    let mut key_char = None;
-    let name = match key.code {
-        KeyCode::Char(' ') => "space".into(),
-        KeyCode::Char(character) => {
-            modifiers.shift = character.is_uppercase();
-            if !modifiers.control && !modifiers.alt {
-                key_char = Some(character.to_string());
-            }
-            character.to_lowercase().collect()
-        }
-        KeyCode::BackTab => {
-            modifiers.shift = true;
-            "tab".into()
-        }
-        KeyCode::F(number) => format!("f{number}"),
-        KeyCode::Enter => "enter".into(),
-        KeyCode::Tab => "tab".into(),
-        KeyCode::Esc => "escape".into(),
-        KeyCode::Backspace => "backspace".into(),
-        KeyCode::Delete => "delete".into(),
-        KeyCode::Insert => "insert".into(),
-        KeyCode::Up => "up".into(),
-        KeyCode::Down => "down".into(),
-        KeyCode::Left => "left".into(),
-        KeyCode::Right => "right".into(),
-        KeyCode::Home => "home".into(),
-        KeyCode::End => "end".into(),
-        KeyCode::PageUp => "pageup".into(),
-        KeyCode::PageDown => "pagedown".into(),
-        _ => return None,
-    };
-    Some(Keystroke {
-        modifiers,
-        key: name,
-        key_char,
-    })
-}
-
 struct TerminalGuard;
 
 impl TerminalGuard {
@@ -533,369 +122,6 @@ impl Drop for TerminalGuard {
     }
 }
 
-fn init(cx: &mut App) -> Result<String> {
-    release_channel::init(semver::Version::new(0, 1, 0), cx);
-    let (helix, mut notice) = config::init(CELL_HEIGHT, cx)?;
-    lsp::init(cx);
-    editor::init(cx);
-    vim::init(cx);
-
-    let mut keymaps = vec!["keymaps/default-linux.json", "keymaps/vim.json"];
-    if helix {
-        keymaps.push("keymaps/helix.json");
-    }
-    for keymap in keymaps {
-        let source = if keymap.contains("default") {
-            KeybindSource::Default
-        } else {
-            KeybindSource::Vim
-        };
-        // Bindings for crates that are not linked in (panels, agents) fail to resolve; skip those.
-        let bindings = KeymapFile::load_asset_allow_partial_failure(keymap, cx)?;
-        cx.bind_keys(bindings.into_iter().map(|mut binding| {
-            binding.set_meta(source.meta());
-            binding
-        }));
-    }
-    match config::keymap(cx) {
-        Ok(bindings) if helix => {
-            let bindings = bindings.into_iter();
-            let bindings = bindings.map(|binding| config::after_brackets(binding, cx));
-            let bindings = bindings.collect::<Vec<_>>();
-            cx.bind_keys(bindings);
-        }
-        Ok(bindings) => cx.bind_keys(bindings),
-        Err(error) => notice = format!("Zed keymap ignored: {error:#}"),
-    }
-    // These come last, so that they stay what the welcome screen and `--help` say they are.
-    let normal = "Editor && (vim_mode == normal || vim_mode == helix_normal)";
-    // As Zed also gives space a meaning of its own, `space f` would only work within a second.
-    // In Helix space does nothing by itself, so it can wait for the next key.
-    let helix = "Editor && (vim_mode == helix_normal || vim_mode == helix_select)";
-    cx.bind_keys([gpui::KeyBinding::new("space", gpui::NoAction, Some(helix))]);
-    let selecting = "Editor && (vim_mode == normal || vim_mode == helix_normal || vim_mode == visual || vim_mode == helix_select)";
-    cx.bind_keys([
-        gpui::KeyBinding::new("space m", Comment, Some(selecting)),
-        gpui::KeyBinding::new("space shift-m", SendComments, Some(selecting)),
-        gpui::KeyBinding::new("space b", PickBuffer, Some(normal)),
-        gpui::KeyBinding::new("space g", PickChange, Some(normal)),
-        gpui::KeyBinding::new("space d", ShowProblem, Some(normal)),
-        gpui::KeyBinding::new("space f", ToggleFileFinder::default(), Some(normal)),
-        gpui::KeyBinding::new("space /", DeploySearch::default(), Some(normal)),
-        gpui::KeyBinding::new("space s", PickSymbol, Some(normal)),
-        gpui::KeyBinding::new("space shift-s", PickProjectSymbol, Some(normal)),
-        gpui::KeyBinding::new("space e", PickProblem, Some(normal)),
-        gpui::KeyBinding::new("space shift-f", Follow, Some(normal)),
-        gpui::KeyBinding::new("space shift-d", ToggleAllDiffHunks, Some(normal)),
-        // Zed binds these in helix mode only.
-        gpui::KeyBinding::new("shift-l", ActivateNextItem::default(), Some(normal)),
-        gpui::KeyBinding::new("shift-h", ActivatePreviousItem::default(), Some(normal)),
-    ]);
-    Ok(notice)
-}
-
-/// `reserved` rows hold the buffer line and the status line.
-fn window_size(columns: u16, rows: u16, reserved: u16) -> gpui::Size<gpui::Pixels> {
-    let text_rows = rows.saturating_sub(reserved).max(1);
-    size(
-        px(f32::from(columns.max(1)) * CELL_WIDTH),
-        px(f32::from(text_rows) * CELL_HEIGHT),
-    )
-}
-
-async fn open(
-    path: PathBuf,
-    notice: String,
-    redraw: mpsc::UnboundedSender<Message>,
-    cx: &mut AsyncApp,
-) -> Result<WindowHandle<Root>> {
-    let mut notice = notice;
-    let (project, extensions) = cx.update(|cx| {
-        let client = Client::production(cx);
-        let resources = cx.new(|_| {
-            // Servers may run on an installed Node, but zedlib never installs or updates packages.
-            ManagedResourceStore::new(Default::default(), |request, _| {
-                let allowed = matches!(
-                    request,
-                    ResourcePermissionRequest::ExecuteCommand {
-                        command: ResourceCommand::NodeBinaryPath(_)
-                            | ResourceCommand::NpmVersion(_),
-                        ..
-                    }
-                );
-                Task::ready(if allowed {
-                    ResourcePermission::Allowed
-                } else {
-                    ResourcePermission::Denied
-                })
-            })
-        });
-        let user_store = cx.new(|cx| UserStore::new(client.clone(), cx));
-        let mut languages = LanguageRegistry::new(cx.background_executor().clone());
-        languages.set_theme(cx.theme().clone());
-        // Servers that Zed has already downloaded are reused. Nothing new is fetched, as this app
-        // has no HTTP client.
-        languages.set_language_server_download_dir(paths::languages_dir().clone());
-        let languages = Arc::new(languages);
-        let fs = fs::RealFs::new(None, cx.background_executor().clone());
-        <dyn fs::Fs>::set_global(fs.clone(), cx);
-        languages::init(languages.clone(), fs.clone(), resources.clone(), cx);
-        let extensions = extensions::init(
-            languages.clone(),
-            fs.clone(),
-            &client,
-            resources.clone(),
-            cx,
-        );
-        let extensions = match extensions {
-            Ok(extensions) => Some(extensions),
-            Err(error) => {
-                notice = format!("Zed extensions ignored: {error:#}");
-                None
-            }
-        };
-        let project = Project::local(
-            client,
-            resources,
-            user_store,
-            languages,
-            fs,
-            // As in Zed, each project gets the environment of a shell in its folder, with direnv,
-            // so that servers and compilers are the ones the project asks for.
-            None,
-            LocalProjectFlags {
-                init_worktree_trust: false,
-                watch_global_configs: false,
-            },
-            cx,
-        );
-        (project, extensions)
-    });
-
-    // Zed finds git repositories by scanning a visible worktree, so open the repository root.
-    let repository = path.ancestors().find(|dir| dir.join(".git").exists());
-    let is_directory = path.is_dir();
-    let search_root = match repository {
-        Some(repository) => repository,
-        None if is_directory => &path,
-        None => path.parent().unwrap_or(&path),
-    }
-    .to_path_buf();
-    // Zed looks up some project files, such as rust-toolchain.toml, relative to its own folder.
-    std::env::set_current_dir(&search_root)
-        .with_context(|| format!("opening {}", search_root.display()))?;
-    if repository.is_some() || is_directory {
-        project
-            .update(cx, |project, cx| {
-                project.find_or_create_worktree(&search_root, true, cx)
-            })
-            .await?;
-    }
-    let (buffer, path) = if is_directory {
-        (cx.new(|cx| Buffer::local("", cx)), None)
-    } else {
-        let buffer = project
-            .update(cx, |project, cx| project.open_local_buffer(&path, cx))
-            .await
-            .with_context(|| format!("opening {}", path.display()))?;
-        (buffer, Some(path))
-    };
-
-    let saved = session::Saved::load(&search_root).unwrap_or_else(|error| {
-        notice = format!("saved session ignored: {error:#}");
-        Default::default()
-    });
-
-    let (columns, rows) = terminal::size()?;
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: Default::default(),
-            size: window_size(columns, rows, 1),
-        })),
-        show: false,
-        ..Default::default()
-    };
-    cx.open_window(options, move |window, cx| {
-        cx.new(|cx| {
-            let tab = Tab::new(project.clone(), buffer, path, window, cx);
-            let focus_handle = gpui::Focusable::focus_handle(&tab.editor, cx);
-            window.focus(&focus_handle, cx);
-            let subscriptions = vec![
-                cx.observe_pending_input(window, Root::pending_keys_changed),
-                cx.observe_self(move |_, _| {
-                    // The receiver only goes away while quitting, with nothing left to draw.
-                    redraw.unbounded_send(Message::Redraw).ok();
-                }),
-                cx.observe(&project.read(cx).lsp_store(), |_, _, cx| cx.notify()),
-                cx.subscribe(
-                    &project.read(cx).git_store().clone(),
-                    |this: &mut Root, _, _, cx| {
-                        if let Some(Picker {
-                            kind: Kind::Changes,
-                            ..
-                        }) = this.picker
-                        {
-                            this.refresh_picker(cx);
-                        }
-                    },
-                ),
-                cx.subscribe(&project, |this: &mut Root, _, event, cx| {
-                    if let project::Event::Toast { message, .. } = event {
-                        this.notice = message.clone();
-                        cx.notify();
-                    }
-                    if let project::Event::DiagnosticsUpdated { .. } = event {
-                        this.list_problems(cx);
-                    }
-                    if let project::Event::WorktreeUpdatedEntries(worktree, changes) = event {
-                        this.entries_changed(*worktree, changes, cx);
-                    }
-                    if matches!(
-                        event,
-                        project::Event::WorktreeUpdatedEntries(..)
-                            | project::Event::WorktreeAdded(_)
-                    ) {
-                        this.refresh_picker(cx);
-                    }
-                }),
-            ];
-            let mut root = Root {
-                project,
-                tabs: Tabs::new(tab),
-                search_root,
-                picker: None,
-                changes: Default::default(),
-                follow: None,
-                mouse: Default::default(),
-                comments: Vec::new(),
-                jumps: Vec::new(),
-                prompt: None,
-                search: Default::default(),
-                extensions,
-                notice,
-                explain: false,
-                popup: Default::default(),
-                hints: Default::default(),
-                session: session::Session::new(saved, is_directory),
-                window: window.window_handle(),
-                _subscriptions: subscriptions,
-            };
-            root.restore_session(cx);
-            root
-        })
-    })
-    .await
-}
-
-fn handle_event(root: &mut Root, event: Event, window: &mut Window, cx: &mut Context<Root>) {
-    match event {
-        Event::Key(key) if key.kind != KeyEventKind::Release => {
-            if root.prompt.is_none() && root.picker.is_none() {
-                let control = key.modifiers.contains(KeyModifiers::CONTROL);
-                let step = root.popup.step as isize;
-                let scrolled = match key.code {
-                    KeyCode::Char('d') if control => root.scroll_popup(step, cx),
-                    KeyCode::Char('u') if control => root.scroll_popup(-step, cx),
-                    KeyCode::PageDown => root.scroll_popup(step, cx),
-                    KeyCode::PageUp => root.scroll_popup(-step, cx),
-                    _ => false,
-                };
-                if scrolled {
-                    return;
-                }
-            }
-            root.interrupt(cx);
-            if root.picker.is_some() {
-                root.picker_key(key, window, cx);
-                return;
-            }
-            if root.prompt.is_some() {
-                root.prompt_key(key, window, cx);
-                return;
-            }
-            // Zed handles these keys in its workspace, which does not exist here. Left alone they
-            // would do nothing, and the text typed after them would run as normal mode commands.
-            let editor = root.tab().editor.clone();
-            let mode = editor.update(cx, |editor, cx| Mode::of(editor, window, cx));
-            let normal = mode.is_normal();
-            match key.code {
-                KeyCode::Char(typed @ (':' | '/' | '?'))
-                    if (normal || mode.is_selecting())
-                        && !window.has_pending_keystrokes()
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                {
-                    let kind = if typed == ':' {
-                        PromptKind::Command
-                    } else {
-                        root.start_search(cx);
-                        PromptKind::Search {
-                            backwards: typed == '?',
-                        }
-                    };
-                    root.prompt = Some(Prompt::new(kind, String::new()));
-                    return;
-                }
-                KeyCode::Char(repeat @ ('n' | 'N'))
-                    if (normal || mode.is_selecting())
-                        && root.search.is_set()
-                        && !window.has_pending_keystrokes()
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                {
-                    root.find_next(repeat == 'N', window, cx);
-                    return;
-                }
-                KeyCode::Char('*') if normal && !window.has_pending_keystrokes() => {
-                    root.search_selection(false, mode == Mode::HelixNormal, window, cx);
-                    return;
-                }
-                KeyCode::Char('#') if mode == Mode::Normal && !window.has_pending_keystrokes() => {
-                    root.search_selection(true, false, window, cx);
-                    return;
-                }
-                KeyCode::Esc if normal => {
-                    root.search.hide();
-                    root.tabs.current_mut().news.clear();
-                    root.close_change(cx);
-                }
-                _ => {}
-            }
-            if let Some(keystroke) = keystroke(key) {
-                // Dispatch re-enters `Root` through its action listeners, so leave this update first.
-                window.defer(cx, move |window, cx| {
-                    window.dispatch_keystroke(keystroke, cx);
-                });
-            }
-        }
-        Event::Mouse(event) => root.mouse_event(event, window, cx),
-        Event::FocusGained => root.mouse.focus_changed(true),
-        Event::FocusLost => root.mouse.focus_changed(false),
-        Event::Paste(text) if root.picker.is_some() => {
-            if let Some(picker) = root.picker.as_mut() {
-                picker
-                    .query
-                    .extend(text.chars().filter(|c| !c.is_control()));
-            }
-            root.picker_query_changed(cx);
-        }
-        Event::Paste(text) => match root.prompt.as_mut() {
-            Some(prompt) => {
-                prompt.text.extend(text.chars().filter(|c| !c.is_control()));
-                root.preview_search(window, cx);
-            }
-            None => root.tab().editor.clone().update(cx, |editor, cx| {
-                if Mode::of(editor, window, cx) == Mode::Insert {
-                    editor.insert(&text.replace("\r\n", "\n").replace('\r', "\n"), window, cx);
-                }
-            }),
-        },
-        _ => {}
-    }
-}
-
 async fn run(
     path: PathBuf,
     notice: String,
@@ -903,11 +129,11 @@ async fn run(
     mut messages: mpsc::UnboundedReceiver<Message>,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let window = open(path, notice, redraw, cx).await?;
+    let window = start::open(path, notice, redraw, cx).await?;
     loop {
         let (columns, rows) = terminal::size()?;
         window.update(cx, |root, window, cx| {
-            let size = window_size(columns, rows, 1 + root.bar_rows());
+            let size = start::window_size(columns, rows, 1 + root.bar_rows());
             if window.viewport_size() != size {
                 window.resize(size);
                 window.bounds_changed(cx);
@@ -926,7 +152,7 @@ async fn run(
         while let Some(message) = next {
             match message {
                 Message::Terminal(event) => window.update(cx, |root, window, cx| {
-                    handle_event(root, event, window, cx);
+                    root.handle_event(event, window, cx);
                 })?,
                 Message::TerminalClosed => {
                     window.update(cx, |root, _, cx| root.save_session(cx))?;
@@ -999,7 +225,7 @@ fn main() -> Result<()> {
         .run({
             let failure = failure.clone();
             move |cx| {
-                let initialized = init(cx);
+                let initialized = start::init(cx);
                 cx.spawn(async move |cx| {
                     let result = match initialized {
                         Ok(notice) => run(path, notice, sender, receiver, cx).await,

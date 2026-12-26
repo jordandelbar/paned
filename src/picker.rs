@@ -1,8 +1,11 @@
 //! The fuzzy file picker, using the same matcher and file index as Zed's file finder.
 
+mod changes;
+mod files;
+mod problems;
+mod symbols;
+
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
     path::PathBuf,
     sync::{
         Arc,
@@ -11,26 +14,15 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use fuzzy_nucleo::{MaxResults, StringMatchCandidate, StringMatchOptions};
-use gpui::{App, Context, Entity, Task, TaskExt as _, Window};
-use language::{Bias, Buffer, DiagnosticSeverity, Point, ToPoint as _};
-use project::{
-    Candidates, PathMatchCandidateSet,
-    git_store::StatusEntry,
-    lsp_store::{SymbolLocation, rust_analyzer_ext::run_flycheck},
-};
-
-use git::status::StageStatus;
-
-use theme::{ActiveTheme as _, StatusColors};
+use gpui::{Context, Entity, Task, Window};
+use language::{Buffer, Point};
 
 use crate::{
-    Root,
-    comments::Agent,
-    lsp,
-    popup::{self, Look},
-    render::{self, Cell},
+    app::Root,
+    features::comments::Agent,
+    render::{self, Cell, popup},
 };
+pub use symbols::{Outline, Symbol};
 
 const LIMIT: usize = 100;
 
@@ -96,22 +88,6 @@ impl Match {
     pub fn is_same(&self, other: &Self) -> bool {
         self.name == other.name && self.details == other.details
     }
-}
-
-pub struct Symbol {
-    pub text: popup::Text,
-    pub rows: Range<u32>,
-}
-
-/// The active file's symbols, which are listed over the code and not in its place.
-pub struct Outline {
-    pub symbols: BTreeMap<Point, Symbol>,
-    /// The symbol that the code was last scrolled to.
-    pub previewed: Option<Point>,
-    /// Where the code was before.
-    origin: gpui::Point<f64>,
-    /// Where the list was last drawn.
-    pub area: render::PopupArea,
 }
 
 pub enum Kind {
@@ -230,38 +206,6 @@ impl Picker {
     }
 }
 
-/// For example `modified +3 -1, staged`.
-fn describe(entry: &StatusEntry, colors: &StatusColors) -> popup::Text {
-    let status = entry.status;
-    let plain = Look::default();
-    let kind = if status.is_conflicted() {
-        "conflict"
-    } else if status.is_untracked() {
-        "untracked"
-    } else if status.is_deleted() {
-        "deleted"
-    } else if status.is_created() {
-        "added"
-    } else {
-        "modified"
-    };
-    let mut text = popup::text(kind, plain);
-    if let Some(stat) = &entry.diff_stat {
-        let (added, deleted) = (format!("+{}", stat.added), format!("-{}", stat.deleted));
-        text.push((' ', plain));
-        text.extend(popup::text(&added, Look::colored(colors.created)));
-        text.push((' ', plain));
-        text.extend(popup::text(&deleted, Look::colored(colors.deleted)));
-    }
-    let staged = match status.staging() {
-        StageStatus::Staged => ", staged",
-        StageStatus::PartiallyStaged => ", partly staged",
-        StageStatus::Unstaged => "",
-    };
-    text.extend(popup::text(staged, plain));
-    text
-}
-
 impl Drop for Picker {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
@@ -269,182 +213,6 @@ impl Drop for Picker {
 }
 
 impl Root {
-    pub fn open_picker(&mut self, cx: &mut Context<Self>) {
-        self.picker = Some(Picker::new(Kind::Files, Vec::new()));
-        self.refresh_picker(cx);
-        // Files outside a repository have no index yet. This is a no-op once the root is open.
-        let root = self.search_root.clone();
-        let index = self.project.update(cx, |project, cx| {
-            project.find_or_create_worktree(root, true, cx)
-        });
-        cx.spawn(async move |this, cx| {
-            index.await?;
-            this.update(cx, |this, cx| this.refresh_picker(cx))
-        })
-        .detach_and_log_err(cx);
-    }
-
-    pub fn pick_change(&mut self, cx: &mut Context<Self>) {
-        self.picker = Some(Picker::new(Kind::Changes, Vec::new()));
-        self.refresh_picker(cx);
-    }
-
-    /// Lists the functions, types and so on in the active file, starting at the cursor's.
-    pub fn pick_symbol(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        let row = lsp::cursor_row(self, cx);
-        let tab = self.tab();
-        let buffer = tab.buffer.read(cx).snapshot();
-        let path = tab.path.clone().unwrap_or_default();
-        let mut texts = BTreeMap::new();
-        let symbols = buffer
-            .outline(Some(cx.theme().syntax()))
-            .items
-            .iter()
-            .map(|item| {
-                let point = item.selection_range.start.to_point(&buffer);
-                let start = item.range.start.to_point(&buffer).row;
-                let end = item.range.end.to_point(&buffer).row;
-                let mut text = popup::text(&"  ".repeat(item.depth), Look::default());
-                text.extend(item.text.char_indices().map(|(at, character)| {
-                    let mut styles = item.highlight_ranges.iter();
-                    let style = styles.find(|(range, _)| range.contains(&at));
-                    let look = style.map_or_else(Look::default, |(_, style)| (*style).into());
-                    (character, look)
-                }));
-                let symbol = Symbol {
-                    text,
-                    rows: start..end + 1,
-                };
-                texts.insert(point, symbol);
-                let target = Target::Buffer {
-                    buffer: tab.buffer.clone(),
-                    path: path.clone(),
-                    point: Some(point),
-                };
-                Match::new(item.text.to_string(), target)
-            })
-            .collect::<Vec<_>>();
-        if symbols.is_empty() {
-            self.notice = "no symbols in this file".into();
-            return;
-        }
-        let before = |found: &Match| found.point().is_some_and(|point| point.row <= row);
-        let selected = symbols.iter().rposition(before).unwrap_or(0);
-        let editor = tab.editor.clone();
-        let outline = Outline {
-            symbols: texts,
-            previewed: None,
-            origin: editor.update(cx, |editor, cx| editor.scroll_position(cx)),
-            area: render::PopupArea::default(),
-        };
-        let mut picker = Picker::new(Kind::Outline(outline), symbols);
-        picker.selected = selected;
-        self.picker = Some(picker);
-    }
-
-    pub fn pick_problem(&mut self, cx: &mut Context<Self>) {
-        self.picker = Some(Picker::new(Kind::Problems, Vec::new()));
-        self.list_problems(cx);
-        // rust-analyzer only checks other files on a save, and an agent does not save in here.
-        run_flycheck(self.project.clone(), None, cx).detach_and_log_err(cx);
-    }
-
-    /// Fills the list of errors and warnings, if it is open.
-    pub fn list_problems(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        let listed = |picker: &Picker| matches!(picker.kind, Kind::Problems);
-        if !self.picker.as_ref().is_some_and(listed) {
-            return;
-        }
-        let paths = self
-            .project
-            .read(cx)
-            .diagnostic_summaries(false, cx)
-            .filter(|(_, _, summary)| summary.error_count + summary.warning_count > 0)
-            .map(|(path, _, _)| path)
-            .collect::<BTreeSet<_>>();
-        let limited = paths.len() > LIMIT;
-        // Only an open file knows where its problems are.
-        let buffers = self.project.update(cx, |project, cx| {
-            let open = |path| project.open_buffer(path, cx);
-            paths.into_iter().take(LIMIT).map(open).collect::<Vec<_>>()
-        });
-        let listing = cx.spawn(async move |this, cx| {
-            let buffers = futures::future::join_all(buffers).await;
-            this.update(cx, |this, cx| {
-                let mut found = buffers
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|buffer| this.problems(buffer, cx))
-                    .collect::<Vec<_>>();
-                // Errors first. Files are already in order, and lines within them.
-                found.sort_by_key(|(severity, _)| *severity);
-                let mut found = found
-                    .into_iter()
-                    .map(|(_, found)| found)
-                    .collect::<Vec<_>>();
-                // cargo and rust-analyzer can both report the same one.
-                found.dedup_by(|a, b| a.is_same(b));
-                if let Some(picker) = this.picker.as_mut().filter(|picker| listed(picker)) {
-                    picker.entries = found;
-                    picker.limited = limited;
-                    picker.stream = None;
-                    this.refresh_picker(cx);
-                }
-            })
-            .ok();
-        });
-        if let Some(picker) = self.picker.as_mut() {
-            picker.stream = Some(listing);
-        }
-    }
-
-    fn problems(&self, buffer: Entity<Buffer>, cx: &App) -> Vec<(DiagnosticSeverity, Match)> {
-        let snapshot = buffer.read(cx).snapshot();
-        let entries = snapshot
-            .diagnostics_in_range::<_, Point>(Point::zero()..snapshot.max_point(), false)
-            .filter(|entry| entry.diagnostic.is_primary)
-            .collect::<Vec<_>>();
-        entries
-            .iter()
-            .filter(|entry| !lsp::is_repeat(entry, &entries))
-            .filter_map(|entry| {
-                let severity = entry.diagnostic.severity;
-                let kind = lsp::problem_kind(severity)?;
-                let found = self.location(buffer.clone(), entry.range.start, cx)?;
-                let message = entry.diagnostic.message.as_str().lines().next()?;
-                let color = lsp::severity_color(severity, cx.theme().status());
-                let mut details = popup::text(&format!("{kind}:"), Look::colored(color));
-                details.extend(popup::text(&format!(" {message}"), Look::default()));
-                Some((severity, found.with_details(details)))
-            })
-            .collect()
-    }
-
-    fn changed_files(&self, cx: &App) -> Vec<Match> {
-        let store = self.project.read(cx).git_store().read(cx);
-        let colors = cx.theme().status();
-        let mut files = store
-            .repositories()
-            .values()
-            .flat_map(|repository| {
-                let repository = repository.read(cx);
-                repository.cached_status().filter_map(|entry| {
-                    entry.status.has_changes().then(|| {
-                        let path = repository.repo_path_to_abs_path(&entry.repo_path);
-                        let shown = path.strip_prefix(&self.search_root).unwrap_or(&path);
-                        let found =
-                            Match::new(shown.display().to_string(), Target::File(path.clone()));
-                        (path, found.with_details(describe(&entry, colors)))
-                    })
-                })
-            })
-            .collect::<Vec<_>>();
-        files.sort_by(|(a, _), (b, _)| a.cmp(b));
-        files.into_iter().map(|(_, found)| found).collect()
-    }
-
     /// Recomputes the matches, after typing or when the index changes.
     pub fn refresh_picker(&mut self, cx: &mut Context<Self>) {
         let Some(picker) = &self.picker else {
@@ -477,71 +245,6 @@ impl Root {
         cx.notify();
     }
 
-    fn find_files(&mut self, cx: &mut Context<Self>) {
-        let Some(picker) = self.picker.as_mut() else {
-            return;
-        };
-        cx.notify();
-        let worktrees = self
-            .project
-            .read(cx)
-            .visible_worktrees(cx)
-            .map(|worktree| worktree.read(cx).snapshot())
-            .collect::<Vec<_>>();
-
-        picker.cancel.store(true, Ordering::Release);
-        if picker.query.trim().is_empty() {
-            picker.search = None;
-            let files = worktrees.iter().flat_map(|worktree| {
-                worktree.files(false, 0).map(|entry| {
-                    let target = Target::File(worktree.absolutize(&entry.path));
-                    Match::new(entry.path.as_unix_str().to_string(), target)
-                })
-            });
-            picker.show(files.take(LIMIT).collect());
-            return;
-        }
-
-        picker.cancel = Arc::new(AtomicBool::new(false));
-        let cancel = picker.cancel.clone();
-        let query = picker.query.clone();
-        let executor = cx.background_executor().clone();
-        picker.search = Some(cx.spawn(async move |this, cx| {
-            let sets = worktrees
-                .iter()
-                .map(|snapshot| PathMatchCandidateSet {
-                    snapshot: snapshot.clone(),
-                    include_ignored: false,
-                    include_root_name: false,
-                    candidates: Candidates::Files,
-                })
-                .collect();
-            let options = fuzzy_nucleo::PathMatchOptions {
-                max_results: fuzzy_nucleo::MaxResults::limit::<LIMIT>(),
-                cancel_flag: Some(cancel.clone()),
-                ..Default::default()
-            };
-            let found = fuzzy_nucleo::match_path_sets(sets, &query, &None, options, executor).await;
-            if cancel.load(Ordering::Acquire) {
-                return;
-            }
-            let matches = found
-                .into_iter()
-                .filter_map(|found| {
-                    let worktree = worktrees
-                        .iter()
-                        .find(|worktree| worktree.id().to_usize() == found.worktree_id)?;
-                    let target = Target::File(worktree.absolutize(&found.path));
-                    Some(Match {
-                        positions: found.positions,
-                        ..Match::new(found.path.as_unix_str().to_string(), target)
-                    })
-                })
-                .collect::<Vec<_>>();
-            this.update(cx, |this, cx| this.found(matches, cx)).ok();
-        }));
-    }
-
     fn found(&mut self, matches: Vec<Match>, cx: &mut Context<Self>) {
         if let Some(picker) = self.picker.as_mut() {
             picker.show(matches);
@@ -551,102 +254,6 @@ impl Root {
             }
             cx.notify();
         }
-    }
-
-    pub fn pick_project_symbol(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        let project = self.project.read(cx);
-        if project.language_server_statuses(cx).next().is_none() {
-            self.notice = "no language server yet: open a file of the project first".into();
-            return;
-        }
-        self.picker = Some(Picker::new(Kind::ProjectSymbols, Vec::new()));
-        self.refresh_picker(cx);
-    }
-
-    fn find_symbols(&mut self, cx: &mut Context<Self>) {
-        let Some(picker) = self.picker.as_mut() else {
-            return;
-        };
-        let query = picker.query.clone();
-        let symbols = self
-            .project
-            .update(cx, |project, cx| project.symbols(&query, cx));
-        picker.search = Some(cx.spawn(async move |this, cx| {
-            let symbols = symbols.await;
-            this.update(cx, |this, cx| {
-                let symbols = symbols.unwrap_or_else(|error| {
-                    this.notice = format!("{error:#}");
-                    Vec::new()
-                });
-                let matches = this.symbol_matches(symbols, &query, cx);
-                this.found(matches, cx);
-            })
-            .ok();
-        }));
-    }
-
-    /// The best matches first, as in Zed. Servers have an order of their own.
-    fn symbol_matches(&self, symbols: Vec<project::Symbol>, query: &str, cx: &App) -> Vec<Match> {
-        let project = self.project.read(cx);
-        let symbols = symbols
-            .into_iter()
-            .filter_map(|symbol| {
-                let SymbolLocation::InProject(path) = &symbol.path else {
-                    return None;
-                };
-                let entry = project.entry_for_path(path, cx)?;
-                let path = project.absolute_path(path, cx)?;
-                (!entry.is_ignored).then_some((symbol, path))
-            })
-            .collect::<Vec<_>>();
-        let candidates = symbols
-            .iter()
-            .enumerate()
-            .map(|(id, (symbol, _))| StringMatchCandidate::new(id, symbol.label.filter_text()))
-            .collect::<Vec<_>>();
-        // rust-analyzer takes paths, such as `stock::Item`, and returns names.
-        let name = query.rsplit("::").next().unwrap_or(query);
-        let options = StringMatchOptions {
-            max_results: MaxResults::limit::<LIMIT>(),
-            ..Default::default()
-        };
-        let muted = Look::colored(cx.theme().colors().text_muted);
-        fuzzy_nucleo::match_strings(&candidates, name, options)
-            .into_iter()
-            .filter_map(|found| {
-                let (symbol, path) = symbols.get(found.candidate_id)?;
-                let start = symbol.label.filter_range.start;
-                let positions = found.positions.iter().map(|at| at + start);
-                let mut text = popup::label(&symbol.label, &positions.collect::<Vec<_>>(), cx);
-                let place = self.place(path, symbol.range.start.0.row);
-                text.extend(popup::text(&format!("  {place}"), muted));
-                let target = Target::Symbol {
-                    symbol: Box::new(symbol.clone()),
-                    path: path.clone(),
-                };
-                Some(Match::new(String::new(), target).with_details(text))
-            })
-            .collect()
-    }
-
-    fn open_symbol(&mut self, symbol: project::Symbol, path: PathBuf, cx: &mut Context<Self>) {
-        let buffer = self.project.update(cx, |project, cx| {
-            project.open_buffer_for_symbol(&symbol, cx)
-        });
-        self.after(buffer, cx, move |this, buffer, window, cx| {
-            match buffer {
-                Ok(buffer) => {
-                    let text = buffer.read(cx);
-                    let start = text.clip_point_utf16(symbol.range.start, Bias::Left);
-                    let point = text.point_utf16_to_point(start);
-                    this.jump(buffer, path, Some(point), window, cx);
-                }
-                Err(error) => this.notice = format!("{error:#}"),
-            }
-            cx.notify();
-        })
-        .detach();
     }
 
     fn confirm_picker(&mut self, cx: &mut Context<Self>) {

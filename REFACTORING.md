@@ -12,7 +12,7 @@ Each step is one or more small commits. All suites and reference screens must pa
 - [x] 2. Picker: one enum for its kinds, and real fields for its entries
 - [x] 3. Split `render::frame`: first work out what to show, then draw it
 - [x] 4. Take `Root` apart, one feature at a time
-- [ ] 5. Move files into the target shape
+- [x] 5. Move files into the target shape
 
 ## 0. Characterization tests
 
@@ -89,13 +89,15 @@ because list entries were split on them.
 ## Other smells
 
 - Long Method: `open` (`src/main.rs:928`, 185 lines), `picker_frame` (124), `draw_popup` (121),
-  `popup::markdown` (114), `handle_event` (107).
+  `popup::markdown` (114), `handle_event` (107). All split up. The longest function left is
+  `render` in `src/app/keys.rs` (93), a list of actions.
 - Duplicated Code: waiting and then updating the window (done, `Root::after`), names and colors of
-  errors and warnings (3), the "bad pattern" message (2), box borders in `draw_popup` and
-  `draw_symbols`.
+  errors and warnings (done), the "bad pattern" message (done), box borders in `draw_popup` and
+  `draw_symbols` (done).
 - Data Clumps: `out`, `colors`, `columns`, `text_rows` and `bar_rows` go through the drawing code
-  together. Introduce a `Canvas`.
-- Flag Arguments: `save(all, force, quit)`, `set_search`, `search_selection`.
+  together. Introduce a `Canvas` (done).
+- Flag Arguments: `save(all, force, quit)`, `set_search`, `search_selection` (done: `Save`, `Case`,
+  and one function each for `*` in Vim and in Helix).
 - Temporary Field: `seen`, `news` and `fresh` are on every tab, only follow mode uses them (done,
   `follow::News` owns them).
 - Feature Envy: substitute, search and mouse mostly work on the active tab's editor. `Tab` should
@@ -107,14 +109,18 @@ because list entries were split on them.
 - `substitute.rs` has the best shape of all files.
 - The keymap and action tables are long, but only lists.
 
-## Target shape
+## Shape
 
-    main.rs     start-up and event loop only
-    app/        Root, tabs, prompt, commands, keys
-    features/   search, comments, follow, session, changes, problems
-    picker/     the list itself, and one file per kind
-    render/     canvas, text rows, bottom bar, boxes, welcome
-    zed/        config, extensions, clipboard, language servers
+    main.rs     arguments, the terminal and the event loop
+    app.rs      Root
+    app/        start-up, keys, input, mouse, commands, prompt, tabs
+    features/   changes, comments, edits, follow, hints, navigation, problems, search, session,
+                substitute
+    picker.rs   the list itself
+    picker/     what fills it: files, changes, problems, symbols
+    render.rs   one frame
+    render/     canvas, text rows, bottom bar, lists, boxes, docs, welcome
+    zed/        clipboard, config, extensions, vim mode
 
 Each feature owns its state, and others reach it through a few functions instead of through
 `Root`'s fields.

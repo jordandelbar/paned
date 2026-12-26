@@ -12,7 +12,7 @@ use gpui::{App, Context, Entity, Window};
 use language::{Bias, Buffer, Point};
 use serde::{Deserialize, Serialize};
 
-use crate::Root;
+use crate::app::Root;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

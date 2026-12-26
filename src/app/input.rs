@@ -1,0 +1,167 @@
+//! What the terminal sends: keys, pasted text and the mouse.
+
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use gpui::{Context, Keystroke, Modifiers, Window};
+
+use super::{
+    Root,
+    prompt::{Prompt, PromptKind},
+};
+use crate::zed::mode::Mode;
+
+impl Root {
+    pub fn handle_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                self.key_event(key, window, cx);
+            }
+            Event::Mouse(event) => self.mouse_event(event, window, cx),
+            Event::FocusGained => self.mouse.focus_changed(true),
+            Event::FocusLost => self.mouse.focus_changed(false),
+            Event::Paste(text) => self.paste(&text, window, cx),
+            _ => {}
+        }
+    }
+
+    fn key_event(&mut self, key: KeyEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prompt.is_none() && self.picker.is_none() && self.scroll_key(key, cx) {
+            return;
+        }
+        self.interrupt(cx);
+        if self.picker.is_some() {
+            self.picker_key(key, window, cx);
+        } else if self.prompt.is_some() {
+            self.prompt_key(key, window, cx);
+        } else if !self.workspace_key(key, window, cx)
+            && let Some(keystroke) = keystroke(key)
+        {
+            // Dispatch re-enters `Root` through its action listeners, so leave this update first.
+            window.defer(cx, move |window, cx| {
+                window.dispatch_keystroke(keystroke, cx);
+            });
+        }
+    }
+
+    /// Whether the key scrolled a box.
+    fn scroll_key(&mut self, key: KeyEvent, cx: &mut Context<Self>) -> bool {
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let step = self.popup.step as isize;
+        match key.code {
+            KeyCode::Char('d') if control => self.scroll_popup(step, cx),
+            KeyCode::Char('u') if control => self.scroll_popup(-step, cx),
+            KeyCode::PageDown => self.scroll_popup(step, cx),
+            KeyCode::PageUp => self.scroll_popup(-step, cx),
+            _ => false,
+        }
+    }
+
+    /// Zed handles these keys in its workspace, which does not exist here. Left alone they would do
+    /// nothing, and the text typed after them would run as normal mode commands.
+    ///
+    /// Returns whether the editor must not see the key.
+    fn workspace_key(
+        &mut self,
+        key: KeyEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let editor = self.tab().editor.clone();
+        let mode = editor.update(cx, |editor, cx| Mode::of(editor, window, cx));
+        let normal = mode.is_normal();
+        let first = !window.has_pending_keystrokes();
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let command = first && plain && (normal || mode.is_selecting());
+        match key.code {
+            KeyCode::Char(':') if command => {
+                self.prompt = Some(Prompt::new(PromptKind::Command, String::new()));
+            }
+            KeyCode::Char(typed @ ('/' | '?')) if command => {
+                self.start_search(cx);
+                let backwards = typed == '?';
+                self.prompt = Some(Prompt::new(PromptKind::Search { backwards }, String::new()));
+            }
+            KeyCode::Char(repeat @ ('n' | 'N')) if command && self.search.is_set() => {
+                self.find_next(repeat == 'N', window, cx);
+            }
+            KeyCode::Char('*') if first && mode == Mode::HelixNormal => self.search_selection(cx),
+            KeyCode::Char('*') if first && normal => self.search_word(false, window, cx),
+            KeyCode::Char('#') if first && mode == Mode::Normal => {
+                self.search_word(true, window, cx);
+            }
+            KeyCode::Esc if normal => {
+                self.search.hide();
+                self.tabs.current_mut().news.clear();
+                self.close_change(cx);
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn paste(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let line = text.chars().filter(|character| !character.is_control());
+        if let Some(picker) = self.picker.as_mut() {
+            picker.query.extend(line);
+            self.picker_query_changed(cx);
+        } else if let Some(prompt) = self.prompt.as_mut() {
+            prompt.text.extend(line);
+            self.preview_search(window, cx);
+        } else {
+            self.tab().editor.clone().update(cx, |editor, cx| {
+                if Mode::of(editor, window, cx) == Mode::Insert {
+                    editor.insert(&text.replace("\r\n", "\n").replace('\r', "\n"), window, cx);
+                }
+            });
+        }
+    }
+}
+
+/// Follows gpui's Linux convention: shift is reported for letters and named keys, and folded into
+/// the character for symbols (`:` rather than `shift-;`).
+fn keystroke(key: KeyEvent) -> Option<Keystroke> {
+    let mut modifiers = Modifiers {
+        control: key.modifiers.contains(KeyModifiers::CONTROL),
+        alt: key.modifiers.contains(KeyModifiers::ALT),
+        shift: key.modifiers.contains(KeyModifiers::SHIFT),
+        ..Default::default()
+    };
+    let mut key_char = None;
+    let name = match key.code {
+        KeyCode::Char(' ') => "space".into(),
+        KeyCode::Char(character) => {
+            modifiers.shift = character.is_uppercase();
+            if !modifiers.control && !modifiers.alt {
+                key_char = Some(character.to_string());
+            }
+            character.to_lowercase().collect()
+        }
+        KeyCode::BackTab => {
+            modifiers.shift = true;
+            "tab".into()
+        }
+        KeyCode::F(number) => format!("f{number}"),
+        KeyCode::Enter => "enter".into(),
+        KeyCode::Tab => "tab".into(),
+        KeyCode::Esc => "escape".into(),
+        KeyCode::Backspace => "backspace".into(),
+        KeyCode::Delete => "delete".into(),
+        KeyCode::Insert => "insert".into(),
+        KeyCode::Up => "up".into(),
+        KeyCode::Down => "down".into(),
+        KeyCode::Left => "left".into(),
+        KeyCode::Right => "right".into(),
+        KeyCode::Home => "home".into(),
+        KeyCode::End => "end".into(),
+        KeyCode::PageUp => "pageup".into(),
+        KeyCode::PageDown => "pagedown".into(),
+        _ => return None,
+    };
+    Some(Keystroke {
+        modifiers,
+        key: name,
+        key_char,
+    })
+}

@@ -14,13 +14,17 @@ use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
 use language::{Buffer, Point, ToPoint as _};
 use serde_json::Value;
 
+use super::{problems, session::SavedComment};
 use crate::{
-    Root, lsp,
+    app::{
+        Root,
+        prompt::{Prompt, PromptKind},
+    },
     picker::{Kind, Match, Picker, Target},
-    popup::{self, Look},
-    prompt::{Prompt, PromptKind},
-    render,
-    session::SavedComment,
+    render::{
+        self,
+        popup::{self, Look},
+    },
 };
 
 /// Longer selections are only named, as the agent can read the file.
@@ -61,7 +65,7 @@ impl Comment {
         }
         for entry in buffer.diagnostics_in_range::<_, Point>(whole, false) {
             if entry.diagnostic.is_primary
-                && let Some(kind) = lsp::problem_kind(entry.diagnostic.severity)
+                && let Some(kind) = problems::problem_kind(entry.diagnostic.severity)
             {
                 text += &format!("\n{kind}: {}", entry.diagnostic.message);
             }
