@@ -95,6 +95,7 @@ dependencies = [
 [[package]]
 name = "agent_settings"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -361,6 +362,7 @@ dependencies = [
 [[package]]
 name = "askpass"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "futures",
@@ -378,6 +380,7 @@ dependencies = [
 [[package]]
 name = "assets"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "gpui",
@@ -857,6 +860,7 @@ dependencies = [
 [[package]]
 name = "breadcrumbs"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui",
  "ui",
@@ -876,6 +880,7 @@ dependencies = [
 [[package]]
 name = "buffer_diff"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "clock",
  "gpui",
@@ -1163,6 +1168,7 @@ checksum = "a1d728cc89cf3aee9ff92b05e62b19ee65a02b5702cff7d5a377e32c6ae29d8d"
 [[package]]
 name = "client"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1219,6 +1225,7 @@ dependencies = [
 [[package]]
 name = "clock"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "serde",
  "smallvec",
@@ -1227,6 +1234,7 @@ dependencies = [
 [[package]]
 name = "cloud_api_client"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-lock",
@@ -1249,6 +1257,7 @@ dependencies = [
 [[package]]
 name = "cloud_api_types"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1263,6 +1272,7 @@ dependencies = [
 [[package]]
 name = "cloud_llm_client"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "serde",
@@ -1309,6 +1319,7 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui_util",
  "indexmap",
@@ -1350,6 +1361,7 @@ dependencies = [
 [[package]]
 name = "command_palette"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "client",
@@ -1375,6 +1387,7 @@ dependencies = [
 [[package]]
 name = "command_palette_hooks"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "collections",
  "derive_more",
@@ -1385,6 +1398,7 @@ dependencies = [
 [[package]]
 name = "component"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "collections",
  "gpui",
@@ -1461,6 +1475,7 @@ dependencies = [
 [[package]]
 name = "context_server"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1791,6 +1806,7 @@ dependencies = [
 [[package]]
 name = "credentials_provider"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "gpui",
@@ -1969,6 +1985,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 [[package]]
 name = "dap"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -2030,6 +2047,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 [[package]]
 name = "db"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "gpui",
@@ -2281,6 +2299,7 @@ checksum = "3b31a881d38439026e3d5dd938ab20328d36e23caca8fd5981c42e4b677f5842"
 [[package]]
 name = "edit_prediction_types"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "client",
  "gpui",
@@ -2292,6 +2311,7 @@ dependencies = [
 [[package]]
 name = "editor"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2460,6 +2480,7 @@ dependencies = [
 [[package]]
 name = "env_var"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui_shared_string",
 ]
@@ -2567,6 +2588,7 @@ dependencies = [
 [[package]]
 name = "extension"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2600,6 +2622,7 @@ dependencies = [
 [[package]]
 name = "extension_host"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -2711,6 +2734,7 @@ checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
 [[package]]
 name = "feature_flags"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "collections",
  "feature_flags_macros",
@@ -2725,6 +2749,7 @@ dependencies = [
 [[package]]
 name = "feature_flags_macros"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2734,6 +2759,7 @@ dependencies = [
 [[package]]
 name = "file_content"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -2744,6 +2770,7 @@ dependencies = [
 [[package]]
 name = "file_icons"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui",
  "settings_content",
@@ -2957,6 +2984,7 @@ dependencies = [
 [[package]]
 name = "fs"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3112,6 +3140,7 @@ dependencies = [
 [[package]]
 name = "fuzzy"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui",
  "gpui_util",
@@ -3122,6 +3151,7 @@ dependencies = [
 [[package]]
 name = "fuzzy_nucleo"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "fuzzy",
  "gpui",
@@ -3213,6 +3243,7 @@ dependencies = [
 [[package]]
 name = "git"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "askpass",
@@ -3247,6 +3278,7 @@ dependencies = [
 [[package]]
 name = "git_hosting_providers"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3267,6 +3299,7 @@ dependencies = [
 [[package]]
 name = "github_releases"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -3747,6 +3780,7 @@ dependencies = [
 [[package]]
 name = "gpui_tokio"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3768,6 +3802,7 @@ dependencies = [
 [[package]]
 name = "grammars"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "language_core",
@@ -4027,6 +4062,7 @@ dependencies = [
 [[package]]
 name = "http_client_tls"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "log",
  "rustls",
@@ -4124,6 +4160,7 @@ dependencies = [
 [[package]]
 name = "icons"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "serde",
  "strum",
@@ -4684,6 +4721,7 @@ dependencies = [
 [[package]]
 name = "json_schema_store"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -4755,6 +4793,7 @@ dependencies = [
 [[package]]
 name = "language"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4804,6 +4843,7 @@ dependencies = [
 [[package]]
 name = "language_core"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -4827,6 +4867,7 @@ dependencies = [
 [[package]]
 name = "language_detection"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "betlang",
  "gpui",
@@ -4836,6 +4877,7 @@ dependencies = [
 [[package]]
 name = "language_extension"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4857,6 +4899,7 @@ dependencies = [
 [[package]]
 name = "language_model"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4877,6 +4920,7 @@ dependencies = [
 [[package]]
 name = "language_model_core"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-lock",
@@ -4897,6 +4941,7 @@ dependencies = [
 [[package]]
 name = "languages"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -5196,6 +5241,7 @@ dependencies = [
 [[package]]
 name = "lsp"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5292,6 +5338,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 [[package]]
 name = "managed_resources"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "futures",
@@ -5317,6 +5364,7 @@ dependencies = [
 [[package]]
 name = "markdown"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5444,6 +5492,7 @@ dependencies = [
 [[package]]
 name = "menu"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui",
 ]
@@ -5451,6 +5500,7 @@ dependencies = [
 [[package]]
 name = "mermaid_render"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "gpui",
@@ -5907,6 +5957,7 @@ dependencies = [
 [[package]]
 name = "migrator"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -5997,6 +6048,7 @@ dependencies = [
 [[package]]
 name = "multi_buffer"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "buffer_diff",
@@ -6097,6 +6149,7 @@ dependencies = [
 [[package]]
 name = "net"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "async-io",
  "smol",
@@ -6133,6 +6186,7 @@ dependencies = [
 [[package]]
 name = "node_runtime"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -6381,6 +6435,7 @@ dependencies = [
 [[package]]
 name = "oauth_callback_server"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "futures",
@@ -6902,6 +6957,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 [[package]]
 name = "path"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "dunce",
@@ -6931,6 +6987,7 @@ dependencies = [
 [[package]]
 name = "paths"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "dirs",
  "ignore",
@@ -7509,6 +7566,7 @@ dependencies = [
 [[package]]
 name = "picker"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "db",
@@ -7532,6 +7590,7 @@ dependencies = [
 [[package]]
 name = "picker_preview"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "editor",
  "gpui",
@@ -7755,6 +7814,7 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 [[package]]
 name = "prettier"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -7844,6 +7904,7 @@ dependencies = [
 [[package]]
 name = "project"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -7989,6 +8050,7 @@ dependencies = [
 [[package]]
 name = "proto"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "prost",
@@ -8027,6 +8089,7 @@ dependencies = [
 [[package]]
 name = "proxy_handshake"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "base64 0.22.1",
  "httparse",
@@ -8436,6 +8499,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 [[package]]
 name = "release_channel"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui",
  "semver",
@@ -8444,6 +8508,7 @@ dependencies = [
 [[package]]
 name = "remote"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "askpass",
@@ -8527,6 +8592,7 @@ checksum = "3582f63211428f83597b51b2ddb88e2a91a9d52d12831f9d08f5e624e8977422"
 [[package]]
 name = "rope"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui_sum_tree",
  "gpui_util",
@@ -8569,6 +8635,7 @@ dependencies = [
 [[package]]
 name = "rpc"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-tungstenite",
@@ -8860,6 +8927,7 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 [[package]]
 name = "search"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "any_vec",
  "anyhow",
@@ -9092,6 +9160,7 @@ dependencies = [
 [[package]]
 name = "session"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "db",
  "gpui",
@@ -9103,6 +9172,7 @@ dependencies = [
 [[package]]
 name = "settings"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -9129,6 +9199,7 @@ dependencies = [
 [[package]]
 name = "settings_content"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -9150,6 +9221,7 @@ dependencies = [
 [[package]]
 name = "settings_json"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "serde",
@@ -9163,6 +9235,7 @@ dependencies = [
 [[package]]
 name = "settings_macros"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "quote",
  "syn 2.0.117",
@@ -9413,6 +9486,7 @@ dependencies = [
 [[package]]
 name = "snippet"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "smallvec",
@@ -9421,6 +9495,7 @@ dependencies = [
 [[package]]
 name = "snippet_provider"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -9488,6 +9563,7 @@ dependencies = [
 [[package]]
 name = "sqlez"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -9506,6 +9582,7 @@ dependencies = [
 [[package]]
 name = "sqlez_macros"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "sqlez",
  "sqlformat",
@@ -9811,6 +9888,7 @@ dependencies = [
 [[package]]
 name = "syntax_theme"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui",
 ]
@@ -9865,6 +9943,7 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 [[package]]
 name = "task"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -9896,6 +9975,7 @@ dependencies = [
 [[package]]
 name = "telemetry"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "futures",
  "serde_json",
@@ -9905,6 +9985,7 @@ dependencies = [
 [[package]]
 name = "telemetry_events"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "semver",
  "serde",
@@ -9945,6 +10026,7 @@ dependencies = [
 [[package]]
 name = "terminal"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -9978,6 +10060,7 @@ dependencies = [
 [[package]]
 name = "text"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "clock",
@@ -9995,6 +10078,7 @@ dependencies = [
 [[package]]
 name = "theme"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -10015,6 +10099,7 @@ dependencies = [
 [[package]]
 name = "theme_settings"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -10684,6 +10769,7 @@ dependencies = [
 [[package]]
 name = "ui"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "chrono",
  "component",
@@ -10707,6 +10793,7 @@ dependencies = [
 [[package]]
 name = "ui_input"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "component",
  "gpui",
@@ -10716,6 +10803,7 @@ dependencies = [
 [[package]]
 name = "ui_macros"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "quote",
  "syn 2.0.117",
@@ -10882,6 +10970,7 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 [[package]]
 name = "util"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-fs",
@@ -10997,6 +11086,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vim"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "collections",
@@ -11034,6 +11124,7 @@ dependencies = [
 [[package]]
 name = "vim_mode_setting"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui",
  "settings",
@@ -11524,6 +11615,7 @@ dependencies = [
 [[package]]
 name = "watch"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "arc-swap",
  "futures",
@@ -12499,6 +12591,7 @@ dependencies = [
 [[package]]
 name = "workspace"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "agent_settings",
  "any_vec",
@@ -12551,6 +12644,7 @@ dependencies = [
 [[package]]
 name = "worktree"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -12866,6 +12960,7 @@ dependencies = [
 [[package]]
 name = "zed_actions"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "gpui",
  "schemars",
@@ -12876,6 +12971,7 @@ dependencies = [
 [[package]]
 name = "zed_credentials_provider"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "credentials_provider",
@@ -12889,6 +12985,7 @@ dependencies = [
 [[package]]
 name = "zed_env_vars"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "env_var",
 ]
@@ -13042,6 +13139,7 @@ dependencies = [
 [[package]]
 name = "zeta_prompt"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "imara-diff",
@@ -13079,6 +13177,7 @@ dependencies = [
 [[package]]
 name = "zlog"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "anyhow",
  "chrono",
@@ -13137,6 +13236,7 @@ dependencies = [
 [[package]]
 name = "ztracing"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "tracing",
  "ztracing_macro",
@@ -13145,6 +13245,7 @@ dependencies = [
 [[package]]
 name = "ztracing_macro"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 
 [[package]]
 name = "zune-core"

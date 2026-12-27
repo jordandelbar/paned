@@ -17,38 +17,38 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
 unicode-width = "0.2"
-assets = { path = "../zed/crates/assets" }
-buffer_diff = { path = "../zed/crates/buffer_diff" }
-clock = { path = "../zed/crates/clock" }
-client = { path = "../zed/crates/client" }
-editor = { path = "../zed/crates/editor" }
-extension = { path = "../zed/crates/extension" }
-extension_host = { path = "../zed/crates/extension_host" }
-fs = { path = "../zed/crates/fs" }
-fuzzy_nucleo = { path = "../zed/crates/fuzzy_nucleo" }
-git = { path = "../zed/crates/git" }
-gpui_tokio = { path = "../zed/crates/gpui_tokio" }
-language = { path = "../zed/crates/language" }
-language_extension = { path = "../zed/crates/language_extension" }
-languages = { path = "../zed/crates/languages", features = ["load-grammars"] }
-lsp = { path = "../zed/crates/lsp" }
-managed_resources = { path = "../zed/crates/managed_resources" }
-markdown = { path = "../zed/crates/markdown" }
-multi_buffer = { path = "../zed/crates/multi_buffer" }
-paths = { path = "../zed/crates/paths" }
-project = { path = "../zed/crates/project" }
-settings = { path = "../zed/crates/settings" }
-theme = { path = "../zed/crates/theme" }
-theme_settings = { path = "../zed/crates/theme_settings" }
-# Embed keymaps, themes and grammars so debug builds run outside the Zed checkout.
-util = { path = "../zed/crates/util", features = ["debug-embed"] }
-vim = { path = "../zed/crates/vim" }
-workspace = { path = "../zed/crates/workspace" }
-release_channel = { path = "../zed/crates/release_channel" }
+assets = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+buffer_diff = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+clock = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+client = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+editor = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+extension = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+extension_host = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+fs = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+fuzzy_nucleo = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+git = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+gpui_tokio = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+language = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+language_extension = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+languages = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c", features = ["load-grammars"] }
+lsp = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+managed_resources = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+markdown = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+multi_buffer = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+paths = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+project = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+settings = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+theme = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+theme_settings = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+# Embed keymaps, themes and grammars so debug builds run without Zed's source.
+util = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c", features = ["debug-embed"] }
+vim = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+workspace = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
+release_channel = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e", default-features = false }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e", default-features = false }
 
-# Copied from ../zed/Cargo.toml: patches do not carry over through path dependencies.
+# Copied from Zed's Cargo.toml at the same commit: patches do not carry over to dependents.
 [patch.crates-io]
 tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "80e2aa24464f4388d5436f9f13cd02bb46f0ff9c" }
 async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "38a7dba2fd347920788adf3d7b69e87b393af757" }

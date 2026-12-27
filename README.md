@@ -16,14 +16,13 @@ It has Zed's vim and helix modes, and reads your Zed settings, theme, keymap and
 
 ## Install
 
-You need Zed's source in a folder called `zed`, next to this one, at the commit I build with:
+You need Rust and git. In this folder, run:
 
-    git clone https://github.com/zed-industries/zed
-    git -C zed checkout 653d9b9fb1201edc55902db5996e190e260f720c
-    cd zedlib
     cargo install --path . --locked
 
-If a system library is missing, run `zed/script/linux`. The first build is long.
+Cargo downloads Zed's source by itself, so the first build is long. If a system library is missing,
+[Zed's script](https://github.com/zed-industries/zed/blob/653d9b9fb1201edc55902db5996e190e260f720c/script/linux)
+installs what it needs.
 
 ## Good to know
 
