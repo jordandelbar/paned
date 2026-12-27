@@ -152,12 +152,9 @@ expect 'bad pattern' 'an invalid regex is explained'
 keys /; type_ 'nothing_here'; keys Enter
 expect 'not found: nothing_here' 'a missing text is reported'
 keys Space /; type_ 'fn \w+\(|value_7 '; keys Enter
-expect '2 results' 'space / searches the project'
-expect 'src/deep/needle_file.rs:1  fn target() {}' 'results show their line'
-tmux_ resize-window -x 40 -y 24
-expect '  src/deep/needle_file.rs:1  fn' 'narrow panes keep the path of a result'
-tmux_ resize-window -x 80 -y 24
-type_ 'needle'; sleep 0.3; keys Enter
+expect '| match 1 of 2' 'space / searches the project'
+expect '    1 fn target() {}' 'results show their line'
+keys n Enter
 expect 'NORMAL | src/deep/needle_file.rs' 'enter opens a result'
 keys Space /; type_ 'qqqq'; keys Enter
 expect 'not found in the project: qqqq' 'a project search can find nothing'

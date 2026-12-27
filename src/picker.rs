@@ -119,10 +119,6 @@ impl Picker {
         }
     }
 
-    pub fn add(&mut self, found: Vec<Match>) {
-        self.entries.extend(found);
-    }
-
     pub fn first_shown(&self, rows: u16) -> usize {
         let list_rows = usize::from(rows).saturating_sub(1).max(1);
         (self.selected + 1).saturating_sub(list_rows)

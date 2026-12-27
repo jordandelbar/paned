@@ -17,11 +17,7 @@ use workspace::{
     ActivateNextItem, ActivatePreviousItem, CloseActiveItem, DeploySearch, ToggleFileFinder,
 };
 
-use super::{
-    Root,
-    commands::Save,
-    prompt::{Prompt, PromptKind},
-};
+use super::{Root, commands::Save};
 use crate::{
     features::navigation::Goto,
     zed::{config, mode::Keys},
@@ -130,9 +126,8 @@ impl Render for Root {
                     this.cycle(Direction::Prev, action.wrap_around, window, cx);
                 }),
             )
-            .on_action(cx.listener(|this, _: &DeploySearch, _, cx| {
-                this.prompt = Some(Prompt::new(PromptKind::ProjectSearch, String::new()));
-                cx.notify();
+            .on_action(cx.listener(|this, _: &DeploySearch, window, cx| {
+                this.start_project_search(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Follow, _, cx| this.start_follow(cx)))
             .on_action(cx.listener(|this, _: &Comment, _, cx| this.start_comment(cx)))

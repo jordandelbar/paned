@@ -31,6 +31,11 @@ pub fn draw_status_line(
     .filter(|(_, count, _)| *count > 0)
     .map(|(mark, count, color)| (format!("{mark} {count} "), color))
     .collect::<Vec<_>>();
+    if root.search.project.is_some()
+        && let Some(found) = root.match_count(cx)
+    {
+        counts.insert(0, (format!("{found} "), canvas.colors.text_muted));
+    }
     let mut counts_width = 1 + counts.iter().map(|(text, _)| text.width()).sum::<usize>();
     if counts_width > columns / 2 {
         counts.clear();

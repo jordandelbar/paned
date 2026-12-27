@@ -83,7 +83,6 @@ impl Root {
         let overview = self.tab().overview.is_some();
         match key.code {
             KeyCode::Enter if command && overview => self.open_from_overview(window, cx),
-            KeyCode::Char('*' | '#') if command && overview => self.no_search_here(cx),
             KeyCode::Char(':') if command => self.open_command("", cx),
             KeyCode::Char('/') if command => self.open_search(Direction::Next, cx),
             KeyCode::Char('?') if command => self.open_search(Direction::Prev, cx),

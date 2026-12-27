@@ -11,6 +11,7 @@ mod features {
     pub mod navigation;
     pub mod overview;
     pub mod problems;
+    pub mod project_search;
     pub mod search;
     pub mod session;
     pub mod substitute;
@@ -64,7 +65,8 @@ const USAGE: &str = "usage: paned [file | directory]
   space e                     list the project's errors and warnings
   / ? n N                     search with a regex, smart case (esc clears the highlights)
   *                           search for the word (vim) or the selection (helix)
-  space /                     search the whole project (also g / in vim)
+  space /                     search the whole project while you type (also g / in vim): enter goes to
+                              the page with the results, n N and g space work there, esc goes back
   :s/old/new/g                replace on the selected lines (:%s in the file, :2,5s on lines 2 to 5)
   ctrl-d, ctrl-u              scroll a box with docs or errors that does not fit
   ctrl-s                      save (vim insert mode keeps Zed's own binding)
@@ -95,7 +97,7 @@ const USAGE: &str = "usage: paned [file | directory]
   ctrl-g                      a line number, or any command from above such as q! or wa
   alt-., alt-,                next and previous change
   alt-y, alt-Y                stage or unstage it (saves the file)
-  alt-enter                   open the file from the page with all changes";
+  alt-enter                   open the file from the page with all changes or search results";
 
 struct TerminalGuard;
 

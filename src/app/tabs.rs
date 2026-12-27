@@ -23,7 +23,7 @@ pub struct Tab {
     pub editor: Entity<Editor>,
     pub buffer: Entity<Buffer>,
     pub path: Option<PathBuf>,
-    /// Set for the page with all changes. Its `buffer` stays empty and only identifies the tab.
+    /// Set for a page with parts of several files. Its `buffer` stays empty and only identifies the tab.
     pub overview: Option<Overview>,
     pub news: News,
     _subscriptions: [Subscription; 2],
@@ -125,7 +125,7 @@ impl Tab {
         render::buffer_head(self.editor.read(cx), cx)
     }
 
-    /// In the page with all changes, this is the file that the line under the cursor is from.
+    /// On a page with several files, this is the file that the line under the cursor is from.
     pub fn file_under_cursor(&self, cx: &App) -> Option<(Entity<Buffer>, PathBuf)> {
         let editor = self.editor.read(cx);
         let page = editor.buffer().read(cx);
@@ -147,8 +147,8 @@ impl Tab {
     }
 
     pub fn name(&self, root: &Path) -> String {
-        if self.overview.is_some() {
-            return "[all changes]".into();
+        if let Some(overview) = &self.overview {
+            return overview.name().into();
         }
         self.path.as_ref().map_or_else(
             || "[no file]".into(),
@@ -200,8 +200,14 @@ impl Tabs {
         self.active = index.min(self.all.len() - 1);
     }
 
-    pub fn has(&self, buffer: &Entity<Buffer>) -> bool {
-        self.all.iter().any(|tab| tab.buffer == *buffer)
+    pub fn position(&self, buffer: &Entity<Buffer>) -> Option<usize> {
+        self.all.iter().position(|tab| tab.buffer == *buffer)
+    }
+
+    /// Only for a tab that is not the last one left.
+    pub fn remove(&mut self, index: usize) {
+        self.all.remove(index);
+        self.activate(self.active - usize::from(index < self.active));
     }
 
     pub fn add(&mut self, tab: Tab) {
@@ -276,7 +282,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         // The project returns the same buffer for a file that is already open.
-        match self.tabs.iter().position(|tab| tab.buffer == buffer) {
+        match self.tabs.position(&buffer) {
             Some(index) => self.tabs.activate(index),
             None => {
                 if let Some(path) = &path {

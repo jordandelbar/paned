@@ -135,7 +135,7 @@ impl Root {
         if self.tab().is_blank(cx) {
             return;
         }
-        // The page with all changes keeps its own cursor, so its tab is all there is to remember.
+        // A page with several files keeps its own cursor, so its tab is all there is to remember.
         let buffer = self.tab().buffer.clone();
         let point = self.tab().cursor(cx);
         let point = buffer.read(cx).clip_point(point, Bias::Left);

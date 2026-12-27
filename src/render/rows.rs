@@ -6,11 +6,11 @@ use crossterm::{
     style::{Attribute, Print, SetAttribute, SetForegroundColor, SetUnderlineColor},
 };
 use editor::{
-    DisplayPoint, Editor,
+    DisplayPoint, Editor, MultiBufferOffset,
     display_map::{Block, DisplayRow, DisplaySnapshot, ToDisplayPoint},
 };
 use gpui::{App, Context, FontStyle, FontWeight, HighlightStyle, Hsla, Window, point};
-use language::{BufferId, LanguageAwareStyling, Point};
+use language::{Bias, BufferId, LanguageAwareStyling, Point};
 use multi_buffer::{MultiBufferRow, RowInfo};
 use settings::IndentGuideColoring;
 use theme::{ActiveTheme as _, StatusColors};
@@ -57,7 +57,7 @@ impl Marks {
                 indent_guides(editor, &view.snapshot, view.rows.clone(), window, cx)
             }),
             found,
-            fresh: visible_matches(&root.fresh(cx), view),
+            fresh: visible_news(&root.fresh(cx), view),
             comments: root.shown_comments(cx),
             symbol: symbol.map(|(_, symbol)| symbol.rows.clone()),
         }
@@ -550,7 +550,24 @@ fn indent_guides(
     guides
 }
 
-fn visible_matches(matches: &[Range<usize>], view: &View) -> Vec<Range<DisplayPoint>> {
+fn visible_matches(matches: &[Range<MultiBufferOffset>], view: &View) -> Vec<Range<DisplayPoint>> {
+    let snapshot = &view.snapshot;
+    let place = |row| DisplayPoint::new(DisplayRow(row), 0).to_offset(snapshot, Bias::Left);
+    let start = place(view.rows.start);
+    let end = if view.rows.end > snapshot.max_point().row().0 {
+        snapshot.buffer_snapshot().len()
+    } else {
+        place(view.rows.end)
+    };
+    let display = |at: MultiBufferOffset| ToDisplayPoint::to_display_point(&at, snapshot);
+    matches
+        .iter()
+        .filter(|found| found.end > start && found.start < end)
+        .map(|found| display(found.start)..display(found.end))
+        .collect()
+}
+
+fn visible_news(matches: &[Range<usize>], view: &View) -> Vec<Range<DisplayPoint>> {
     let snapshot = &view.snapshot;
     let multibuffer = snapshot.buffer_snapshot();
     let Some(buffer) = multibuffer.as_singleton() else {

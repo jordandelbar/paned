@@ -66,7 +66,7 @@ impl Root {
                     PromptKind::Command => self.run_command(&text, window, cx),
                     PromptKind::Comment => self.finish_comment(&text, cx),
                     PromptKind::Rename => self.rename(text, cx),
-                    PromptKind::ProjectSearch => self.search_project(&text, cx),
+                    PromptKind::ProjectSearch => self.confirm_project_search(&text, window, cx),
                     PromptKind::Search(to) => {
                         // The preview moved the cursor, so go back to search from where it was.
                         self.restore_origin(window, cx);
@@ -106,10 +106,6 @@ impl Root {
     }
 
     pub fn open_search(&mut self, to: Direction, cx: &mut Context<Self>) {
-        if self.tab().overview.is_some() {
-            self.no_search_here(cx);
-            return;
-        }
         self.start_search(cx);
         self.prompt = Some(Prompt::new(PromptKind::Search(to), String::new()));
         cx.notify();
@@ -118,5 +114,6 @@ impl Root {
     fn cancel_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.prompt = None;
         self.restore_origin(window, cx);
+        self.cancel_project_search(window, cx);
     }
 }

@@ -11,7 +11,8 @@ It has Zed's vim and helix modes, and reads your Zed settings, theme, keymap and
 - `space F` follows what the agent changes on disk.
 - `space g` lists the changed files, and `] g` goes through the changes (`] c` in vim mode).
 - `space G` shows all the changes on one page, whatever file they are in. You can edit them there, and `:w` saves every file you touched on it. `g space` (or enter) opens the file on that line.
-- `space m` comments on the selected lines, also on that page and on removed lines, and `space M` sends the comments to the agent.
+- `space /` searches the whole project while you type, and puts the results on a page like that one.
+- `space m` comments on the selected lines, also on these pages and on removed lines, and `space M` sends the comments to the agent.
 
 If you use neither vim nor helix mode in Zed, you get a plain editor here too. Then it's `alt`
 instead of `space` (`alt-m` to comment, `alt-M` to send), `ctrl-s` to save and `ctrl-q` to quit.

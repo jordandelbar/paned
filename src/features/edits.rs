@@ -61,7 +61,7 @@ impl Root {
                 Ok(transaction) => {
                     let changed = transaction.0.len();
                     for buffer in transaction.0.into_keys() {
-                        if !this.tabs.has(&buffer) {
+                        if this.tabs.position(&buffer).is_none() {
                             let path = path_of(&buffer, cx);
                             let project = this.project.clone();
                             this.tabs.add(Tab::new(project, buffer, path, window, cx));

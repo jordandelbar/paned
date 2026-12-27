@@ -1,11 +1,15 @@
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashSet},
+    ops::Range,
+    path::PathBuf,
+};
 
 use anyhow::Result;
 use buffer_diff::BufferDiff;
 use editor::multibuffer_context_lines;
 use futures::future::join_all;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
-use language::{Buffer, Capability};
+use language::{Buffer, Capability, Point};
 use multi_buffer::{Event, MultiBuffer, PathKey};
 
 use crate::{
@@ -15,8 +19,21 @@ use crate::{
 
 use super::navigation::path_of;
 
-/// Every change since the last commit, on one page.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    Changes,
+    Results { limited: bool },
+}
+
+pub struct Listed {
+    pub buffer: Entity<Buffer>,
+    pub ranges: Vec<Range<Point>>,
+    pub diff: Option<Entity<BufferDiff>>,
+}
+
+/// Parts of several files on one page: the changes since the last commit, or what a search found.
 pub struct Overview {
+    kind: Page,
     page: Entity<MultiBuffer>,
     files: BTreeSet<PathKey>,
     _edits: Subscription,
@@ -69,41 +86,66 @@ impl Root {
         if files.is_empty() {
             return;
         }
-        let open = self.tabs.iter().position(|tab| tab.overview.is_some());
+        let files = files.into_iter().map(|(buffer, diff)| {
+            let text = buffer.read(cx).snapshot();
+            let hunks = diff.read(cx).snapshot(cx);
+            let ranges = hunks.hunks(&text).map(|hunk| hunk.range).collect();
+            Listed {
+                buffer,
+                ranges,
+                diff: Some(diff),
+            }
+        });
+        let files = files.collect::<Vec<_>>();
+        let changes = |tab: &Tab| tab.overview.as_ref().is_some_and(Overview::is_changes);
+        let open = self.tabs.iter().position(changes);
+        self.remember_position(cx);
+        self.fill_page(open, Page::Changes, files, window, cx);
+        self.start_page(window, cx);
+    }
+
+    /// Reuses the page in the tab `open`, or adds a tab.
+    pub fn fill_page(
+        &mut self,
+        open: Option<usize>,
+        kind: Page,
+        files: Vec<Listed>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let page = open
             .and_then(|index| self.tabs.iter().nth(index)?.overview.as_ref())
             .map(|overview| overview.page.clone())
             .unwrap_or_else(|| {
                 cx.new(|cx| {
                     let mut page = MultiBuffer::new(Capability::ReadWrite);
-                    page.set_all_diff_hunks_expanded(cx);
+                    if kind == Page::Changes {
+                        page.set_all_diff_hunks_expanded(cx);
+                    }
                     page
                 })
             });
         let shown = page.update(cx, |page, cx| {
             let context = multibuffer_context_lines(cx);
             let mut shown = BTreeSet::new();
-            for (buffer, diff) in &files {
-                let text = buffer.read(cx).snapshot();
-                let hunks = diff.read(cx).snapshot(cx);
-                let hunks = hunks.hunks(&text).map(|hunk| hunk.range);
-                let hunks = hunks.collect::<Vec<_>>();
-                if hunks.is_empty() {
+            for Listed {
+                buffer,
+                ranges,
+                diff,
+            } in files
+            {
+                if ranges.is_empty() {
                     continue;
                 }
-                let file = PathKey::for_buffer(buffer, cx);
-                page.set_excerpts_for_path(file.clone(), buffer.clone(), hunks, context, cx);
-                page.add_diff(diff.clone(), cx);
+                let file = PathKey::for_buffer(&buffer, cx);
+                page.set_excerpts_for_path(file.clone(), buffer, ranges, context, cx);
+                if let Some(diff) = diff {
+                    page.add_diff(diff, cx);
+                }
                 shown.insert(file);
             }
             shown
         });
-        for (buffer, _) in &files {
-            if let Some(language) = buffer.read(cx).language().map(|language| language.name()) {
-                self.start_extensions(&language, cx);
-            }
-        }
-        self.remember_position(cx);
         match open {
             Some(index) => {
                 self.tabs.activate(index);
@@ -112,6 +154,7 @@ impl Root {
                     let gone = gone.collect::<Vec<_>>();
                     page.update(cx, |page, cx| page.remove_excerpts_for_paths(gone, cx));
                     overview.files = shown;
+                    overview.kind = kind;
                 }
             }
             None => {
@@ -121,18 +164,34 @@ impl Root {
                     }
                 });
                 let overview = Overview {
+                    kind,
                     page,
                     files: shown,
                     _edits: edits,
                 };
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
-                self.tabs.open(tab, cx);
+                // A search can still be cancelled, which goes back to a blank tab too.
+                if kind == Page::Changes {
+                    self.tabs.open(tab, cx);
+                } else {
+                    self.tabs.add(tab);
+                    self.tabs.activate(usize::MAX);
+                }
             }
         }
         self.focus_active(window, cx);
-        for (buffer, _) in &files {
-            if let Some(path) = path_of(buffer, cx) {
-                self.restore_unsaved(buffer, &path, cx);
+    }
+
+    pub fn start_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(overview) = &self.tab().overview else {
+            return;
+        };
+        for buffer in overview.page.read(cx).all_buffers() {
+            if let Some(language) = buffer.read(cx).language().map(|language| language.name()) {
+                self.start_extensions(&language, cx);
+            }
+            if let Some(path) = path_of(&buffer, cx) {
+                self.restore_unsaved(&buffer, &path, cx);
             }
         }
         self.open_edited(window, cx);
@@ -141,13 +200,12 @@ impl Root {
     /// Files edited on the page get a tab, which is what saves them, warns before quitting and
     /// brings unsaved edits back.
     fn open_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut overviews = self.tabs.iter().filter_map(|tab| tab.overview.as_ref());
-        let Some(overview) = overviews.next() else {
-            return;
-        };
-        let buffers = overview.page.read(cx).all_buffers_iter();
-        let edited = buffers.filter(|buffer| buffer.read(cx).is_dirty() && !self.tabs.has(buffer));
-        for buffer in edited.collect::<Vec<_>>() {
+        let overviews = self.tabs.iter().filter_map(|tab| tab.overview.as_ref());
+        let buffers = overviews.flat_map(|overview| overview.page.read(cx).all_buffers_iter());
+        let edited = buffers
+            .filter(|buffer| buffer.read(cx).is_dirty() && self.tabs.position(buffer).is_none());
+        // Both pages can show the same file.
+        for buffer in edited.collect::<HashSet<_>>() {
             let path = path_of(&buffer, cx);
             let project = self.project.clone();
             self.tabs.add(Tab::new(project, buffer, path, window, cx));
@@ -167,6 +225,21 @@ impl Root {
 impl Overview {
     pub fn page(&self) -> Entity<MultiBuffer> {
         self.page.clone()
+    }
+
+    pub fn is_changes(&self) -> bool {
+        self.kind == Page::Changes
+    }
+
+    pub fn is_cut_off(&self) -> bool {
+        self.kind == Page::Results { limited: true }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self.kind {
+            Page::Changes => "[all changes]",
+            Page::Results { .. } => "[search results]",
+        }
     }
 
     pub fn has(&self, buffer: &Entity<Buffer>, cx: &App) -> bool {
