@@ -9,8 +9,17 @@ export SHELL=/bin/sh XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" X
 tmux_() { tmux -L "paned-demo-$$" "$@"; }
 trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
 project=$work/fetcher
-mkdir -p "$XDG_CONFIG_HOME/zed" "$project/src"
-echo '{ "helix_mode": true, "theme": "One Dark", "enable_language_server": false }' >"$XDG_CONFIG_HOME/zed/settings.json"
+mkdir -p "$XDG_CONFIG_HOME/zed/themes" "$project/src"
+# Not one of the themes that come with Zed.
+cp "${THEME:-$HOME/.config/zed/themes/graphite.json}" "$XDG_CONFIG_HOME/zed/themes/graphite.json"
+cat >"$XDG_CONFIG_HOME/zed/settings.json" <<'F'
+{
+  "helix_mode": true,
+  "theme": "Graphite",
+  "enable_language_server": false,
+  "experimental.theme_overrides": { "syntax": { "keyword": { "font_style": "italic" } } }
+}
+F
 
 cat >"$project/src/main.rs" <<'F'
 mod client;
@@ -96,7 +105,7 @@ cat >"$work/tmux.conf" <<'F'
 set -g default-terminal tmux-256color
 set -as terminal-features ",*:RGB:usstyle"
 set -g status-position top
-set -g status-style "bg=#61afef,fg=#1e2127,bold"
+set -g status-style "bg=#101114,fg=#96b2d7,bold"
 set -g status-left-length 100
 set -g status-left " paned"
 set -g status-right ""
@@ -117,6 +126,8 @@ tmux_ detach-client; wait
 # What tmux prints when it leaves.
 sed -i '/\[?1049l/,$d' "$work/demo.cast"
 
-agg --quiet --font-family 'JetBrains Mono' --font-size 15 --fps-cap 15 --idle-time-limit 3 "$work/demo.cast" "$work/demo.gif"
+# Graphite's background and text, then the 16 terminal colors, which paned does not use.
+colors=17191d,d2d4d9,17191d,d2d4d9,d2d4d9,d2d4d9,d2d4d9,d2d4d9,d2d4d9,d2d4d9
+agg --quiet --theme "$colors" --font-family 'JetBrains Mono' --font-size 15 --fps-cap 15 --idle-time-limit 3 "$work/demo.cast" "$work/demo.gif"
 gifsicle -O3 --lossy=40 --colors 128 "$work/demo.gif" -o search.gif
 ls -l search.gif
