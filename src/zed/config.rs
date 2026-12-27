@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use settings::{KeymapFile, KeymapFileLoadResult, SettingsStore};
 use theme::{ActiveTheme as _, ThemeRegistry};
 
+use super::mode::Keys;
+
 #[derive(PartialEq)]
 pub struct Files([Option<String>; 2]);
 
@@ -27,11 +29,16 @@ pub fn init(cx: &mut App) {
     theme_settings::init(theme::LoadThemes::All(Box::new(assets::Assets)), cx);
 }
 
-pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (bool, String) {
+pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (Keys, String) {
     let mut notice = String::new();
-    // Vim is the fallback, as quitting and saving need a modal editor's `:` prompt.
-    let helix = user["helix_mode"] == json!(true);
-    merge(&mut user, overrides(helix, cell_height));
+    let keys = if user["helix_mode"] == json!(true) {
+        Keys::Helix
+    } else if user["vim_mode"] == json!(true) {
+        Keys::Vim
+    } else {
+        Keys::Plain
+    };
+    merge(&mut user, overrides(keys, cell_height));
     let mut with_defaults = defaults();
     merge(&mut with_defaults, user);
     let mut user = with_defaults;
@@ -69,7 +76,7 @@ pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (bool, String) 
     {
         notice = format!("theme not found: {wanted}");
     }
-    (helix, notice)
+    (keys, notice)
 }
 
 pub fn settings() -> Result<Value> {
@@ -134,10 +141,10 @@ pub fn after_brackets(binding: KeyBinding, cx: &App) -> KeyBinding {
     KeyBinding::load(&rest, action, predicate, false, binding.action_input(), cx).unwrap_or(binding)
 }
 
-fn overrides(helix: bool, cell_height: f32) -> Value {
+fn overrides(keys: Keys, cell_height: f32) -> Value {
     json!({
-        "vim_mode": !helix,
-        "helix_mode": helix,
+        "vim_mode": keys == Keys::Vim,
+        "helix_mode": keys == Keys::Helix,
         // One terminal cell per glyph.
         "buffer_font_size": cell_height,
         "buffer_line_height": { "custom": 1.0 },
@@ -186,7 +193,7 @@ mod tests {
     #[test]
     fn overrides_keep_unrelated_user_settings() {
         let mut user = json!({ "theme": "X", "helix_mode": true, "vim": { "gdefault": true } });
-        merge(&mut user, overrides(false, 10.));
+        merge(&mut user, overrides(Keys::Vim, 10.));
         assert_eq!(user["theme"], "X");
         assert_eq!(user["helix_mode"], false);
         assert_eq!(user["vim"]["gdefault"], true);

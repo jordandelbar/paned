@@ -1,5 +1,6 @@
 use std::{io, path::Path};
 
+use gpui::App;
 use theme::ThemeColors;
 use unicode_width::UnicodeWidthStr as _;
 
@@ -7,10 +8,11 @@ use super::{
     canvas::Canvas,
     popup::{self, Look},
 };
+use crate::zed::mode::Keys;
 
 const WIDTH: usize = 46;
 
-fn lines(folder: &Path, colors: &ThemeColors) -> Vec<popup::Text> {
+fn lines(folder: &Path, colors: &ThemeColors, cx: &App) -> Vec<popup::Text> {
     let muted = Look::colored(colors.text_muted);
     let key = Look::colored(colors.text_accent);
     let title = Look {
@@ -38,7 +40,7 @@ fn lines(folder: &Path, colors: &ThemeColors) -> Vec<popup::Text> {
         (
             "IN A FILE",
             &[
-                ("Go to a symbol, in the project", "space s, space S"),
+                ("Symbols here, in the project", "space s, space S"),
                 ("Docs, or the full error", "space k, space d"),
                 ("Comment for the agent, send", "space m, space M"),
                 ("Save, quit", ":w, :q"),
@@ -50,17 +52,19 @@ fn lines(folder: &Path, colors: &ThemeColors) -> Vec<popup::Text> {
         lines.push(popup::Text::new());
         lines.push(popup::text(&format!("{name} {rule}"), muted));
         for (label, keys) in entries {
+            let keys = keys.split(", ").map(|key| Keys::name(key, cx));
+            let keys = keys.collect::<Vec<_>>().join(", ");
             let room = " ".repeat(WIDTH - label.width() - keys.width());
             let mut line = popup::text(&format!("{label}{room}"), Look::default());
-            line.extend(popup::text(keys, key));
+            line.extend(popup::text(&keys, key));
             lines.push(line);
         }
     }
     lines
 }
 
-pub fn draw_welcome(canvas: &mut Canvas, folder: &Path) -> io::Result<()> {
-    let lines = lines(folder, &canvas.colors);
+pub fn draw_welcome(canvas: &mut Canvas, folder: &Path, cx: &App) -> io::Result<()> {
+    let lines = lines(folder, &canvas.colors, cx);
     let background = canvas.colors.editor_background;
     let above = canvas.text_rows.saturating_sub(lines.len()) / 2;
     let left = canvas.columns.saturating_sub(WIDTH) / 2;

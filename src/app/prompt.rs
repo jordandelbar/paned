@@ -1,10 +1,10 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use editor::Direction;
 use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::Root;
 use crate::features::search::Case;
+use editor::Direction;
 
 #[derive(Clone, Copy)]
 pub enum PromptKind {
@@ -88,12 +88,31 @@ impl Root {
                 prompt.text.clear();
                 self.preview_search(window, cx);
             }
-            KeyCode::Char(character) => {
+            KeyCode::Char(character)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 prompt.text.push(character);
                 self.preview_search(window, cx);
             }
             _ => {}
         }
+    }
+
+    pub fn open_command(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.prompt = Some(Prompt::new(PromptKind::Command, text.into()));
+        cx.notify();
+    }
+
+    pub fn open_search(&mut self, to: Direction, cx: &mut Context<Self>) {
+        if self.tab().overview.is_some() {
+            self.no_search_here(cx);
+            return;
+        }
+        self.start_search(cx);
+        self.prompt = Some(Prompt::new(PromptKind::Search(to), String::new()));
+        cx.notify();
     }
 
     fn cancel_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {

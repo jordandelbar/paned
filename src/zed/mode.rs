@@ -1,5 +1,37 @@
 use editor::Editor;
-use gpui::{App, Window};
+use gpui::{App, Global, Window};
+
+/// Which keys Zed's settings ask for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Keys {
+    Plain,
+    Vim,
+    Helix,
+}
+
+impl Global for Keys {}
+
+impl Keys {
+    /// What to press for something that is `space m`, `:q` or enter in vim mode.
+    pub fn name(key: &str, cx: &App) -> String {
+        if *cx.global::<Self>() != Self::Plain {
+            return key.into();
+        }
+        match key {
+            ":w" => "ctrl-s".into(),
+            ":q" => "ctrl-q".into(),
+            "enter" => "alt-enter".into(),
+            // herdr has its own use for alt-k, alt-d and alt-/.
+            "space k" => "alt-i".into(),
+            "space d" => "f8".into(),
+            "space /" => "alt-p".into(),
+            _ => match key.strip_prefix("space ") {
+                Some(letter) => format!("alt-{letter}"),
+                None => key.replacen(':', "ctrl-g ", 1),
+            },
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -32,6 +64,10 @@ impl Mode {
         }
     }
 
+    pub fn is_typing(self) -> bool {
+        matches!(self, Self::Insert | Self::Off)
+    }
+
     pub fn is_normal(self) -> bool {
         matches!(self, Self::Normal | Self::HelixNormal)
     }
@@ -54,7 +90,7 @@ impl Mode {
             Self::Operator => "OPERATOR",
             Self::Waiting => "WAITING",
             Self::Literal => "LITERAL",
-            Self::Off => "NO VIM",
+            Self::Off => "",
         }
     }
 }

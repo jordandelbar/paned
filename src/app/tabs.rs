@@ -11,6 +11,7 @@ use crate::{
     features::{follow::News, navigation::path_of, overview::Overview},
     picker::{Kind, Match, Picker, Target},
     render,
+    zed::mode::Keys,
 };
 
 pub fn dirty_mark(buffer: &Buffer) -> &'static str {
@@ -321,7 +322,7 @@ impl Root {
 
     pub fn close_buffer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab().is_dirty(cx) {
-            self.notice = "unsaved changes (:bc! discards them)".into();
+            self.notice = format!("unsaved changes ({} discards them)", Keys::name(":bc!", cx));
         } else {
             self.discard_buffer(window, cx);
         }

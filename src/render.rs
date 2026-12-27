@@ -79,7 +79,7 @@ fn draw_editor(
     }
     let empty = root.tab().is_blank(cx) && view.snapshot.buffer_snapshot().is_empty();
     let drawn = if empty && view.mode != Mode::Insert && !root.session.is_restoring() {
-        welcome::draw_welcome(canvas, &root.search_root)?;
+        welcome::draw_welcome(canvas, &root.search_root, cx)?;
         Drawn::default()
     } else {
         rows::draw_rows(canvas, &view, &marks, &problems, cx)?

@@ -13,7 +13,7 @@
 [39m                           [38;2;36;37;41mFollow an agent's changes              [38;2;92;120;226mspace F                           
 [39m                                                                                                    
                            [38;2;88;88;90mIN A FILE ────────────────────────────────────                           
-[39m                           [38;2;36;37;41mGo to a symbol, in the project[38;2;92;120;226mspace s, space S                           
+[39m                           [38;2;36;37;41mSymbols here, in the project  [38;2;92;120;226mspace s, space S                           
 [39m                           [38;2;36;37;41mDocs, or the full error       [38;2;92;120;226mspace k, space d                           
 [39m                           [38;2;36;37;41mComment for the agent, send   [38;2;92;120;226mspace m, space M                           
 [39m                           [38;2;36;37;41mSave, quit                              [38;2;92;120;226m:w, :q                           

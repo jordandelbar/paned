@@ -168,7 +168,8 @@ vim)
 welcome)
   git init -q "$project"; commit_all "$project"
   start "$helix"; shot welcome 'Find a file'
-  columns=44 rows=12; start "$helix"; shot welcome-narrow 'Find a file';;
+  columns=44 rows=12; start "$helix"; shot welcome-narrow 'Find a file'
+  columns=80 rows=24; start "{ $plain_settings }"; shot welcome-plain 'Find a file';;
 follow)
   git init -q "$project"; commit_all "$project"
   start "$helix" a.txt; expect 'a.txt | 1:1' 'opens'; sleep 1

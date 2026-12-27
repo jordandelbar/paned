@@ -21,6 +21,7 @@ use crate::{
     },
     picker::{Kind, Match, Picker, Target},
     render::popup::{self, Look},
+    zed::mode::Keys,
 };
 
 /// Longer selections are only named, as the agent can read the file.
@@ -240,7 +241,7 @@ impl Root {
         }
         self.notice = match self.comments.len() {
             0 => "no comments left".into(),
-            count => format!("{} to send (space M)", counted(count)),
+            count => format!("{} to send ({})", counted(count), Keys::name("space M", cx)),
         };
     }
 
@@ -295,7 +296,10 @@ impl Root {
     pub fn send_comments(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         if self.comments.is_empty() {
-            self.notice = "no comments to send (space m writes one)".into();
+            self.notice = format!(
+                "no comments to send ({} writes one)",
+                Keys::name("space m", cx)
+            );
             return;
         }
         let Ok(own) = std::env::var("HC_TERMINAL_ID") else {

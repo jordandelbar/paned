@@ -13,7 +13,7 @@ cat >"$XDG_CONFIG_HOME/zed/themes/t.json" <<'T'
 T
 cat >"$XDG_CONFIG_HOME/zed/settings.json" <<'T'
 { // comments and trailing commas are allowed
-  "theme": { "mode": "system", "light": "One Light", "dark": "Smoke", }, }
+  "vim_mode": true, "theme": { "mode": "system", "light": "One Light", "dark": "Smoke", }, }
 T
 echo 'fn target() {}' >"$work/src/deep/needle_file.rs"
 git -C "$work" init -q

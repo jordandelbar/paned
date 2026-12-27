@@ -83,7 +83,7 @@ impl Root {
         self.explain = false;
         self.popup = Default::default();
         self.changes.stop_review();
-        self.stop_follow();
+        self.stop_follow(cx);
         cx.notify();
     }
 

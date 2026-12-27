@@ -5,7 +5,7 @@ use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
 
 use super::{Root, tabs::Tab};
-use crate::features::substitute;
+use crate::{features::substitute, zed::mode::Keys};
 
 #[derive(Default)]
 pub struct Save {
@@ -15,12 +15,13 @@ pub struct Save {
 }
 
 impl Root {
-    fn quit(&mut self, cx: &mut Context<Self>) {
+    pub fn quit(&mut self, cx: &mut Context<Self>) {
         match self.tabs.iter().find(|tab| tab.is_dirty(cx)) {
             Some(tab) => {
                 self.notice = format!(
-                    "unsaved changes in {} (:q! discards them)",
-                    tab.name(&self.search_root)
+                    "unsaved changes in {} ({} discards them)",
+                    tab.name(&self.search_root),
+                    Keys::name(":q!", cx)
                 );
                 cx.notify();
             }
@@ -78,14 +79,20 @@ impl Root {
         let unnamed = |tab: &Tab| tab.path.is_none() && tab.is_dirty(cx);
         let left_out = how.all && self.tabs.iter().any(unnamed);
         if tabs.iter().any(|tab| tab.path.is_none()) || tabs.is_empty() && left_out {
-            self.notice = "no file to save to (space f opens one)".into();
+            self.notice = format!(
+                "no file to save to ({} opens one)",
+                Keys::name("space f", cx)
+            );
             return;
         }
         if !how.force
             && let Some(tab) = tabs.iter().find(|tab| tab.buffer.read(cx).has_conflict())
         {
             let name = tab.name(&self.search_root);
-            self.notice = format!("{name} changed on disk (:w! overwrites)");
+            self.notice = format!(
+                "{name} changed on disk ({} overwrites)",
+                Keys::name(":w!", cx)
+            );
             return;
         }
         let project = self.project.clone();
@@ -136,7 +143,10 @@ impl Root {
         cx.notify();
         if let Some(substitute) = substitute::parse(command) {
             if self.tab().overview.is_some() {
-                self.notice = "nothing can be replaced here (enter opens the file)".into();
+                self.notice = format!(
+                    "nothing can be replaced here ({} opens the file)",
+                    Keys::name("enter", cx)
+                );
                 return;
             }
             if let Err(error) = substitute.and_then(|command| self.substitute(command, cx)) {

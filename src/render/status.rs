@@ -7,7 +7,10 @@ use super::{
     canvas::{Canvas, Cell, fit},
     view::{Problems, View},
 };
-use crate::app::{Root, tabs::dirty_mark};
+use crate::{
+    app::{Root, tabs::dirty_mark},
+    zed::mode::Mode,
+};
 
 pub fn draw_status_line(
     canvas: &mut Canvas,
@@ -64,16 +67,17 @@ fn message(
     cx: &mut Context<Root>,
 ) -> String {
     let mode = match root.follow {
-        Some(_) => "FOLLOWING",
-        None => view.mode.label(),
+        Some(_) => " FOLLOWING |".into(),
+        None if view.mode == Mode::Off => String::new(),
+        None => format!(" {} |", view.mode.label()),
     };
     if !root.notice.is_empty() {
-        return format!(" {mode} | {}", root.notice);
+        return format!("{mode} {}", root.notice);
     }
     if let Some((_, problem)) = &problems.on_line
         && !showed_problem
     {
-        return format!(" {mode} | {problem}");
+        return format!("{mode} {problem}");
     }
     let tab = root.tab();
     let shown = tab
@@ -89,7 +93,7 @@ fn message(
         None => (tab.name(&root.search_root), tab.dirty_mark(cx)),
     };
     let (row, column) = (view.position.row + 1, view.position.column + 1);
-    let mut line = format!(" {mode} | {name}{dirty} | {row}:{column}");
+    let mut line = format!("{mode} {name}{dirty} | {row}:{column}");
     for part in [root.match_count(cx), server_progress(root, cx)] {
         line.extend(part.map(|part| format!(" | {part}")));
     }

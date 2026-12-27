@@ -2,11 +2,8 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use editor::Direction;
 use gpui::{Context, Keystroke, Modifiers, Window};
 
-use super::{
-    Root,
-    prompt::{Prompt, PromptKind},
-};
-use crate::zed::mode::Mode;
+use super::Root;
+use crate::zed::mode::{Keys, Mode};
 
 impl Root {
     pub fn handle_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -29,7 +26,18 @@ impl Root {
         if self.prompt.is_none() && self.picker.is_none() && self.scroll_key(key, cx) {
             return;
         }
+        // Without modes, the key that stops following would end up in the text.
+        let text = matches!(
+            key.code,
+            KeyCode::Char(_) | KeyCode::Enter | KeyCode::Backspace
+        ) && !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let only_stops = text && self.follow.is_some() && *cx.global::<Keys>() == Keys::Plain;
         self.interrupt(cx);
+        if only_stops {
+            return;
+        }
         if self.picker.is_some() {
             self.picker_key(key, window, cx);
         } else if self.prompt.is_some() {
@@ -75,27 +83,15 @@ impl Root {
         let overview = self.tab().overview.is_some();
         match key.code {
             KeyCode::Enter if command && overview => self.open_from_overview(window, cx),
-            KeyCode::Char('/' | '?' | '*' | '#') if command && overview => {
-                self.notice = "search works inside a file (enter opens it)".into();
+            KeyCode::Char('*' | '#') if command && overview => self.no_search_here(cx),
+            KeyCode::Char(':') if command => self.open_command("", cx),
+            KeyCode::Char('/') if command => self.open_search(Direction::Next, cx),
+            KeyCode::Char('?') if command => self.open_search(Direction::Prev, cx),
+            KeyCode::Char('n') if command && self.search.is_set() => {
+                self.repeat_search(Direction::Next, window, cx);
             }
-            KeyCode::Char('n' | 'N') if command && overview && self.search.is_set() => {
-                self.notice = "search works inside a file (enter opens it)".into();
-            }
-            KeyCode::Char(':') if command => {
-                self.prompt = Some(Prompt::new(PromptKind::Command, String::new()));
-            }
-            KeyCode::Char(typed @ ('/' | '?')) if command => {
-                self.start_search(cx);
-                let to = if typed == '/' {
-                    Direction::Next
-                } else {
-                    Direction::Prev
-                };
-                self.prompt = Some(Prompt::new(PromptKind::Search(to), String::new()));
-            }
-            KeyCode::Char('n') if command && self.search.is_set() => self.find_next(window, cx),
             KeyCode::Char('N') if command && self.search.is_set() => {
-                self.find_previous(window, cx);
+                self.repeat_search(Direction::Prev, window, cx);
             }
             KeyCode::Char('*') if first && mode == Mode::HelixNormal => self.search_selection(cx),
             KeyCode::Char('*') if first && normal => {
@@ -104,7 +100,7 @@ impl Root {
             KeyCode::Char('#') if first && mode == Mode::Normal => {
                 self.search_word(Direction::Prev, window, cx);
             }
-            KeyCode::Esc if normal => {
+            KeyCode::Esc if normal || mode == Mode::Off => {
                 self.search.hide();
                 self.tabs.current_mut().news.clear();
                 self.close_change(cx);
@@ -125,7 +121,7 @@ impl Root {
             self.preview_search(window, cx);
         } else {
             self.tab().editor.clone().update(cx, |editor, cx| {
-                if Mode::of(editor, window, cx) == Mode::Insert {
+                if Mode::of(editor, window, cx).is_typing() {
                     editor.insert(&text.replace("\r\n", "\n").replace('\r', "\n"), window, cx);
                 }
             });

@@ -4,10 +4,13 @@ use gpui::{Context, Task};
 use project::ProjectTransaction;
 
 use super::navigation::path_of;
-use crate::app::{
-    Root,
-    prompt::{Prompt, PromptKind},
-    tabs::Tab,
+use crate::{
+    app::{
+        Root,
+        prompt::{Prompt, PromptKind},
+        tabs::Tab,
+    },
+    zed::mode::Keys,
 };
 
 impl Root {
@@ -67,7 +70,10 @@ impl Root {
                     this.notice = match changed {
                         0 => "no changes".into(),
                         1 => "changed 1 file".into(),
-                        _ => format!("changed {changed} files (:wa saves them all)"),
+                        _ => {
+                            let save = Keys::name(":wa", cx);
+                            format!("changed {changed} files ({save} saves them all)")
+                        }
                     };
                 }
                 Err(error) => this.notice = format!("{error:#}"),

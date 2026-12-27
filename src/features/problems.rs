@@ -14,6 +14,7 @@ use theme::ActiveTheme as _;
 use crate::{
     app::Root,
     render::popup::{self, Line, Look, with_code, wrap},
+    zed::mode::Keys,
 };
 
 impl Root {
@@ -41,7 +42,10 @@ impl Root {
             Direction::Prev => lines.rfind(|point| point.row < row).or(points.last()),
         };
         let Some(point) = next.copied() else {
-            self.notice = "no errors or warnings in this file (space e lists the project's)".into();
+            self.notice = format!(
+                "no errors or warnings in this file ({} lists the project's)",
+                Keys::name("space e", cx)
+            );
             return;
         };
         self.explain = true;

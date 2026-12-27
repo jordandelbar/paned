@@ -45,7 +45,7 @@ use zed::clipboard;
 
 const USAGE: &str = "usage: paned [file | directory]
 
-  Settings, theme, key bindings and vim or helix mode come from Zed's own config, also when it
+  Settings, theme, key bindings and vim, helix or no such mode come from Zed's own config, also when it
   changes while paned runs, but the keys below stay as they are. Pause after space, g, ] or [ to
   see what can come next.
 
@@ -82,7 +82,20 @@ const USAGE: &str = "usage: paned [file | directory]
   show or hide the change at the cursor     g o          d o
   next / previous change, shown in full     ] g / [ g    ] c / [ c
   stage or unstage it (saves the file)      g O          d O
-  put the original text back                g R          d p";
+  put the original text back                g R          d p
+
+  Without vim_mode or helix_mode in Zed's settings, typing is just typing. What is space and a
+  letter above is then alt and that letter (alt-m to comment, alt-M to send), except for these:
+
+  alt-i, f8, alt-p            docs, the next error in full, search the project
+  alt-r, alt-a, f12           rename, code actions, definition (ctrl-o goes back)
+  ctrl-s, ctrl-w, ctrl-q      save, close the file, quit
+  ctrl-f, f3, f4              search in the file, next, previous
+  ctrl-h                      replace, as old/new/g
+  ctrl-g                      a line number, or any command from above such as q! or wa
+  alt-., alt-,                next and previous change
+  alt-y, alt-Y                stage or unstage it (saves the file)
+  alt-enter                   open the file from the page with all changes";
 
 struct TerminalGuard;
 

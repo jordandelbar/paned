@@ -13,7 +13,7 @@ use crate::{
         prompt::{Prompt, PromptKind},
     },
     picker::{Kind, Picker},
-    zed::mode::Mode,
+    zed::mode::{Keys, Mode},
 };
 
 /// Project search stops here; the picker's own filter narrows the rest.
@@ -226,14 +226,27 @@ impl Root {
         }
     }
 
-    pub fn find_previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(query) = &self.search.query {
-            let to = match query.to {
-                Direction::Next => Direction::Prev,
-                Direction::Prev => Direction::Next,
-            };
-            self.find(to, window, cx);
+    /// Goes the same way as the search for `Next`, which for `?` is up.
+    pub fn repeat_search(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().overview.is_some() {
+            self.no_search_here(cx);
+            return;
         }
+        let Some(query) = &self.search.query else {
+            return;
+        };
+        let to = if query.to == to {
+            Direction::Next
+        } else {
+            Direction::Prev
+        };
+        self.find(to, window, cx);
+    }
+
+    pub fn no_search_here(&mut self, cx: &mut Context<Self>) {
+        let enter = Keys::name("enter", cx);
+        self.notice = format!("search works inside a file ({enter} opens it)");
+        cx.notify();
     }
 
     fn find(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
@@ -286,7 +299,7 @@ impl Root {
             } else {
                 after(start)..found.start
             }
-        } else if mode.is_helix() {
+        } else if mode.is_helix() || mode == Mode::Off {
             found
         } else {
             found.start..found.start

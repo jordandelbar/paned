@@ -5,7 +5,7 @@ use gpui::{App, Context, Entity, Task, Window};
 use language::{Buffer, ToOffset as _, ToPoint as _};
 use project::{PathChange, UpdatedEntriesSet, WorktreeId};
 
-use crate::app::Root;
+use crate::{app::Root, zed::mode::Keys};
 
 /// Changes are collected for this long, so that quick edits do not make the screen flicker.
 const DELAY: Duration = Duration::from_millis(400);
@@ -68,9 +68,9 @@ impl Root {
         cx.notify();
     }
 
-    pub fn stop_follow(&mut self) {
+    pub fn stop_follow(&mut self, cx: &App) {
         if self.follow.take().is_some() {
-            self.notice = "stopped following (space F resumes)".into();
+            self.notice = format!("stopped following ({} resumes)", Keys::name("space F", cx));
         }
     }
 
@@ -152,8 +152,9 @@ impl Root {
         cx.notify();
         if changed.len() > BURST {
             self.notice = format!(
-                "{} files changed at once (space g lists them)",
-                changed.len()
+                "{} files changed at once ({} lists them)",
+                changed.len(),
+                Keys::name("space g", cx)
             );
             return;
         }

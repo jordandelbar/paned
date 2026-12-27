@@ -43,7 +43,7 @@ pub fn init(cx: &mut App) -> Result<String> {
             Some(format!("Zed settings ignored: {error:#}")),
         ),
     };
-    let (helix, notice) = config::apply(settings, CELL_HEIGHT, cx);
+    let (mode, notice) = config::apply(settings, CELL_HEIGHT, cx);
     let mut notice = unread.unwrap_or(notice);
     problems::init(cx);
     editor::init(cx);
@@ -52,7 +52,7 @@ pub fn init(cx: &mut App) -> Result<String> {
         notice = format!("Zed keymap ignored: {error:#}");
         Vec::new()
     });
-    keys::bind(helix, keymap, cx)?;
+    keys::bind(mode, keymap, cx)?;
     Ok(notice)
 }
 
@@ -89,8 +89,8 @@ impl Root {
     fn apply_config(&mut self, cx: &mut Context<Self>) -> Result<String> {
         let settings = config::settings().context("settings.json")?;
         let keymap = config::keymap(cx).context("keymap.json")?;
-        let (helix, notice) = config::apply(settings, CELL_HEIGHT, cx);
-        keys::bind(helix, keymap, cx)?;
+        let (mode, notice) = config::apply(settings, CELL_HEIGHT, cx);
+        keys::bind(mode, keymap, cx)?;
         let languages = self.project.read(cx).languages().clone();
         languages.set_theme(cx.theme().clone());
         Ok(notice)
