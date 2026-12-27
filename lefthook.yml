@@ -1,0 +1,36 @@
+commit-msg:
+  commands:
+    commitlint:
+      run: commitlint --edit {1}
+
+pre-push:
+  commands:
+    fmt:
+      run: cargo fmt --all --check
+    clippy:
+      run: >-
+        cargo clippy --all-targets --locked --
+        -D warnings
+        -W clippy::dbg_macro
+        -W clippy::todo
+        -W clippy::unimplemented
+        -W clippy::undocumented_unsafe_blocks
+    nixfmt:
+      glob: "*.nix"
+      run: nixfmt --check {all_files}
+    nix-check:
+      run: nix flake check --no-build --all-systems --no-update-lock-file
+    actionlint:
+      run: actionlint
+    gitleaks:
+      run: gitleaks git --redact --no-banner
+    trailing-whitespace:
+      file_types: text
+      exclude: ["screens/*.ansi"]
+      run: trailing-whitespace-fixer {all_files}
+    end-of-file:
+      file_types: text
+      exclude: ["screens/*.ansi"]
+      run: end-of-file-fixer {all_files}
+    large-files:
+      run: check-added-large-files --enforce-all --maxkb=1024 {all_files}
