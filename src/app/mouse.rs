@@ -94,7 +94,7 @@ impl Root {
                         self.tabs.activate(index);
                         self.focus_active(window, cx);
                     }
-                } else if event.row < bar_rows + rows {
+                } else if event.row < bar_rows + rows && !self.on_heading(event.row, cx) {
                     self.mouse.selecting = true;
                     self.send(event, clicks, window, cx);
                 }
@@ -108,6 +108,16 @@ impl Root {
             }
             _ => {}
         }
+    }
+
+    /// Zed's own headings have buttons there, which are not drawn here.
+    fn on_heading(&self, row: u16, cx: &mut Context<Self>) -> bool {
+        let row = u32::from(row - self.bar_rows());
+        self.tab().editor.clone().update(cx, |editor, cx| {
+            let top = editor.scroll_position(cx).y.max(0.) as u32;
+            let snapshot = editor.display_snapshot(cx);
+            snapshot.is_block_line(DisplayRow(top + row))
+        })
     }
 
     fn scroll(&mut self, (x, y): (f64, f64), window: &mut Window, cx: &mut Context<Self>) {

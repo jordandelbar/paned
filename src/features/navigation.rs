@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Task, Window};
-use language::{Buffer, Point, ToPoint as _};
+use language::{Bias, Buffer, Point, ToPoint as _};
 use project::{Location, LocationLink};
 
 use crate::{
@@ -135,7 +135,10 @@ impl Root {
         if self.tab().is_blank(cx) {
             return;
         }
-        let (buffer, point) = self.cursor(cx);
+        // The page with all changes keeps its own cursor, so its tab is all there is to remember.
+        let buffer = self.tab().buffer.clone();
+        let point = self.tab().cursor(cx);
+        let point = buffer.read(cx).clip_point(point, Bias::Left);
         let anchor = buffer.read(cx).anchor_before(point);
         self.jumps.push((buffer, anchor));
     }

@@ -175,6 +175,7 @@ fn describe(action: &str) -> String {
         "pane::DeploySearch" => "search the project".into(),
         "paned::PickBuffer" => "switch file".into(),
         "paned::PickChange" => "changed files".into(),
+        "paned::ShowOverview" => "all changes on one page".into(),
         "paned::PickProblem" => "errors and warnings".into(),
         "paned::PickSymbol" => "symbols in the file".into(),
         "paned::PickProjectSymbol" => "symbols in the project".into(),

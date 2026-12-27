@@ -4,7 +4,7 @@ use editor::{
     actions::{
         ConfirmCodeAction, FindAllReferences, GoToDeclaration, GoToDefinition, GoToDiagnostic,
         GoToHunk, GoToImplementation, GoToPreviousDiagnostic, GoToPreviousHunk, GoToTypeDefinition,
-        Rename, ToggleAllDiffHunks, ToggleSelectedDiffHunks,
+        OpenExcerpts, Rename, ToggleAllDiffHunks, ToggleSelectedDiffHunks,
     },
 };
 use gpui::{
@@ -28,6 +28,7 @@ gpui::actions!(
     [
         PickBuffer,
         PickChange,
+        ShowOverview,
         PickProblem,
         PickSymbol,
         PickProjectSymbol,
@@ -127,6 +128,11 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &Comment, _, cx| this.start_comment(cx)))
             .on_action(cx.listener(|this, _: &SendComments, _, cx| this.send_comments(cx)))
             .on_action(cx.listener(|this, _: &PickChange, _, cx| this.pick_change(cx)))
+            .on_action(cx.listener(|this, _: &ShowOverview, _, cx| this.show_overview(cx)))
+            .capture_action(cx.listener(|this, _: &OpenExcerpts, window, cx| {
+                cx.stop_propagation();
+                this.open_from_overview(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &PickBuffer, _, cx| this.pick_buffer(cx)))
             .on_action(cx.listener(|this, _: &workspace::GoBack, window, cx| {
                 this.go_back(window, cx);
@@ -174,6 +180,7 @@ pub fn bind(helix: bool, user: Vec<KeyBinding>, cx: &mut App) -> Result<()> {
         KeyBinding::new("space shift-m", SendComments, Some(selecting)),
         KeyBinding::new("space b", PickBuffer, Some(normal)),
         KeyBinding::new("space g", PickChange, Some(normal)),
+        KeyBinding::new("space shift-g", ShowOverview, Some(normal)),
         KeyBinding::new("space d", ShowProblem, Some(normal)),
         KeyBinding::new("space f", ToggleFileFinder::default(), Some(normal)),
         KeyBinding::new("space /", DeploySearch::default(), Some(normal)),

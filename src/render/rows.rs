@@ -1,4 +1,4 @@
-use std::{io, ops::Range};
+use std::{collections::HashMap, io, ops::Range};
 
 use buffer_diff::{DiffHunkStatus, DiffHunkStatusKind};
 use crossterm::{
@@ -7,10 +7,10 @@ use crossterm::{
 };
 use editor::{
     DisplayPoint, Editor,
-    display_map::{DisplayRow, DisplaySnapshot, ToDisplayPoint},
+    display_map::{Block, DisplayRow, DisplaySnapshot, ToDisplayPoint},
 };
-use gpui::{Context, FontStyle, FontWeight, HighlightStyle, Hsla, Window, point};
-use language::{LanguageAwareStyling, Point};
+use gpui::{App, Context, FontStyle, FontWeight, HighlightStyle, Hsla, Window, point};
+use language::{BufferId, LanguageAwareStyling, Point};
 use multi_buffer::{MultiBufferRow, RowInfo};
 use settings::IndentGuideColoring;
 use theme::{ActiveTheme as _, StatusColors};
@@ -20,7 +20,10 @@ use super::{
     canvas::{Canvas, Cell, color, fit, printable},
     view::{Problems, View},
 };
-use crate::{app::Root, features::problems};
+use crate::{
+    app::Root,
+    features::{comments::ShownComment, problems},
+};
 
 /// Below this many free cells, a diagnostic is not worth starting after the text.
 const MIN_DIAGNOSTIC_WIDTH: usize = 24;
@@ -33,7 +36,7 @@ pub struct Marks {
     guides: Vec<IndentGuide>,
     found: Vec<Range<DisplayPoint>>,
     fresh: Vec<Range<DisplayPoint>>,
-    pub comments: Vec<(Range<u32>, String)>,
+    pub comments: Vec<ShownComment>,
     symbol: Option<Range<u32>>,
 }
 
@@ -82,6 +85,7 @@ pub fn draw_rows(
     view: &View,
     marks: &Marks,
     problems: &Problems,
+    cx: &App,
 ) -> io::Result<Drawn> {
     let styling = LanguageAwareStyling {
         tree_sitter: true,
@@ -97,6 +101,7 @@ pub fn draw_rows(
             characters.map(move |character| (character, highlight))
         });
     let mut infos = view.snapshot.row_infos(rows.start).peekable();
+    let mut headings = headings(view, cx);
     let mut drawn = Drawn {
         cut_comments: vec![true; marks.comments.len()],
         ..Drawn::default()
@@ -111,6 +116,13 @@ pub fn draw_rows(
         }
         let info = infos.next().unwrap_or_default();
         let next = infos.peek();
+        if let Some(heading) = headings.remove(&row) {
+            characters
+                .by_ref()
+                .find(|(character, _)| *character == '\n');
+            heading.draw(canvas)?;
+            continue;
+        }
         let wraps = next.is_some_and(|next| next.wrapped_buffer_row.is_some());
         RowPainter {
             row: Row::new(row, screen_row, info, wraps, marks, canvas),
@@ -124,6 +136,63 @@ pub fn draw_rows(
         .draw(&mut characters)?;
     }
     Ok(drawn)
+}
+
+enum Heading {
+    Space,
+    File(String),
+    Gap,
+}
+
+impl Heading {
+    fn draw(&self, canvas: &mut Canvas) -> io::Result<()> {
+        let columns = canvas.columns;
+        let (color, text) = match self {
+            Self::Space => return canvas.blank(columns),
+            Self::File(path) => (canvas.colors.text, format!(" {path} ")),
+            Self::Gap => (canvas.colors.text_muted, "   ⋯".into()),
+        };
+        let text = fit(&text, columns);
+        if matches!(self, Self::File(_)) {
+            queue!(canvas.out, SetAttribute(Attribute::Bold))?;
+        }
+        canvas.print(color, &text)?;
+        let left = columns - text.width();
+        if matches!(self, Self::File(_)) {
+            canvas.restyle(canvas.colors.editor_background)?;
+            canvas.print(canvas.colors.border, &"─".repeat(left))
+        } else {
+            canvas.blank(left)
+        }
+    }
+}
+
+fn headings(view: &View, cx: &App) -> HashMap<u32, Heading> {
+    let page = view.snapshot.buffer_snapshot();
+    let rows = DisplayRow(view.rows.start)..DisplayRow(view.rows.end);
+    let mut headings = HashMap::new();
+    for (DisplayRow(row), block) in view.snapshot.blocks_in_range(rows) {
+        match block {
+            Block::BufferHeader { excerpt, height }
+            | Block::FoldedBuffer {
+                first_excerpt: excerpt,
+                height,
+            } => {
+                let file = excerpt.buffer(page).file();
+                let path = file.map_or_else(String::new, |file| {
+                    file.path().display(file.path_style(cx)).into_owned()
+                });
+                let last = row + height - 1;
+                headings.extend((row..last).map(|row| (row, Heading::Space)));
+                headings.insert(last, Heading::File(path));
+            }
+            Block::ExcerptBoundary { height, .. } => {
+                headings.extend((row..row + height).map(|row| (row, Heading::Gap)));
+            }
+            Block::Custom(_) | Block::Spacer { .. } => {}
+        }
+    }
+    headings
 }
 
 struct Row {
@@ -196,7 +265,14 @@ impl RowPainter<'_> {
     ) -> io::Result<()> {
         let has_cursor = self.view.cursor().map(|cursor| cursor.row()) == Some(self.row.index);
         self.drawn.on_deleted |= self.row.deleted && has_cursor;
-        if self.row.ends_line == Some(self.view.position.row) {
+        // On a page with several files, others can have a line with the same number.
+        if self.row.ends_line == Some(self.view.position.row)
+            && self.drawn.line_end.is_none()
+            && self
+                .view
+                .cursor()
+                .is_none_or(|cursor| cursor.row() <= self.row.index)
+        {
             self.drawn.line_end = Some(self.row.on_screen);
         }
         self.gutter()?;
@@ -364,11 +440,21 @@ impl RowPainter<'_> {
         Ok(())
     }
 
+    fn file(&self) -> Option<BufferId> {
+        // The later rows of a wrapped line do not say which file they are from.
+        self.row.info.buffer_id.or_else(|| {
+            let start = DisplayPoint::new(self.row.index, 0).to_point(&self.view.snapshot);
+            let page = self.view.snapshot.buffer_snapshot();
+            page.row_infos(MultiBufferRow(start.row)).next()?.buffer_id
+        })
+    }
+
     fn comments(&self) -> impl Iterator<Item = (usize, &'_ str)> + use<'_> {
+        let ends = self.row.ends_line.map(|line| (self.file(), line + 1));
         let comments = self.marks.comments.iter().enumerate();
         comments
-            .filter(|(_, (rows, _))| self.row.ends_line.is_some_and(|line| line + 1 == rows.end))
-            .map(|(index, (_, comment))| (index, comment.as_str()))
+            .filter(move |(_, comment)| ends == Some((Some(comment.file), comment.rows.end)))
+            .map(|(index, comment)| (index, comment.text.as_str()))
     }
 
     fn line_comments(&mut self) -> io::Result<()> {

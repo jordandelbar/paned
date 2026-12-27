@@ -10,7 +10,8 @@ It has Zed's vim and helix modes, and reads your Zed settings, theme, keymap and
 
 - `space F` follows what the agent changes on disk.
 - `space g` lists the changed files, and `] g` goes through the changes (`] c` in vim mode).
-- `space m` comments on the selected lines, and `space M` sends the comments to the agent.
+- `space G` shows all the changes on one page, whatever file they are in. You can edit them there, and `:w` saves every file you touched on it. `g space` (or enter) opens the file on that line.
+- `space m` comments on the selected lines, also on that page and on removed lines, and `space M` sends the comments to the agent.
 
 `paned --help` has all the other keys.
 

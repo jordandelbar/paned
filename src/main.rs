@@ -9,6 +9,7 @@ mod features {
     pub mod follow;
     pub mod hints;
     pub mod navigation;
+    pub mod overview;
     pub mod problems;
     pub mod search;
     pub mod session;
@@ -73,6 +74,7 @@ const USAGE: &str = "usage: paned [file | directory]
 
   Changes since the last commit             helix        vim
   list the changed files                    space g      space g
+  all changes on one page, g space opens    space G      space G
   follow changes on disk, any key stops     space F      space F
   clear the highlight on followed text,
   or hide the change shown by ] g           esc          esc

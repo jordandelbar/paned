@@ -7,7 +7,7 @@ use super::{
     canvas::{Canvas, Cell, fit},
     view::{Problems, View},
 };
-use crate::app::Root;
+use crate::app::{Root, tabs::dirty_mark};
 
 pub fn draw_status_line(
     canvas: &mut Canvas,
@@ -75,8 +75,19 @@ fn message(
     {
         return format!(" {mode} | {problem}");
     }
-    let name = root.tab().name(&root.search_root);
-    let dirty = root.tab().dirty_mark(cx);
+    let tab = root.tab();
+    let shown = tab
+        .overview
+        .as_ref()
+        .and_then(|_| tab.file_under_cursor(cx));
+    let (name, dirty) = match shown {
+        Some((buffer, path)) => {
+            let path = path.strip_prefix(&root.search_root).unwrap_or(&path);
+            let name = format!("{} | {}", tab.name(&root.search_root), path.display());
+            (name, dirty_mark(buffer.read(cx)))
+        }
+        None => (tab.name(&root.search_root), tab.dirty_mark(cx)),
+    };
     let (row, column) = (view.position.row + 1, view.position.column + 1);
     let mut line = format!(" {mode} | {name}{dirty} | {row}:{column}");
     for part in [root.match_count(cx), server_progress(root, cx)] {

@@ -77,12 +77,12 @@ fn draw_editor(
         let labels = root.tabs.labels(&root.search_root, cx);
         draw_buffer_line(canvas, &labels, root.tabs.active())?;
     }
-    let empty = root.tab().path.is_none() && view.snapshot.buffer_snapshot().is_empty();
+    let empty = root.tab().is_blank(cx) && view.snapshot.buffer_snapshot().is_empty();
     let drawn = if empty && view.mode != Mode::Insert && !root.session.is_restoring() {
         welcome::draw_welcome(canvas, &root.search_root)?;
         Drawn::default()
     } else {
-        rows::draw_rows(canvas, &view, &marks, &problems)?
+        rows::draw_rows(canvas, &view, &marks, &problems, cx)?
     };
     let shown = drawn.showed_problem;
     let prompt = status::draw_status_line(canvas, root, &view, &problems, shown, cx)?;
@@ -122,21 +122,8 @@ pub fn buffer_head(editor: &Editor, cx: &App) -> language::Point {
 }
 
 pub fn gutter(snapshot: &DisplaySnapshot) -> usize {
-    let lines = snapshot.buffer_snapshot().max_point().row + 1;
+    let lines = snapshot.buffer_snapshot().widest_line_number();
     lines.to_string().len().max(3) + 3
-}
-
-pub fn buffer_selection(editor: &Editor, cx: &App) -> (language::Point, language::Point) {
-    let snapshot = editor.buffer().read(cx).snapshot(cx);
-    let newest = editor.selections.newest_anchor();
-    let point = |anchor| {
-        let (anchor, buffer) = snapshot.anchor_to_buffer_anchor(anchor)?;
-        Some(language::ToPoint::to_point(&anchor, buffer))
-    };
-    (
-        point(newest.start).unwrap_or_default(),
-        point(newest.end).unwrap_or_default(),
-    )
 }
 
 fn draw_buffer_line(canvas: &mut Canvas, labels: &[String], active: usize) -> io::Result<()> {

@@ -68,12 +68,10 @@ impl Root {
             .tabs
             .iter()
             .enumerate()
-            .filter(|(index, tab)| {
-                if how.all {
-                    tab.path.is_some() && tab.is_dirty(cx)
-                } else {
-                    *index == self.tabs.active()
-                }
+            .filter(|(index, tab)| match &self.tab().overview {
+                _ if how.all => tab.path.is_some() && tab.is_dirty(cx),
+                Some(overview) => tab.is_dirty(cx) && overview.has(&tab.buffer, cx),
+                None => *index == self.tabs.active(),
             })
             .map(|(_, tab)| tab)
             .collect::<Vec<_>>();
@@ -137,6 +135,10 @@ impl Root {
     pub fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if let Some(substitute) = substitute::parse(command) {
+            if self.tab().overview.is_some() {
+                self.notice = "nothing can be replaced here (enter opens the file)".into();
+                return;
+            }
             if let Err(error) = substitute.and_then(|command| self.substitute(command, cx)) {
                 self.notice = format!("{error:#}");
             }

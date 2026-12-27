@@ -6,22 +6,21 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
+use editor::ToPoint as _;
 use futures::future::{Either, select};
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
-use language::{Buffer, Point, ToPoint as _};
+use language::{Buffer, BufferId, Point, ToPoint as _};
+use multi_buffer::MultiBufferRow;
 use serde_json::Value;
 
-use super::{problems, session::SavedComment};
+use super::{navigation::path_of, problems, session::SavedComment};
 use crate::{
     app::{
         Root,
         prompt::{Prompt, PromptKind},
     },
     picker::{Kind, Match, Picker, Target},
-    render::{
-        self,
-        popup::{self, Look},
-    },
+    render::popup::{self, Look},
 };
 
 /// Longer selections are only named, as the agent can read the file.
@@ -33,6 +32,8 @@ pub struct Comment {
     buffer: Entity<Buffer>,
     path: PathBuf,
     range: Range<language::Anchor>,
+    /// The old text, for a comment on lines that are gone. `range` is then where they were.
+    removed: Option<String>,
     text: String,
 }
 
@@ -50,6 +51,10 @@ impl Comment {
         let rows = self.rows(cx);
         let path = self.path.strip_prefix(folder).unwrap_or(&self.path);
         let mut text = format!("{}:{}", path.display(), rows.start + 1);
+        if let Some(removed) = &self.removed {
+            let comment = &self.text;
+            return format!("{text}, removed here:\n```\n{removed}\n```\nComment: {comment}");
+        }
         if rows.len() > 1 {
             text += &format!("-{}", rows.end);
         }
@@ -69,6 +74,12 @@ impl Comment {
         }
         text + "\nComment: " + &self.text
     }
+}
+
+pub struct ShownComment {
+    pub file: BufferId,
+    pub rows: Range<u32>,
+    pub text: String,
 }
 
 fn line_text(buffer: &Buffer, row: u32) -> String {
@@ -135,54 +146,93 @@ fn find_agents(own: &str) -> Result<(Vec<Agent>, bool)> {
 }
 
 impl Root {
-    pub fn commented_rows(&self, cx: &mut Context<Self>) -> Range<u32> {
-        self.tab().editor.clone().update(cx, |editor, cx| {
-            let (start, end) = render::buffer_selection(editor, cx);
-            // Selecting a whole line ends at the start of the next one.
-            let whole_lines = end.column == 0 && end.row > start.row;
-            start.row..end.row + u32::from(!whole_lines)
-        })
+    /// The selected lines, unless they are from different files.
+    pub fn selected_lines(&self, cx: &App) -> Option<(Entity<Buffer>, Range<u32>)> {
+        let editor = self.tab().editor.read(cx);
+        let page = editor.buffer().read(cx);
+        let snapshot = page.snapshot(cx);
+        let Range { start, mut end } = editor.selections.newest_anchor().range();
+        let (first, last) = (start.to_point(&snapshot), end.to_point(&snapshot));
+        // Selecting a whole line ends at the start of the next one, which can be from another file.
+        if last.column == 0 && last.row > first.row {
+            let row = last.row - 1;
+            let column = snapshot.line_len(MultiBufferRow(row));
+            end = snapshot.anchor_before(Point::new(row, column));
+        }
+        let (start, text) = snapshot.anchor_to_buffer_anchor(start)?;
+        let (end, _) = snapshot.anchor_to_buffer_anchor(end)?;
+        if start.buffer_id != end.buffer_id {
+            return None;
+        }
+        let (start, end) = (start.to_point(text).row, end.to_point(text).row);
+        Some((page.buffer(text.remote_id())?, start..end.max(start) + 1))
     }
 
-    fn comment_on(&self, rows: &Range<u32>, cx: &App) -> Option<usize> {
+    /// The selected lines if all of them are old ones.
+    fn removed_lines(&self, cx: &App) -> Option<String> {
+        let editor = self.tab().editor.read(cx);
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let selected = editor.selections.newest_anchor().range();
+        let (first, last) = (
+            selected.start.to_point(&snapshot),
+            selected.end.to_point(&snapshot),
+        );
+        let whole_lines = last.column == 0 && last.row > first.row;
+        let rows = first.row..last.row + u32::from(!whole_lines);
+        let mut infos = snapshot
+            .row_infos(MultiBufferRow(first.row))
+            .take(rows.len());
+        if !infos.all(|info| info.diff_status.is_some_and(|status| status.is_deleted())) {
+            return None;
+        }
+        let last = rows.end - 1;
+        let end = Point::new(last, snapshot.line_len(MultiBufferRow(last)));
+        let text = snapshot.text_for_range(Point::new(first.row, 0)..end);
+        Some(text.collect())
+    }
+
+    fn comment_on(&self, buffer: &Entity<Buffer>, rows: &Range<u32>, cx: &App) -> Option<usize> {
         self.comments.iter().position(|comment| {
             let commented = comment.rows(cx);
-            comment.buffer == self.tab().buffer
-                && commented.start < rows.end
-                && rows.start < commented.end
+            comment.buffer == *buffer && commented.start < rows.end && rows.start < commented.end
         })
     }
 
     pub fn start_comment(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.tab().path.is_none() {
+        if self.tab().overview.is_none() && self.tab().path.is_none() {
             self.notice = "no file to comment on".into();
             return;
         }
-        let rows = self.commented_rows(cx);
-        let existing = self.comment_on(&rows, cx);
+        let Some((buffer, rows)) = self.selected_lines(cx) else {
+            self.notice = "select lines of one file to comment on".into();
+            return;
+        };
+        let existing = self.comment_on(&buffer, &rows, cx);
         let text = existing.map_or_else(String::new, |index| self.comments[index].text.clone());
         self.prompt = Some(Prompt::new(PromptKind::Comment, text));
     }
 
     pub fn finish_comment(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim().to_string();
-        let rows = self.commented_rows(cx);
-        match self.comment_on(&rows, cx) {
+        let Some((buffer, rows)) = self.selected_lines(cx) else {
+            return;
+        };
+        match self.comment_on(&buffer, &rows, cx) {
             Some(index) if text.is_empty() => {
                 self.comments.remove(index);
             }
             Some(index) => self.comments[index].text = text,
             None if text.is_empty() => return,
             None => {
-                let tab = self.tab();
-                let Some(path) = tab.path.clone() else {
+                let path = path_of(&buffer, cx).or_else(|| self.tab().path.clone());
+                let Some(path) = path else {
                     return;
                 };
-                let buffer = tab.buffer.read(cx);
                 self.comments.push(Comment {
-                    range: comment_range(buffer, rows),
-                    buffer: tab.buffer.clone(),
+                    range: comment_range(buffer.read(cx), rows),
+                    removed: self.removed_lines(cx),
+                    buffer,
                     path,
                     text,
                 });
@@ -194,12 +244,13 @@ impl Root {
         };
     }
 
-    pub fn shown_comments(&self, cx: &App) -> Vec<(Range<u32>, String)> {
-        self.comments
-            .iter()
-            .filter(|comment| comment.buffer == self.tab().buffer)
-            .map(|comment| (comment.rows(cx), format!("💬 {}", comment.text)))
-            .collect()
+    pub fn shown_comments(&self, cx: &App) -> Vec<ShownComment> {
+        let shown = self.comments.iter().map(|comment| ShownComment {
+            file: comment.buffer.read(cx).remote_id(),
+            rows: comment.rows(cx),
+            text: format!("💬 {}", comment.text),
+        });
+        shown.collect()
     }
 
     pub fn saved_comments(&self, cx: &App) -> Vec<SavedComment> {
@@ -210,6 +261,7 @@ impl Root {
                 first_row: rows.start,
                 last_row: rows.end - 1,
                 line: line_text(comment.buffer.read(cx), rows.start),
+                removed: comment.removed.clone(),
                 text: comment.text.clone(),
             }
         });
@@ -231,6 +283,7 @@ impl Root {
             buffer,
             path: saved.path.clone(),
             range,
+            removed: saved.removed.clone(),
             text: saved.text.clone(),
         });
     }

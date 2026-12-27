@@ -174,7 +174,7 @@ impl Root {
         let last = snapshot.max_point().row;
         let rows = match substitute.lines {
             Lines::All => 0..last + 1,
-            Lines::Selected => self.commented_rows(cx),
+            Lines::Selected => self.selected_lines(cx).map_or(0..0, |(_, rows)| rows),
             Lines::Numbered(first, end) => first.saturating_sub(1)..end,
         };
         let mut edits = Vec::new();

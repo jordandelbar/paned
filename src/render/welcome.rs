@@ -30,6 +30,7 @@ fn lines(folder: &Path, colors: &ThemeColors) -> Vec<popup::Text> {
                 ("Find a file", "space f"),
                 ("Search the project", "space /"),
                 ("See what changed", "space g"),
+                ("See it all on one page", "space G"),
                 ("List errors and warnings", "space e"),
                 ("Follow an agent's changes", "space F"),
             ][..],

@@ -61,6 +61,8 @@ pub struct SavedComment {
     pub last_row: u32,
     /// The first line's text, to find it again if the file has changed.
     pub line: String,
+    #[serde(default)]
+    pub removed: Option<String>,
     pub text: String,
 }
 
@@ -250,10 +252,10 @@ impl Root {
     pub fn restore_session(&mut self, cx: &mut Context<Self>) {
         let session = self.session.saved.clone();
         self.session.restoring = true;
-        let open = |path: &PathBuf, unsaved: bool, cx: &mut Context<Self>| {
+        let open = |path: &PathBuf, may_be_gone: bool, cx: &mut Context<Self>| {
             let path = path.clone();
             // Opening a missing file would create it on the next save.
-            let buffer = (path.is_file() || unsaved).then(|| {
+            let buffer = (path.is_file() || may_be_gone).then(|| {
                 self.project
                     .update(cx, |project, cx| project.open_local_buffer(&path, cx))
             });
@@ -265,7 +267,7 @@ impl Root {
         }
         let mut commented = Vec::new();
         for comment in &session.comments {
-            commented.push(open(&comment.path, false, cx));
+            commented.push(open(&comment.path, comment.removed.is_some(), cx));
         }
         let buffers = async move {
             let files = futures::future::join_all(files).await;

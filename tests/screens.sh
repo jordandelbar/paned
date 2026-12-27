@@ -138,6 +138,7 @@ edit)
   keys Escape u ':' 30 Enter g l; shot scrolled-sideways '30:'
   keys g g Space D; shot all-changes 'HashMap<String'
   keys Space D ']' g ']' g; shot one-change 'HashMap<String'
+  keys Escape Space G; shot overview ' src/main.rs ─'; keys ':' b c Enter; expect 'NORMAL | src/main.rs' 'closes it'
   keys Escape g g '/'; type_ 'count'; shot search-typing '/count'
   keys Enter n; shot search-found 'match '
   keys Escape '/'; type_ 'nowhere'; keys Enter; shot search-none 'not found'

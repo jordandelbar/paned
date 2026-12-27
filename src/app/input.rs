@@ -72,7 +72,15 @@ impl Root {
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let command = first && plain && (normal || mode.is_selecting());
+        let overview = self.tab().overview.is_some();
         match key.code {
+            KeyCode::Enter if command && overview => self.open_from_overview(window, cx),
+            KeyCode::Char('/' | '?' | '*' | '#') if command && overview => {
+                self.notice = "search works inside a file (enter opens it)".into();
+            }
+            KeyCode::Char('n' | 'N') if command && overview && self.search.is_set() => {
+                self.notice = "search works inside a file (enter opens it)".into();
+            }
             KeyCode::Char(':') if command => {
                 self.prompt = Some(Prompt::new(PromptKind::Command, String::new()));
             }

@@ -1,6 +1,9 @@
 use std::ops::Range;
 
-use editor::{Anchor, Direction, actions::ExpandAllDiffHunks};
+use buffer_diff::DiffHunkStatus;
+use editor::{
+    Anchor, Direction, SelectionEffects, actions::ExpandAllDiffHunks, scroll::Autoscroll,
+};
 use gpui::{Context, Entity, Window};
 use language::{Buffer, Point, ToPoint as _};
 use multi_buffer::{MultiBuffer, MultiBufferRow};
@@ -54,26 +57,35 @@ impl Root {
         let editor = self.tab().editor.clone();
         self.changes.opened = editor.update(cx, |editor, cx| {
             let snapshot = editor.snapshot(window, cx);
-            let from = editor
-                .selections
-                .newest::<Point>(&snapshot.display_snapshot);
-            editor.go_to_hunk_before_or_after_position(
-                &snapshot,
-                from.head(),
-                to,
-                true,
-                window,
-                cx,
-            );
-            let at = editor
-                .selections
-                .newest::<Point>(&snapshot.display_snapshot);
+            let text = snapshot.buffer_snapshot();
+            let head = editor.selections.newest::<Point>(&snapshot).head();
+            let inside = text
+                .diff_hunks()
+                .find(|hunk| (hunk.row_range.start.0..hunk.row_range.end.0).contains(&head.row));
+            let from = match inside {
+                Some(hunk) if to == Direction::Prev => Point::new(hunk.row_range.start.0, 0),
+                _ => head,
+            };
+            editor.go_to_hunk_before_or_after_position(&snapshot, from, to, true, window, cx);
+            let at = editor.selections.newest::<Point>(&snapshot);
             let row = MultiBufferRow(at.head().row);
             let buffer = editor.buffer().clone();
             let snapshot = buffer.read(cx).snapshot(cx);
             let hunk = snapshot
                 .diff_hunks()
                 .find(|hunk| hunk.row_range.start == row)?;
+            // The old lines come first when they are shown, but only the new ones can be edited.
+            let rows = row.0..hunk.row_range.end.0;
+            let mut lines = snapshot.row_infos(row).zip(rows);
+            let is_new = |status: Option<DiffHunkStatus>| !status.is_some_and(|s| s.is_deleted());
+            let new = lines.find(|(info, _)| is_new(info.diff_status));
+            if let Some((_, new)) = new.filter(|(_, new)| *new != row.0) {
+                let start = Point::new(new, 0);
+                let effects = SelectionEffects::scroll(Autoscroll::center());
+                editor.change_selections(effects, window, cx, |selections| {
+                    selections.select_ranges([start..start])
+                });
+            }
             let range = hunk.multi_buffer_range;
             buffer.update(cx, |buffer, cx| {
                 // One that is open already stays open afterwards.

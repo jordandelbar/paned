@@ -3,20 +3,27 @@ use std::path::{Path, PathBuf};
 use editor::{Direction, Editor};
 use gpui::{App, AppContext as _, Context, Entity, Subscription, TaskExt as _, Window};
 use language::{Buffer, BufferEvent, Point};
+use multi_buffer::MultiBuffer;
 use project::Project;
 
 use super::Root;
 use crate::{
-    features::follow::News,
+    features::{follow::News, navigation::path_of, overview::Overview},
     picker::{Kind, Match, Picker, Target},
     render,
 };
+
+pub fn dirty_mark(buffer: &Buffer) -> &'static str {
+    if buffer.is_dirty() { " [+]" } else { "" }
+}
 
 /// Tabs stay open so that undo history and unsaved changes survive switching.
 pub struct Tab {
     pub editor: Entity<Editor>,
     pub buffer: Entity<Buffer>,
     pub path: Option<PathBuf>,
+    /// Set for the page with all changes. Its `buffer` stays empty and only identifies the tab.
+    pub overview: Option<Overview>,
     pub news: News,
     _subscriptions: [Subscription; 2],
 }
@@ -29,8 +36,32 @@ impl Tab {
         window: &mut Window,
         cx: &mut Context<Root>,
     ) -> Self {
+        let page = cx.new(|cx| MultiBuffer::singleton(buffer.clone(), cx));
+        Self::showing(page, project, buffer, path, window, cx)
+    }
+
+    pub fn overview(
+        project: Entity<Project>,
+        overview: Overview,
+        window: &mut Window,
+        cx: &mut Context<Root>,
+    ) -> Self {
+        let buffer = cx.new(|cx| Buffer::local("", cx));
+        let mut tab = Self::showing(overview.page(), project, buffer, None, window, cx);
+        tab.overview = Some(overview);
+        tab
+    }
+
+    fn showing(
+        page: Entity<MultiBuffer>,
+        project: Entity<Project>,
+        buffer: Entity<Buffer>,
+        path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Root>,
+    ) -> Self {
         let editor = cx.new(|cx| {
-            let mut editor = Editor::for_buffer(buffer.clone(), Some(project), window, cx);
+            let mut editor = Editor::for_multibuffer(page, Some(project), window, cx);
             editor.set_show_gutter(false, cx);
             editor.disable_scrollbars_and_minimap(window, cx);
             editor
@@ -73,6 +104,7 @@ impl Tab {
             news: News::new(buffer.read(cx)),
             buffer,
             path,
+            overview: None,
         }
     }
 
@@ -81,15 +113,26 @@ impl Tab {
     }
 
     pub fn is_blank(&self, cx: &App) -> bool {
-        self.path.is_none() && !self.is_dirty(cx)
+        self.path.is_none() && self.overview.is_none() && !self.is_dirty(cx)
     }
 
     pub fn dirty_mark(&self, cx: &App) -> &'static str {
-        if self.is_dirty(cx) { " [+]" } else { "" }
+        dirty_mark(self.buffer.read(cx))
     }
 
     pub fn cursor(&self, cx: &App) -> Point {
         render::buffer_head(self.editor.read(cx), cx)
+    }
+
+    /// In the page with all changes, this is the file that the line under the cursor is from.
+    pub fn file_under_cursor(&self, cx: &App) -> Option<(Entity<Buffer>, PathBuf)> {
+        let editor = self.editor.read(cx);
+        let page = editor.buffer().read(cx);
+        let head = editor.selections.newest_anchor().head();
+        let (head, _) = page.snapshot(cx).anchor_to_buffer_anchor(head)?;
+        let buffer = page.buffer(head.buffer_id)?;
+        let path = path_of(&buffer, cx)?;
+        Some((buffer, path))
     }
 
     pub fn go_to(&self, point: Point, window: &mut Window, cx: &mut App) {
@@ -103,6 +146,9 @@ impl Tab {
     }
 
     pub fn name(&self, root: &Path) -> String {
+        if self.overview.is_some() {
+            return "[all changes]".into();
+        }
         self.path.as_ref().map_or_else(
             || "[no file]".into(),
             |path| {
@@ -161,7 +207,7 @@ impl Tabs {
         self.all.push(tab);
     }
 
-    fn open(&mut self, tab: Tab, cx: &App) {
+    pub fn open(&mut self, tab: Tab, cx: &App) {
         if self.current().is_blank(cx) {
             self.all[self.active] = tab;
         } else {
@@ -213,7 +259,12 @@ impl Root {
 
     pub fn cursor(&self, cx: &App) -> (Entity<Buffer>, Point) {
         let tab = self.tab();
-        (tab.buffer.clone(), tab.cursor(cx))
+        let shown = tab
+            .overview
+            .as_ref()
+            .and_then(|_| tab.file_under_cursor(cx));
+        let buffer = shown.map_or_else(|| tab.buffer.clone(), |(buffer, _)| buffer);
+        (buffer, tab.cursor(cx))
     }
 
     pub fn show(
