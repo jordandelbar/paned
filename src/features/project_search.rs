@@ -16,8 +16,10 @@ use super::{
     search::{Case, Query, bad_pattern, build},
 };
 
-/// Enough to go through by hand, and few enough to search again at every key.
-const LIMIT: usize = 1000;
+/// Every file with a match is loaded, which for 10,000 of them can take gigabytes.
+const TYPING_LIMIT: usize = 1000;
+/// As in Zed. Only searched for once, after Enter.
+const LIMIT: usize = 10_000;
 /// Keys typed faster than this share one search.
 const PAUSE: Duration = Duration::from_millis(60);
 
@@ -28,6 +30,7 @@ pub struct ProjectSearch {
     page: Option<Entity<Buffer>>,
     searching: Option<Task<()>>,
     confirmed: bool,
+    limited: bool,
 }
 
 struct Found {
@@ -44,6 +47,7 @@ impl Root {
             page: None,
             searching: None,
             confirmed: false,
+            limited: false,
         });
         self.prompt = Some(Prompt::new(PromptKind::ProjectSearch, String::new()));
         cx.notify();
@@ -69,7 +73,12 @@ impl Root {
         let Ok(query) = query else {
             return;
         };
-        let found = self.search_files(query, cx);
+        let limit = if search.confirmed {
+            LIMIT
+        } else {
+            TYPING_LIMIT
+        };
+        let found = self.search_files(query, limit, cx);
         let searching = self.after(found, cx, move |this, found, window, cx| {
             match found {
                 Ok(found) => this.show_results(&text, found, window, cx),
@@ -85,7 +94,12 @@ impl Root {
         }
     }
 
-    fn search_files(&self, query: SearchQuery, cx: &mut Context<Self>) -> Task<Result<Found>> {
+    fn search_files(
+        &self,
+        query: SearchQuery,
+        limit: usize,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Found>> {
         let root = self.search_root.clone();
         let project = self.project.clone();
         cx.spawn(async move |_, cx| {
@@ -99,7 +113,7 @@ impl Root {
                 files: Vec::new(),
                 limited: false,
             };
-            let mut left = LIMIT;
+            let mut left = limit;
             while let Ok(result) = results.rx.recv().await {
                 match result {
                     SearchResult::Buffer { buffer, ranges } => {
@@ -137,6 +151,7 @@ impl Root {
             return;
         };
         search.searching = None;
+        search.limited = found.limited;
         let confirmed = search.confirmed;
         let page = search.page.clone();
         let index = page.and_then(|page| self.tabs.position(&page));
@@ -175,8 +190,9 @@ impl Root {
             }
         } else if let Some(search) = self.search.project.as_mut() {
             search.confirmed = true;
-            if search.searching.is_some() {
+            if search.searching.is_some() || search.limited {
                 self.notice = "searching the project".into();
+                self.preview_project_search(text.into(), window, cx);
             } else {
                 self.keep_results(text, window, cx);
             }

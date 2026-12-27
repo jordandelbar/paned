@@ -41,7 +41,7 @@ keys Space /; type_ 'second'; keys Enter; expect '[search results] | src/same.tx
 [[ $(screen | head -1 | grep -o 'search results' | wc -l) == 1 ]] || fail 'takes the place of the last one'; echo 'ok: takes the place of the last one'
 keys Space /; type_ 'qqqq'; keys Enter; expect 'not found in the project: qqqq' 'finding nothing'; expect 'second' 'keeps the last page'
 keys Space /; type_ '(('; keys Enter; expect 'bad pattern' 'explains a bad pattern'
-keys Space /; type_ 'many'; keys Enter; expect 'match 1 of 1002+' 'says when there are more'
+keys Space /; type_ 'many'; keys Enter; expect 'match 1 of 1500' 'enter finds more than it shows while typing'
 keys ':' b c Enter; without '[search results]' 'closes'
 keys ':' q Enter; expect QUIT 'quits'
 echo 'all good'

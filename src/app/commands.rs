@@ -130,6 +130,7 @@ impl Root {
             }
             this.update(cx, |this, cx| {
                 this.notice = notice;
+                this.close_unseen(cx);
                 if how.quit && !failed {
                     this.quit(cx);
                 }
@@ -142,13 +143,6 @@ impl Root {
     pub fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if let Some(substitute) = substitute::parse(command) {
-            if self.tab().overview.is_some() {
-                self.notice = format!(
-                    "nothing can be replaced here ({} opens the file)",
-                    Keys::name("enter", cx)
-                );
-                return;
-            }
             if let Err(error) = substitute.and_then(|command| self.substitute(command, cx)) {
                 self.notice = format!("{error:#}");
             }

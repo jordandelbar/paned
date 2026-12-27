@@ -25,6 +25,8 @@ pub struct Tab {
     pub path: Option<PathBuf>,
     /// Set for a page with parts of several files. Its `buffer` stays empty and only identifies the tab.
     pub overview: Option<Overview>,
+    /// Opened by an edit on such a page, and not looked at since.
+    pub unseen: bool,
     pub news: News,
     _subscriptions: [Subscription; 2],
 }
@@ -106,6 +108,7 @@ impl Tab {
             buffer,
             path,
             overview: None,
+            unseen: false,
         }
     }
 
@@ -296,6 +299,7 @@ impl Root {
     }
 
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.current_mut().unseen = false;
         let focus_handle = gpui::Focusable::focus_handle(&self.tab().editor, cx);
         window.focus(&focus_handle, cx);
         cx.notify();

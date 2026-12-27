@@ -67,7 +67,9 @@ const USAGE: &str = "usage: paned [file | directory]
   *                           search for the word (vim) or the selection (helix)
   space /                     search the whole project while you type (also g / in vim): enter goes to
                               the page with the results, n N and g space work there, esc goes back
-  :s/old/new/g                replace on the selected lines (:%s in the file, :2,5s on lines 2 to 5)
+  :s/old/new/g                replace on the selected lines (:%s in the file, :2,5s on lines 2 to 5),
+                              or with :%s on a page with changes or results, everywhere on it
+  :%s//new/g                  replace what the last search found
   ctrl-d, ctrl-u              scroll a box with docs or errors that does not fit
   ctrl-s                      save (vim insert mode keeps Zed's own binding)
   space m                     comment on the selected lines for the agent (empty removes it)

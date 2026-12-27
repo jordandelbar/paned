@@ -1,8 +1,9 @@
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use anyhow::{Result, bail};
 use gpui::Context;
 use language::Point;
+use multi_buffer::MultiBufferRow;
 use regex::{Regex, RegexBuilder};
 
 use super::search::{bad_pattern, has_capital};
@@ -169,22 +170,42 @@ impl Root {
             .case_insensitive(!case_sensitive)
             .build()
             .map_err(|error| anyhow::anyhow!(bad_pattern(&error)))?;
-        let buffer = self.tab().buffer.clone();
-        let snapshot = buffer.read(cx).snapshot();
-        let last = snapshot.max_point().row;
+        let page = self.tab().editor.read(cx).buffer().clone();
+        let snapshot = page.read(cx).snapshot(cx);
+        let several_files = self.tab().overview.is_some();
+        let all = 0..snapshot.max_point().row + 1;
         let rows = match substitute.lines {
-            Lines::All => 0..last + 1,
-            Lines::Selected => self.selected_lines(cx).map_or(0..0, |(_, rows)| rows),
-            Lines::Numbered(first, end) => first.saturating_sub(1)..end,
+            Lines::Selected => self.selected_rows(cx),
+            Lines::Numbered(..) if several_files => bail!("line numbers need a single file"),
+            Lines::All | Lines::Numbered(..) => all,
         };
         let mut edits = Vec::new();
         let mut lines = 0;
-        for row in rows.start..rows.end.min(last + 1) {
+        let mut files = HashSet::new();
+        for (row, info) in rows
+            .clone()
+            .zip(snapshot.row_infos(MultiBufferRow(rows.start)))
+        {
+            // Removed lines are only shown, they are not in the file any more.
+            if info.diff_status.is_some_and(|status| status.is_deleted()) {
+                continue;
+            }
+            if let Lines::Numbered(first, last) = substitute.lines
+                && !info
+                    .buffer_row
+                    .is_some_and(|row| (first..=last).contains(&(row + 1)))
+            {
+                continue;
+            }
             let start = snapshot.point_to_offset(Point::new(row, 0));
-            let end = snapshot.point_to_offset(Point::new(row, snapshot.line_len(row)));
+            let end = Point::new(row, snapshot.line_len(MultiBufferRow(row)));
+            let end = snapshot.point_to_offset(end);
             let line = snapshot.text_for_range(start..end).collect::<String>();
             let found = substitute.edits(&regex, &line);
-            lines += usize::from(!found.is_empty());
+            if !found.is_empty() {
+                lines += 1;
+                files.extend(info.buffer_id);
+            }
             let found = found.into_iter();
             edits.extend(found.map(|(at, text)| (start + at.start..start + at.end, text)));
         }
@@ -192,16 +213,24 @@ impl Root {
             bail!("not found: {pattern}");
         }
         let count = edits.len();
-        buffer.update(cx, |buffer, cx| {
+        page.update(cx, |page, cx| {
             // One undo takes back all of it, and nothing else.
-            buffer.finalize_last_transaction();
-            buffer.edit(edits, None, cx);
-            buffer.finalize_last_transaction();
+            page.finalize_last_transaction(cx);
+            page.start_transaction(cx);
+            page.edit(edits, None, cx);
+            page.end_transaction(cx);
+            page.finalize_last_transaction(cx);
         });
-        self.notice = format!(
-            "{count} replaced on {lines} line{}",
-            if lines == 1 { "" } else { "s" }
-        );
+        let plural = |count| if count == 1 { "" } else { "s" };
+        self.notice = format!("{count} replaced on {lines} line{}", plural(lines));
+        if several_files {
+            let files = files.len();
+            self.notice += &format!(" in {files} file{}", plural(files));
+        }
+        let overview = self.tab().overview.as_ref();
+        if overview.is_some_and(|overview| overview.is_cut_off()) {
+            self.notice += ", search again for the rest";
+        }
         Ok(())
     }
 }

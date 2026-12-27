@@ -47,7 +47,8 @@ expect 'auth 1490' 'all of it'
 keys C-o; expect '[all changes] | src/auth.rs | 1500:' 'ctrl-o returns to the page'
 keys /; type_ 'changed'; keys Enter; expect 'src/auth.rs | 5:7 | match 1 of 2' '/ searches the page'
 keys n; expect 'src/auth.rs | 1500:7 | match 2 of 2' 'and n goes on'; keys Escape
-keys ':'; type_ '%s/auth/x/'; keys Enter; expect 'nothing can be replaced here' 'nor does replacing'
+keys ':'; type_ '%s/auth 5$/x/'; keys Enter; expect 'not found: auth 5' 'replacing leaves removed lines alone'
+keys ':'; type_ '2,3s/auth/x/'; keys Enter; expect 'line numbers need a single file' 'and wants no line numbers'
 printf 'late\n' >"$project/src/zlate.rs"; git checkout -q src/auth.rs; sleep 1.5
 keys Space G; expect ' src/zlate.rs ───' 'opening it again brings new changes'
 without 'changed five' 'without the ones that are gone'

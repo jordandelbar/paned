@@ -169,8 +169,8 @@ impl Root {
         Some((page.buffer(text.remote_id())?, start..end.max(start) + 1))
     }
 
-    /// The selected lines if all of them are old ones.
-    fn removed_lines(&self, cx: &App) -> Option<String> {
+    /// Counted on the page, which can have removed lines and parts of several files.
+    pub fn selected_rows(&self, cx: &App) -> Range<u32> {
         let editor = self.tab().editor.read(cx);
         let snapshot = editor.buffer().read(cx).snapshot(cx);
         let selected = editor.selections.newest_anchor().range();
@@ -179,16 +179,23 @@ impl Root {
             selected.end.to_point(&snapshot),
         );
         let whole_lines = last.column == 0 && last.row > first.row;
-        let rows = first.row..last.row + u32::from(!whole_lines);
+        first.row..last.row + u32::from(!whole_lines)
+    }
+
+    /// The selected lines if all of them are old ones.
+    fn removed_lines(&self, cx: &App) -> Option<String> {
+        let editor = self.tab().editor.read(cx);
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let rows = self.selected_rows(cx);
         let mut infos = snapshot
-            .row_infos(MultiBufferRow(first.row))
+            .row_infos(MultiBufferRow(rows.start))
             .take(rows.len());
         if !infos.all(|info| info.diff_status.is_some_and(|status| status.is_deleted())) {
             return None;
         }
         let last = rows.end - 1;
         let end = Point::new(last, snapshot.line_len(MultiBufferRow(last)));
-        let text = snapshot.text_for_range(Point::new(first.row, 0)..end);
+        let text = snapshot.text_for_range(Point::new(rows.start, 0)..end);
         Some(text.collect())
     }
 

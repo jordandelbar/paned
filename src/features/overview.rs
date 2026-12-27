@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet},
     ops::Range,
     path::PathBuf,
 };
@@ -205,13 +205,32 @@ impl Root {
         let edited = buffers
             .filter(|buffer| buffer.read(cx).is_dirty() && self.tabs.position(buffer).is_none());
         // Both pages can show the same file.
-        for buffer in edited.collect::<HashSet<_>>() {
-            let path = path_of(&buffer, cx);
+        let edited = edited.map(|buffer| (path_of(&buffer, cx), buffer));
+        for (path, buffer) in edited.collect::<BTreeMap<_, _>>() {
             let project = self.project.clone();
-            self.tabs.add(Tab::new(project, buffer, path, window, cx));
+            let mut tab = Tab::new(project, buffer, path, window, cx);
+            tab.unseen = true;
+            self.tabs.add(tab);
             self.unsaved_changed(cx);
         }
         cx.notify();
+    }
+
+    /// Undoing on the page opens them again, so a file that is not on one any more keeps its tab.
+    pub fn close_unseen(&mut self, cx: &App) {
+        let on_page = |buffer: &Entity<Buffer>| {
+            let mut overviews = self.tabs.iter().filter_map(|tab| tab.overview.as_ref());
+            overviews.any(|overview| overview.has(buffer, cx))
+        };
+        let done = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.unseen && !tab.is_dirty(cx) && on_page(&tab.buffer));
+        let done = done.map(|(index, _)| index).collect::<Vec<_>>();
+        for index in done.into_iter().rev() {
+            self.tabs.remove(index);
+        }
     }
 
     pub fn open_from_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
