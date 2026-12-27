@@ -32,6 +32,7 @@ fn targets(links: Result<Option<Vec<LocationLink>>>) -> Result<Vec<Location>> {
 impl Root {
     pub fn go_to(&mut self, kind: Goto, cx: &mut Context<Self>) {
         let (buffer, point) = self.cursor(cx);
+        let references = matches!(kind, Goto::References);
         let locations: Task<Result<Vec<Location>>> = self.project.update(cx, |project, cx| {
             let links = match kind {
                 Goto::Definition => project.definitions(&buffer, point, cx),
@@ -47,9 +48,9 @@ impl Root {
             };
             cx.background_spawn(async move { targets(links.await) })
         });
-        self.after(locations, cx, |this, locations, window, cx| {
+        self.after(locations, cx, move |this, locations, window, cx| {
             match locations {
-                Ok(locations) => this.show_locations(locations, window, cx),
+                Ok(locations) => this.show_locations(locations, references, window, cx),
                 Err(error) => this.notice = format!("{error:#}"),
             }
             cx.notify();
@@ -79,14 +80,19 @@ impl Root {
     fn show_locations(
         &mut self,
         locations: Vec<Location>,
+        references: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut places = locations
-            .into_iter()
+            .iter()
             .filter_map(|location| {
                 let point = location.range.start.to_point(location.buffer.read(cx));
-                Some((path_of(&location.buffer, cx)?, point, location.buffer))
+                Some((
+                    path_of(&location.buffer, cx)?,
+                    point,
+                    location.buffer.clone(),
+                ))
             })
             .collect::<Vec<_>>();
         places.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
@@ -111,6 +117,7 @@ impl Root {
                     self.jump(buffer, path, point, window, cx);
                 }
             }
+            _ if references => self.show_references(locations, window, cx),
             _ => self.picker = Some(Picker::new(Kind::Results, matches)),
         }
     }

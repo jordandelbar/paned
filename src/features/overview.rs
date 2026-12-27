@@ -9,8 +9,9 @@ use buffer_diff::BufferDiff;
 use editor::multibuffer_context_lines;
 use futures::future::join_all;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
-use language::{Buffer, Capability, Point};
+use language::{Buffer, Capability, Point, ToPoint as _};
 use multi_buffer::{Event, MultiBuffer, PathKey};
+use project::Location;
 
 use crate::{
     app::{Root, tabs::Tab},
@@ -23,6 +24,7 @@ use super::navigation::path_of;
 pub enum Page {
     Changes,
     Results { limited: bool },
+    References,
 }
 
 pub struct Listed {
@@ -31,9 +33,10 @@ pub struct Listed {
     pub diff: Option<Entity<BufferDiff>>,
 }
 
-/// Parts of several files on one page: the changes since the last commit, or what a search found.
+/// Parts of several files on one page: the changes since the last commit, what a search found, or
+/// the references to a symbol.
 pub struct Overview {
-    kind: Page,
+    pub kind: Page,
     page: Entity<MultiBuffer>,
     files: BTreeSet<PathKey>,
     _edits: Subscription,
@@ -97,10 +100,56 @@ impl Root {
             }
         });
         let files = files.collect::<Vec<_>>();
-        let changes = |tab: &Tab| tab.overview.as_ref().is_some_and(Overview::is_changes);
-        let open = self.tabs.iter().position(changes);
         self.remember_position(cx);
-        self.fill_page(open, Page::Changes, files, window, cx);
+        self.fill_page(
+            self.page_of(Page::Changes),
+            Page::Changes,
+            files,
+            window,
+            cx,
+        );
+        self.start_page(window, cx);
+    }
+
+    fn page_of(&self, kind: Page) -> Option<usize> {
+        let is_kind = |tab: &Tab| tab.overview.as_ref().is_some_and(|page| page.kind == kind);
+        self.tabs.iter().position(is_kind)
+    }
+
+    pub fn show_references(
+        &mut self,
+        references: Vec<Location>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut files = BTreeMap::new();
+        for Location { buffer, range } in references {
+            let text = buffer.read(cx);
+            let range = range.start.to_point(text)..range.end.to_point(text);
+            let (_, ranges) = files
+                .entry(PathKey::for_buffer(&buffer, cx))
+                .or_insert_with(|| (buffer, Vec::new()));
+            ranges.push(range);
+        }
+        let files = files.into_values().map(|(buffer, mut ranges)| {
+            ranges.sort_by_key(|range| (range.start, range.end));
+            Listed {
+                buffer,
+                ranges,
+                diff: None,
+            }
+        });
+        let files = files.collect::<Vec<_>>();
+        let first = files.first().and_then(|file| {
+            let start = file.ranges.first()?.start;
+            Some(file.buffer.read(cx).anchor_before(start))
+        });
+        self.remember_position(cx);
+        let open = self.page_of(Page::References);
+        self.fill_page(open, Page::References, files, window, cx);
+        if let Some(first) = first {
+            self.search_reference(first, window, cx);
+        }
         self.start_page(window, cx);
     }
 
@@ -171,11 +220,11 @@ impl Root {
                 };
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
                 // A search can still be cancelled, which goes back to a blank tab too.
-                if kind == Page::Changes {
-                    self.tabs.open(tab, cx);
-                } else {
+                if matches!(kind, Page::Results { .. }) {
                     self.tabs.add(tab);
                     self.tabs.activate(usize::MAX);
+                } else {
+                    self.tabs.open(tab, cx);
                 }
             }
         }
@@ -251,10 +300,6 @@ impl Overview {
         self.page.clone()
     }
 
-    pub fn is_changes(&self) -> bool {
-        self.kind == Page::Changes
-    }
-
     pub fn is_cut_off(&self) -> bool {
         self.kind == Page::Results { limited: true }
     }
@@ -263,6 +308,7 @@ impl Overview {
         match self.kind {
             Page::Changes => "[all changes]",
             Page::Results { .. } => "[search results]",
+            Page::References => "[references]",
         }
     }
 

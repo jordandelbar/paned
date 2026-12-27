@@ -223,7 +223,8 @@ impl Root {
         }
         let results = self.tabs.iter().filter(|tab| {
             let overview = tab.overview.as_ref();
-            tab.buffer != page && overview.is_some_and(|overview| !overview.is_changes())
+            tab.buffer != page
+                && overview.is_some_and(|page| matches!(page.kind, Page::Results { .. }))
         });
         for old in results.map(|tab| tab.buffer.clone()).collect::<Vec<_>>() {
             self.remove_page(&old);

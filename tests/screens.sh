@@ -272,7 +272,7 @@ R
   keys Escape ':' 2 Enter Space d; shot warning-box '╭'
   keys Escape Space e; expect 'error: ' 'lists'; shot problems 'errors and warnings'
   type_ 'unused'; shot problems-filtered '1 errors'
-  keys Escape ':' 5 Enter / ; type_ 'double_it'; keys Enter Escape g r; shot references 'src/helper.rs:'
+  keys Escape ':' 5 Enter / ; type_ 'double_it'; keys Enter Escape g r; shot references '[references] |'; keys ':' b c Enter; expect 'NORMAL | src/main.rs' 'closes it'
   keys Escape Space S; type_ 'doub'; shot project-symbols 'fn double_it'
   keys Escape Space a; shot code-actions 'Inline'
   keys Escape Space r; shot rename-word 'rename to: double_it'

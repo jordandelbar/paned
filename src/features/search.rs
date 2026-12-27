@@ -251,9 +251,41 @@ impl Root {
     }
 
     pub fn first_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(found) = self.matches(cx).first().cloned() else {
+        if let Some(found) = self.matches(cx).first().cloned() {
+            self.select_match(found, window, cx);
+        }
+    }
+
+    /// Goes to the first reference on the page, and searches for its name so that `n` goes to the
+    /// others.
+    // ponytail: also stops at the same name for something else in the lines around a reference, and
+    // misses renamed imports; keep the servers' ranges in `Query` if that gets in the way.
+    pub fn search_reference(
+        &mut self,
+        first: language::Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = self.tab().editor.read(cx).buffer().read(cx).snapshot(cx);
+        let Some(start) = page.anchor_in_buffer(first) else {
             return;
         };
+        let start = start.to_offset(&page);
+        self.select_match(start..start, window, cx);
+        if let Some(pattern) = self.word_pattern(cx)
+            && self.set_search(&pattern, Direction::Next, Case::Exact)
+            && let Some(found) = self.matches(cx).iter().find(|found| found.start == start)
+        {
+            self.select_match(found.clone(), window, cx);
+        }
+    }
+
+    fn select_match(
+        &mut self,
+        found: Range<MultiBufferOffset>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.tab().editor.clone().update(cx, |editor, cx| {
             let mode = Mode::of(editor, window, cx);
             let end = if mode.is_helix() || mode == Mode::Off {

@@ -57,7 +57,7 @@ const USAGE: &str = "usage: paned [file | directory]
   space b, g n, g p           pick a buffer, next, previous (shift-l and shift-h too)
   :bc :bc!                    close the buffer, discarding changes
   :w :wa :q :q! :wq :<line>   save, save all, quit, go to line
-  g d, g r, ctrl-o            definition, references, back
+  g d, g r, ctrl-o            definition, all references on one page, back
   space k, space r, space a   docs, rename, code actions (helix mode)
   space d                     the full error or warning on this line, or else the next one
   ] d, [ d                    next and previous error or warning, in full
