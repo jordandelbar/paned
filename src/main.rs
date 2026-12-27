@@ -131,6 +131,12 @@ async fn run(
     loop {
         let (columns, rows) = terminal::size()?;
         window.update(cx, |root, window, cx| {
+            // Zed's editor does not know about the line numbers, and would wrap text too late.
+            let editor = root.tab().editor.clone();
+            let gutter = editor.update(cx, |editor, cx| {
+                render::gutter(&editor.display_snapshot(cx))
+            });
+            let columns = columns.saturating_sub(gutter as u16);
             let size = start::window_size(columns, rows, 1 + root.bar_rows());
             if window.viewport_size() != size {
                 window.resize(size);

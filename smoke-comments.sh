@@ -94,7 +94,7 @@ expect 'a.txt' 'starts outside herdr'; tmux_ set -s set-clipboard on; comment 'c
 expect 'not in herdr, so 1 comment copied' 'comments are copied outside herdr'
 sleep 0.3; [[ $(tmux_ show-buffer) == *'Comment: copied' && ! -e "$work/sent" ]] || fail 'to the clipboard'; echo 'ok: to the clipboard'
 
-{ printf 'x%.0s' {1..100}; echo; seq -f 'line %g' 30; } | tee "$work/src/c.txt" > "$work/src/c.rs"
+{ printf 'x%.0s' {1..90}; echo; seq -f 'line %g' 30; } | tee "$work/src/c.txt" > "$work/src/c.rs"
 start c.txt HC_TERMINAL_ID=t1
 expect 'c.txt' 'opens a file with a wrapped line'; comment 'first words and then many more of them until the very last'
 expect $'xxx  💬 first' 'the comment follows the last part of the line'

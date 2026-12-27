@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::{
+    event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    terminal,
+};
 use editor::{Editor, display_map::DisplayRow};
 use gpui::{
     Context, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
@@ -84,7 +87,7 @@ impl Root {
                 if self.picker.is_some() {
                     self.picker_click(at, bar_rows + rows + 1, window, cx);
                 } else if event.row < bar_rows {
-                    let columns = (window.viewport_size().width / px(CELL_WIDTH)).round() as usize;
+                    let columns = terminal::size().map_or(0, |(columns, _)| columns.into());
                     let labels = self.tabs.labels(&self.search_root, cx);
                     let clicked = render::label_at(&labels, self.tabs.active(), columns, at.x);
                     if let Some(index) = clicked {
