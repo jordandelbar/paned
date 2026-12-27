@@ -24,7 +24,6 @@
             just
             tmux
             lefthook
-            commitlint
             actionlint
             gitleaks
             shellcheck
