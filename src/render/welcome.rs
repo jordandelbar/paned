@@ -22,7 +22,7 @@ fn lines(folder: &Path, colors: &ThemeColors) -> Vec<popup::Text> {
         || folder.display().to_string(),
         |inside| format!("~/{}", inside.display()),
     );
-    let mut lines = vec![popup::text("zedlib", title), popup::text(&folder, muted)];
+    let mut lines = vec![popup::text("paned", title), popup::text(&folder, muted)];
     let sections = [
         (
             "GET STARTED",

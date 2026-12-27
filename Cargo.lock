@@ -6902,6 +6902,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "paned"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "assets",
+ "base64 0.22.1",
+ "buffer_diff",
+ "client",
+ "clock",
+ "crossterm",
+ "editor",
+ "extension",
+ "extension_host",
+ "fs",
+ "futures",
+ "fuzzy_nucleo",
+ "git",
+ "gpui",
+ "gpui_platform",
+ "gpui_tokio",
+ "language",
+ "language_extension",
+ "languages",
+ "lsp",
+ "managed_resources",
+ "markdown",
+ "multi_buffer",
+ "paths",
+ "project",
+ "regex",
+ "release_channel",
+ "semver",
+ "serde",
+ "serde_json",
+ "settings",
+ "theme",
+ "theme_settings",
+ "unicode-width 0.2.3",
+ "util",
+ "vim",
+ "workspace",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12988,50 +13032,6 @@ version = "0.1.0"
 source = "git+https://github.com/zed-industries/zed?rev=653d9b9fb1201edc55902db5996e190e260f720c#653d9b9fb1201edc55902db5996e190e260f720c"
 dependencies = [
  "env_var",
-]
-
-[[package]]
-name = "zedlib"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "assets",
- "base64 0.22.1",
- "buffer_diff",
- "client",
- "clock",
- "crossterm",
- "editor",
- "extension",
- "extension_host",
- "fs",
- "futures",
- "fuzzy_nucleo",
- "git",
- "gpui",
- "gpui_platform",
- "gpui_tokio",
- "language",
- "language_extension",
- "languages",
- "lsp",
- "managed_resources",
- "markdown",
- "multi_buffer",
- "paths",
- "project",
- "regex",
- "release_channel",
- "semver",
- "serde",
- "serde_json",
- "settings",
- "theme",
- "theme_settings",
- "unicode-width 0.2.3",
- "util",
- "vim",
- "workspace",
 ]
 
 [[package]]

@@ -143,7 +143,7 @@ edit)
   keys Escape '/'; type_ 'nowhere'; keys Enter; shot search-none 'not found'
   keys '?'; type_ '(('; keys Enter; shot search-bad 'bad pattern'
   keys Escape ':'; type_ 'nonsense'; shot command ':nonsense'
-  keys Enter; shot command-unknown 'not a zedlib command'
+  keys Enter; shot command-unknown 'not a paned command'
   keys ':'; type_ '%s/count/total/g'; keys Enter; shot substituted 'replaced on'
   keys j; shot unsaved '[+]'
   keys ':' q Enter; shot quit-refused 'unsaved changes'

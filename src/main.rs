@@ -42,10 +42,10 @@ use gpui::AsyncApp;
 use app::{Message, mouse, start};
 use zed::clipboard;
 
-const USAGE: &str = "usage: zedlib [file | directory]
+const USAGE: &str = "usage: paned [file | directory]
 
   Settings, theme, key bindings and vim or helix mode come from Zed's own config, also when it
-  changes while zedlib runs, but the keys below stay as they are. Pause after space, g, ] or [ to
+  changes while paned runs, but the keys below stay as they are. Pause after space, g, ] or [ to
   see what can come next.
 
   Without a file, the files, cursors and unsent comments from last time in this project come back.
@@ -91,7 +91,7 @@ impl TerminalGuard {
         execute!(
             io::stdout(),
             terminal::EnterAlternateScreen,
-            terminal::SetTitle("Zedlib"),
+            terminal::SetTitle("Paned"),
             EnableBracketedPaste,
             Print(mouse::ENABLE)
         )?;

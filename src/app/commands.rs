@@ -187,7 +187,7 @@ impl Root {
                     let point = language::Point::new(line.saturating_sub(1), 0);
                     self.tab().go_to(point, window, cx);
                 }
-                Err(_) => self.notice = format!("not a zedlib command: {other}"),
+                Err(_) => self.notice = format!("not a paned command: {other}"),
             },
         }
         cx.notify();

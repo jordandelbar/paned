@@ -70,7 +70,7 @@ fn file_for(folder: &Path) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
         .or_else(|| Some(std::env::home_dir()?.join(".local/state")))?;
     let name = folder.to_str()?.replace('/', "%");
-    Some(state.join("zedlib").join(name + ".json"))
+    Some(state.join("paned").join(name + ".json"))
 }
 
 impl Saved {
@@ -171,7 +171,7 @@ impl Root {
         }
     }
 
-    // Two zedlibs in one project share a session, and the last one to save wins.
+    // Two paneds in one project share a session, and the last one to save wins.
     pub fn save_session(&mut self, cx: &App) {
         // Until everything is back, the saved session has more than this one.
         if self.session.restoring {

@@ -1,4 +1,4 @@
-# zedlib
+# paned
 
 If you like Zed like I do but you think the IDE is not the main vehicle for software
 engineering anymore, and you use herdr then it might make sense for you to try this.
@@ -12,7 +12,7 @@ It has Zed's vim and helix modes, and reads your Zed settings, theme, keymap and
 - `space g` lists the changed files, and `] g` goes through the changes (`] c` in vim mode).
 - `space m` comments on the selected lines, and `space M` sends the comments to the agent.
 
-`zedlib --help` has all the other keys.
+`paned --help` has all the other keys.
 
 ## Install
 

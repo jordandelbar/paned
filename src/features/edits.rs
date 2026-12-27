@@ -45,7 +45,7 @@ impl Root {
                 });
                 self.apply(applied, cx);
             }
-            Some(_) => self.notice = "zedlib cannot run tasks".into(),
+            Some(_) => self.notice = "paned cannot run tasks".into(),
             None => {}
         }
         cx.notify();

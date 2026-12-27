@@ -57,11 +57,11 @@ command_ 's/(/x/'; expect 'bad pattern' 'a bad pattern is explained'
 command_ 's/nowhere/x/'; expect 'not found: nowhere' 'and so is a missing one'
 keys ':' q '!' Enter; expect QUIT 'quits'
 
-saved() { cat "$work"/state/zedlib/*project.json; }
+saved() { cat "$work"/state/paned/*project.json; }
 rm -rf "$work/state"
 start
 expect 'Find a file ' 'without a file there is a welcome screen'
-[[ $(tmux_ display-message -p '#{pane_title}') == Zedlib ]] || fail 'names its pane'; echo 'ok: names its pane'
+[[ $(tmux_ display-message -p '#{pane_title}') == Paned ]] || fail 'names its pane'; echo 'ok: names its pane'
 expect 'space f' 'with keys to press'
 keys Space f; expect 'files' 'which work'
 type_ 'shelf'; sleep 0.4; keys Enter; expect 'src/shelf.rs | 1:1' 'opens a file'
@@ -69,7 +69,7 @@ without 'Find a file' 'the welcome screen is gone'
 command_ 30; expect '30:1' 'moves the cursor'
 keys Space m; type_ 'why filler'; keys Enter; expect '💬 1' 'comments'
 sleep 0.5; [[ $(saved) == *'why filler'* ]] || fail 'comments are saved at once'; echo 'ok: comments are saved at once'
-[[ $(stat -c %a "$work"/state/zedlib/*project.json) == 600 ]] || fail 'privately'; echo 'ok: privately'
+[[ $(stat -c %a "$work"/state/paned/*project.json) == 600 ]] || fail 'privately'; echo 'ok: privately'
 keys Space f; sleep 0.3; type_ 'colors'; sleep 0.4; keys Enter; expect 'colors.txt | 1:1' 'opens another'
 keys j j; expect '3:1' 'moves there too'
 keys ':' q Enter; expect QUIT 'quits'
@@ -97,6 +97,6 @@ expect 'src/shelf.rs | 30:1' 'the rest of the session is intact, without a delet
 command_ bc; expect 'Find a file' 'closing the last file shows the welcome screen'
 keys i; type_ 'typed'; expect 'typed' 'typing there starts a new text'
 keys Escape; command_ 'q!'; expect QUIT 'quits'
-printf '{ broken' >"$(command ls "$work"/state/zedlib/*project.json)"
+printf '{ broken' >"$(command ls "$work"/state/paned/*project.json)"
 start; expect 'saved session ignored' 'a damaged session is reported, not fatal'
 echo 'all good'

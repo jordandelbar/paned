@@ -9,11 +9,11 @@ start() { # start <argument...>
 }
 mkdir -p "$work/config/zed" "$work/project"; git init -q "$work/project"
 echo '{ "helix_mode": true }' >"$work/config/zed/settings.json"
-saved() { cat "$work"/state/zedlib/*project.json; }
+saved() { cat "$work"/state/paned/*project.json; }
 file=$work/project/draft.txt; printf 'one\ntwo\n' >"$file"; printf 'other\n' >"$work/project/second.txt"
 kept() { for _ in $(seq 50); do [[ $(saved) == *"$1"* ]] && { echo "ok: $2"; return; }; sleep 0.1; done; fail "$2"; }
 gone() { for _ in $(seq 50); do [[ $(saved) != *"$1"* ]] && { echo "ok: $2"; return; }; sleep 0.1; done; fail "$2"; }
-crash() { pkill -KILL -P "$(tmux_ display -p '#{pane_pid}')" -x zedlib; expect QUIT "$1"; }
+crash() { pkill -KILL -P "$(tmux_ display -p '#{pane_pid}')" -x paned; expect QUIT "$1"; }
 start draft.txt
 expect 'draft.txt | 1:1' 'opens a file to edit'
 keys j i; type_ 'typed '; keys Escape; expect '2 typed two' 'types without saving'; expect 'draft.txt [+] | 2:7' 'which moves the cursor'

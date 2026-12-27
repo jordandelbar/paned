@@ -49,7 +49,7 @@ tmux_ -f /dev/null new-session -d -x 110 -y 24 -c "$work/elsewhere" "$binary ../
 
 expect 'NORMAL | src/main.rs' 'opens'
 expect '✘ 1' 'the bottom bar counts errors' 600
-if pgrep -P "$(tmux_ display -p '#{pane_pid}')" zedlib | xargs -I{} readlink /proc/{}/cwd | grep -qx "$work"; then
+if pgrep -P "$(tmux_ display -p '#{pane_pid}')" paned | xargs -I{} readlink /proc/{}/cwd | grep -qx "$work"; then
   echo 'ok: runs in the project folder'
 else
   echo 'FAILED: runs in the project folder'; exit 1

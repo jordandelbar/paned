@@ -109,7 +109,7 @@ fn new_project(cx: &mut App) -> (Entity<Project>, Option<Extensions>, Option<Str
     let mut notice = None;
     let client = Client::production(cx);
     let resources = cx.new(|_| {
-        // Servers may run on an installed Node, but zedlib never installs or updates packages.
+        // Servers may run on an installed Node, but paned never installs or updates packages.
         ManagedResourceStore::new(Default::default(), |request, _| {
             let allowed = matches!(
                 request,

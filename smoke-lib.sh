@@ -3,9 +3,9 @@ unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID
 # tmux runs commands in this shell, and fish expands $PATH in its own way.
 export SHELL=/bin/sh
 cd "$(dirname "${BASH_SOURCE[0]}")"
-binary=${BINARY:-$PWD/target/debug/zedlib}
+binary=${BINARY:-$PWD/target/debug/paned}
 work=$(mktemp -d)
-session=zedlib-$(basename "$0" .sh)-$$
+session=paned-$(basename "$0" .sh)-$$
 tmux_() { tmux -L "$session" "$@"; }
 trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
 # Waits until it is gone, as a new session could still reach the old server.

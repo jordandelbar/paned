@@ -24,7 +24,7 @@ use super::{
 use crate::{features::navigation::Goto, zed::config};
 
 gpui::actions!(
-    zedlib,
+    paned,
     [
         PickBuffer,
         PickChange,
