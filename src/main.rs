@@ -63,6 +63,7 @@ const USAGE: &str = "usage: paned [file | directory]
   ] d, [ d                    next and previous error or warning, in full
   space s, space S            list the functions, types and so on in the file, or in the project
   space e                     list the project's errors and warnings
+  space i                     show or hide inlay hints in this file (vim and helix mode only)
   / ? n N                     search with a regex, smart case (esc clears the highlights)
   *                           search for the word (vim) or the selection (helix)
   space /                     search the whole project while you type (also g / in vim): enter goes to

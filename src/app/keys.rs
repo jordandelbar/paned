@@ -5,7 +5,7 @@ use editor::{
         ConfirmCodeAction, FindAllReferences, GoToDeclaration, GoToDefinition, GoToDiagnostic,
         GoToHunk, GoToImplementation, GoToPreviousDiagnostic, GoToPreviousHunk, GoToTypeDefinition,
         Hover, OpenExcerpts, Rename, ToggleAllDiffHunks, ToggleCodeActions, ToggleComments,
-        ToggleSelectedDiffHunks,
+        ToggleInlayHints, ToggleSelectedDiffHunks,
     },
 };
 use gpui::{
@@ -234,6 +234,8 @@ pub fn bind(keys: Keys, user: Vec<KeyBinding>, cx: &mut App) -> Result<()> {
         cx,
     );
     cx.bind_keys([
+        // Without `alt-i` for plain mode, as that shows docs there.
+        KeyBinding::new("space i", ToggleInlayHints, Some(normal)),
         // Zed binds these in helix mode only.
         KeyBinding::new("shift-l", ActivateNextItem::default(), Some(normal)),
         KeyBinding::new("shift-h", ActivatePreviousItem::default(), Some(normal)),

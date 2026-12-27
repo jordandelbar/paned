@@ -75,6 +75,8 @@ keys Escape g d
 expect 'src/helper.rs | 21:8' 'g d opens the definition in another file'
 keys C-o
 expect 'src/main.rs | 4:34' 'ctrl-o returns'
+keys Space i; expect 'let answer: u32 =' 'space i shows inlay hints'
+keys Space i; expect 'let answer = ' 'and hides them again'
 keys g r
 expect 'src/helper.rs:21' 'g r lists the references'
 keys Escape Space S
