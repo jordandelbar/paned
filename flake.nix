@@ -25,7 +25,7 @@
           version = "0.1.0";
           src = pkgs.fetchurl {
             url = "https://github.com/jordandelbar/paned/releases/download/v${finalAttrs.version}/paned-v${finalAttrs.version}-x86_64-linux.tar.xz";
-            hash = pkgs.lib.fakeHash;
+            hash = "sha256-UPTDFV1YtNwZYJYQvuUHJPVA22fKAaMrfkbQT8oie4Q=";
           };
           nativeBuildInputs = [ pkgs.autoPatchelfHook ];
           buildInputs = [ pkgs.stdenv.cc.cc.lib ];
