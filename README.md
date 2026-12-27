@@ -29,14 +29,27 @@ instead of `space` (`alt-m` to comment, `alt-M` to send), `ctrl-s` to save and `
 
 ## Install
 
-On Linux with an x86_64 processor, download the binary:
+On Linux with an x86_64 processor:
 
-    curl -LO https://github.com/jordandelbar/paned/releases/download/v0.1.0/paned-v0.1.0-x86_64-linux.tar.xz
-    tar -xf paned-v0.1.0-x86_64-linux.tar.xz
-    install -Dm755 paned-v0.1.0-x86_64-linux/paned ~/.local/bin/paned
+    curl -fsSL https://raw.githubusercontent.com/jordandelbar/paned/main/install.sh | sh
 
-`~/.local/bin` has to be on your `PATH`. It needs glibc 2.35 or later, so Ubuntu 22.04, Debian 12 or
-anything more recent. Then run `paned` in your project.
+It puts the [latest release](https://github.com/jordandelbar/paned/releases/latest) in `~/.local/bin`,
+which has to be on your `PATH`. Run it again to update. You need glibc 2.35 or later, so Ubuntu 22.04,
+Debian 12 or anything more recent. Then run `paned` in your project.
+
+### With Nix
+
+To try it without installing anything:
+
+    nix run github:jordandelbar/paned
+
+To keep it:
+
+    nix profile install github:jordandelbar/paned
+
+Or in a flake, add `paned.url = "github:jordandelbar/paned"` to your inputs, and
+`inputs.paned.packages.x86_64-linux.default` to your packages. It's the same binary as in the
+release, so nothing gets compiled.
 
 ### From source
 
