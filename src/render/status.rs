@@ -99,7 +99,16 @@ fn message(
     };
     let (row, column) = (view.position.row + 1, view.position.column + 1);
     let mut line = format!("{mode} {name}{dirty} | {row}:{column}");
-    for part in [root.match_count(cx), server_progress(root, cx)] {
+    let hidden = root
+        .tabs
+        .iter()
+        .filter(|tab| tab.hidden && tab.is_dirty(cx));
+    let hidden = match hidden.count() {
+        0 => None,
+        1 => Some("1 unsaved file".to_string()),
+        count => Some(format!("{count} unsaved files")),
+    };
+    for part in [root.match_count(cx), hidden, server_progress(root, cx)] {
         line.extend(part.map(|part| format!(" | {part}")));
     }
     line

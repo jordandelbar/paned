@@ -75,7 +75,7 @@ fn draw_editor(
 
     if canvas.bar_rows > 0 {
         let labels = root.tabs.labels(&root.search_root, cx);
-        draw_buffer_line(canvas, &labels, root.tabs.active())?;
+        draw_buffer_line(canvas, &labels, root.tabs.active_label())?;
     }
     let empty = root.tab().is_blank(cx) && view.snapshot.buffer_snapshot().is_empty();
     let drawn = if empty && view.mode != Mode::Insert && !root.session.is_restoring() {

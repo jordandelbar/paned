@@ -89,8 +89,10 @@ impl Root {
                 } else if event.row < bar_rows {
                     let columns = terminal::size().map_or(0, |(columns, _)| columns.into());
                     let labels = self.tabs.labels(&self.search_root, cx);
-                    let clicked = render::label_at(&labels, self.tabs.active(), columns, at.x);
-                    if let Some(index) = clicked {
+                    let clicked =
+                        render::label_at(&labels, self.tabs.active_label(), columns, at.x);
+                    let clicked = clicked.and_then(|label| self.tabs.shown().nth(label));
+                    if let Some((index, _)) = clicked {
                         self.tabs.activate(index);
                         self.focus_active(window, cx);
                     }

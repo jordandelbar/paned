@@ -195,9 +195,10 @@ impl Root {
             }
         }
         self.open_edited(window, cx);
+        self.settle_hidden(cx);
     }
 
-    /// Files edited on the page get a tab, which is what saves them, warns before quitting and
+    /// Files edited on the page get a hidden tab, which is what saves them, warns before quitting and
     /// brings unsaved edits back.
     fn open_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let overviews = self.tabs.iter().filter_map(|tab| tab.overview.as_ref());
@@ -209,26 +210,30 @@ impl Root {
         for (path, buffer) in edited.collect::<BTreeMap<_, _>>() {
             let project = self.project.clone();
             let mut tab = Tab::new(project, buffer, path, window, cx);
-            tab.unseen = true;
+            tab.hidden = true;
             self.tabs.add(tab);
             self.unsaved_changed(cx);
         }
         cx.notify();
     }
 
-    /// Undoing on the page opens them again, so a file that is not on one any more keeps its tab.
-    pub fn close_unseen(&mut self, cx: &App) {
-        let on_page = |buffer: &Entity<Buffer>| {
+    /// Undoing on the page brings a hidden tab back, so it can go once its file is saved. Without
+    /// the page only the tab can undo, save or discard the edits, so then it has to show.
+    pub fn settle_hidden(&mut self, cx: &App) {
+        let hidden = self.tabs.iter().enumerate().filter(|(_, tab)| tab.hidden);
+        let (unsaved, saved) = hidden.partition::<Vec<_>, _>(|(_, tab)| tab.is_dirty(cx));
+        let on_page = |tab: &Tab| {
             let mut overviews = self.tabs.iter().filter_map(|tab| tab.overview.as_ref());
-            overviews.any(|overview| overview.has(buffer, cx))
+            overviews.any(|overview| overview.has(&tab.buffer, cx))
         };
-        let done = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, tab)| tab.unseen && !tab.is_dirty(cx) && on_page(&tab.buffer));
-        let done = done.map(|(index, _)| index).collect::<Vec<_>>();
-        for index in done.into_iter().rev() {
+        let alone = unsaved.into_iter().filter(|(_, tab)| !on_page(tab));
+        let alone = alone.map(|(index, _)| index).collect::<Vec<_>>();
+        let saved = saved.into_iter().map(|(index, _)| index);
+        let saved = saved.collect::<Vec<_>>();
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            tab.hidden &= !alone.contains(&index);
+        }
+        for index in saved.into_iter().rev() {
             self.tabs.remove(index);
         }
     }

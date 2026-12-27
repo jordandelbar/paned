@@ -130,7 +130,7 @@ impl Root {
             }
             this.update(cx, |this, cx| {
                 this.notice = notice;
-                this.close_unseen(cx);
+                this.settle_hidden(cx);
                 if how.quit && !failed {
                     this.quit(cx);
                 }

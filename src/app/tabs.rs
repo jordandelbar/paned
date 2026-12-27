@@ -25,8 +25,8 @@ pub struct Tab {
     pub path: Option<PathBuf>,
     /// Set for a page with parts of several files. Its `buffer` stays empty and only identifies the tab.
     pub overview: Option<Overview>,
-    /// Opened by an edit on such a page, and not looked at since.
-    pub unseen: bool,
+    /// Opened by an edit on such a page, to keep that safe, and not looked at since.
+    pub hidden: bool,
     pub news: News,
     _subscriptions: [Subscription; 2],
 }
@@ -108,7 +108,7 @@ impl Tab {
             buffer,
             path,
             overview: None,
-            unseen: false,
+            hidden: false,
         }
     }
 
@@ -200,7 +200,7 @@ impl Tabs {
     }
 
     pub fn activate(&mut self, index: usize) {
-        self.active = index.min(self.all.len() - 1);
+        self.active = index.min(self.all.len().saturating_sub(1));
     }
 
     pub fn position(&self, buffer: &Entity<Buffer>) -> Option<usize> {
@@ -226,31 +226,35 @@ impl Tabs {
         }
     }
 
+    pub fn shown(&self) -> impl Iterator<Item = (usize, &Tab)> {
+        self.all.iter().enumerate().filter(|(_, tab)| !tab.hidden)
+    }
+
+    /// Counted without the hidden ones, as the labels are.
+    pub fn active_label(&self) -> usize {
+        self.shown()
+            .take_while(|(index, _)| *index < self.active)
+            .count()
+    }
+
     fn cycle(&mut self, to: Direction, wrap: bool) {
-        let last = self.all.len() - 1;
-        self.active = match (to, self.active) {
+        let shown = self.shown().map(|(index, _)| index).collect::<Vec<_>>();
+        let last = shown.len() - 1;
+        let next = match (to, self.active_label()) {
             (Direction::Next, active) if active < last => active + 1,
             (Direction::Next, _) if wrap => 0,
             (Direction::Prev, active) if active > 0 => active - 1,
             (Direction::Prev, _) if wrap => last,
             (_, active) => active,
         };
-    }
-
-    fn close(&mut self, empty: impl FnOnce() -> Tab) -> Tab {
-        let closed = self.all.remove(self.active);
-        if self.all.is_empty() {
-            self.all.push(empty());
-        }
-        self.activate(self.active);
-        closed
+        self.active = shown[next];
     }
 
     pub fn labels(&self, root: &Path, cx: &App) -> Vec<String> {
         let file_name = |tab: &Tab| Some(tab.path.as_ref()?.file_name()?.to_owned());
         let label = |tab: &Tab| {
             let name = file_name(tab);
-            let same = self.all.iter().filter(|other| file_name(other) == name);
+            let same = self.shown().filter(|(_, other)| file_name(other) == name);
             match &name {
                 Some(name) if same.count() == 1 => {
                     format!("{}{}", name.display(), tab.dirty_mark(cx))
@@ -258,7 +262,7 @@ impl Tabs {
                 _ => tab.label(root, cx),
             }
         };
-        self.all.iter().map(label).collect()
+        self.shown().map(|(_, tab)| label(tab)).collect()
     }
 }
 
@@ -299,7 +303,7 @@ impl Root {
     }
 
     pub fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.tabs.current_mut().unseen = false;
+        self.tabs.current_mut().hidden = false;
         let focus_handle = gpui::Focusable::focus_handle(&self.tab().editor, cx);
         window.focus(&focus_handle, cx);
         cx.notify();
@@ -325,7 +329,7 @@ impl Root {
             };
             Match::new(tab.label(&self.search_root, cx), target)
         };
-        let buffers = self.tabs.iter().map(entry).collect();
+        let buffers = self.tabs.shown().map(|(_, tab)| entry(tab)).collect();
         self.picker = Some(Picker::new(Kind::Results, buffers));
         cx.notify();
     }
@@ -340,10 +344,20 @@ impl Root {
 
     pub fn discard_buffer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.project.clone();
-        let closed = self.tabs.close(|| {
-            let buffer = cx.new(|cx| Buffer::local("", cx));
-            Tab::new(project, buffer, None, window, cx)
-        });
+        let closed = self.tabs.all.remove(self.tabs.active);
+        self.settle_hidden(cx);
+        let shown = self.tabs.shown().map(|(index, _)| index);
+        let shown = shown.collect::<Vec<_>>();
+        let active = self.tabs.active;
+        let next = shown.iter().find(|index| **index >= active);
+        self.tabs.active = match next.or(shown.last()) {
+            Some(index) => *index,
+            None => {
+                let buffer = cx.new(|cx| Buffer::local("", cx));
+                self.tabs.add(Tab::new(project, buffer, None, window, cx));
+                self.tabs.all.len() - 1
+            }
+        };
         // Going back must not bring a discarded version of the file to life again.
         self.jumps.retain(|(buffer, _)| *buffer != closed.buffer);
         // Nor must opening the file again, as a comment or an open change can keep it loaded.
@@ -357,6 +371,6 @@ impl Root {
     }
 
     pub fn bar_rows(&self) -> u16 {
-        u16::from(self.tabs.all.len() > 1)
+        u16::from(self.tabs.shown().count() > 1)
     }
 }
