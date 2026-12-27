@@ -61,9 +61,30 @@ jobs:
         with:
           name: ${{ env.NAME }}
           path: ${{ env.NAME }}.tar.xz*
+      # release-please leaves a draft, so that install.sh never finds a release without its binary.
       - name: Publish
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" "$NAME.tar.xz" "$NAME.tar.xz.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          gh release upload "$TAG" "$NAME.tar.xz" "$NAME.tar.xz.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+      # The checksum is only known now, so the version in flake.nix changes here too.
+      - name: Update the nix package
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          hash=sha256-$(openssl dgst -sha256 -binary "$NAME.tar.xz" | base64)
+          gh auth setup-git
+          gh repo clone "$GITHUB_REPOSITORY" "$RUNNER_TEMP/main" -- --branch main --depth 1
+          cd "$RUNNER_TEMP/main"
+          sed -i -e "s|^\( *version = \)\".*\";|\1\"${TAG#v}\";|" -e "s|^\( *hash = \)\".*\";|\1\"$hash\";|" flake.nix
+          if git diff --quiet; then exit; fi
+          nix build --no-link --no-update-lock-file .
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "chore: update the nix package to $TAG"
+          git push origin main
