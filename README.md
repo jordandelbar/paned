@@ -6,7 +6,7 @@ engineering anymore, and you use herdr then it might make sense for you to try t
 Paned is Zed's editor in a terminal, and only the editor. I run it in a herdr pane next to a coding
 agent, to follow what it does, review it and send comments back.
 
-![Following an agent's changes, reviewing them on one page, commenting, then search and replace](docs/demo.gif)
+![Paned next to Claude Code in herdr: following its changes, reviewing them on one page, sending a comment back and seeing the fix arrive](docs/demo.gif)
 
 ## Features
 
@@ -21,6 +21,8 @@ agent, to follow what it does, review it and send comments back.
   theme, keymap and language servers.
 - **Picks up where you left**: your open files and unsent comments come back, and so do unsaved edits
   if the terminal was closed.
+
+![Searching the project while typing, then replacing in every file](docs/search.gif)
 
 If you use neither vim nor helix mode in Zed, you get a plain editor here too. Then it's `alt`
 instead of `space` (`alt-m` to comment, `alt-M` to send), `ctrl-s` to save and `ctrl-q` to quit.

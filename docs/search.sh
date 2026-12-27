@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Records docs/demo.gif: nix shell nixpkgs#{asciinema_3,asciinema-agg,gifsicle} -c docs/demo.sh
+# Records docs/search.gif: nix shell nixpkgs#{asciinema_3,asciinema-agg,gifsicle} -c docs/search.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 binary=${BINARY:-$PWD/../target/release/paned}
@@ -92,10 +92,6 @@ git init -q; git add .; git commit -qm start
 say() { tmux_ set -g status-left " ${1//%/%%}"; sleep "${2:-0.8}"; }
 keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.35; done; }
 type_() { local i; for ((i = 0; i < ${#1}; i++)); do tmux_ send-keys -l "${1:i:1}"; sleep "${2:-0.09}"; done; }
-agent() { # agent <file> <sed script>, written in one go as agents do
-  sed "$2" "$project/src/$1" >"$work/new"; cat "$work/new" >"$project/src/$1"
-}
-
 cat >"$work/tmux.conf" <<'F'
 set -g default-terminal tmux-256color
 set -as terminal-features ",*:RGB:usstyle"
@@ -114,19 +110,13 @@ TERM=xterm-256color COLORTERM=truecolor asciinema rec --quiet --headless --overw
   --command "tmux -L paned-demo-$$ attach" "$work/demo.cast" &
 sleep 1
 
-say 'paned: Zed'\''s editor in a terminal, next to your agent' 2
-say 'space F   follow what the agent changes' 0.8; keys Space F; sleep 1
-agent retry.rs 's|Some(Duration::from_secs(1))|let delay = Duration::from_millis(200);\n        Some(delay * 2u32.pow(attempt))|'; sleep 2.5
-agent client.rs 's|Some(delay) => thread::sleep(delay),|Some(delay) => {\n                        eprintln!("retry in {delay:?}");\n                        thread::sleep(delay);\n                    }|'; sleep 2.5
-keys Escape
-say 'space G   all changes on one page' 0.8; keys Space G; sleep 1.8
-say '] g   next change' 0.4; keys ']' g; sleep 0.8; keys ']' g; sleep 1.2
-say 'space m   comment on it for the agent' 0.8; keys Space m; type_ 'cap this at 10 seconds' 0.06; sleep 0.6; keys Enter; sleep 2
-say 'space /   search the project while you type' 0.8; keys Space /; type_ 'delay' 0.4; sleep 1.2; keys Enter; sleep 1
-say ':%s//pause/g   replace it in every file' 0.8; type_ ':%s//pause/g' 0.12; sleep 0.8; keys Enter; sleep 2.2
+say 'space /   search the project while you type' 0.8; keys Space /; type_ 'attempt' 0.3; sleep 1.2; keys Enter; sleep 1
+say ':%s//round/g   replace it in every file' 0.8; type_ ':%s//round/g' 0.12; sleep 0.8; keys Enter; sleep 2.2
 say ':w   save them all' 0.6; type_ ':w' 0.2; keys Enter; sleep 2.5
 tmux_ detach-client; wait
+# What tmux prints when it leaves.
+sed -i '/\[?1049l/,$d' "$work/demo.cast"
 
 agg --quiet --font-family 'JetBrains Mono' --font-size 15 --fps-cap 15 --idle-time-limit 3 "$work/demo.cast" "$work/demo.gif"
-gifsicle -O3 --lossy=40 --colors 128 "$work/demo.gif" -o demo.gif
-ls -l demo.gif
+gifsicle -O3 --lossy=40 --colors 128 "$work/demo.gif" -o search.gif
+ls -l search.gif
