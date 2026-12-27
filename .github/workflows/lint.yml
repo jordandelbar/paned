@@ -41,7 +41,7 @@ jobs:
       - name: Run local checks
         env:
           LEFTHOOK_EXCLUDE: ${{ steps.changes.outputs.code == 'false' && 'fmt,clippy' || '' }}
-        run: nix develop --no-update-lock-file -c lefthook run pre-push
+        run: nix develop --no-update-lock-file -c lefthook run pre-push --force
       - name: Check commit messages
         if: github.event_name != 'workflow_dispatch'
         env:

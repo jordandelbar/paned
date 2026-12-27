@@ -3,7 +3,7 @@ unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID
 # tmux runs commands in this shell, and fish expands $PATH in its own way.
 export SHELL=/bin/sh
 cd "$(dirname "${BASH_SOURCE[0]}")"
-binary=${BINARY:-$PWD/target/debug/paned}
+binary=${BINARY:-$PWD/../target/debug/paned}
 work=$(mktemp -d)
 session=paned-$(basename "$0" .sh)-$$
 tmux_() { tmux -L "$session" "$@"; }

@@ -26,11 +26,11 @@ pre-push:
       run: gitleaks git --redact --no-banner
     trailing-whitespace:
       file_types: text
-      exclude: ["screens/*.ansi"]
+      exclude: ["tests/screens/*.ansi"]
       run: trailing-whitespace-fixer {all_files}
     end-of-file:
       file_types: text
-      exclude: ["screens/*.ansi"]
+      exclude: ["tests/screens/*.ansi"]
       run: end-of-file-fixer {all_files}
     large-files:
       run: check-added-large-files --enforce-all --maxkb=1024 {all_files}
