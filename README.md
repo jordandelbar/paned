@@ -6,7 +6,7 @@ engineering anymore, and you use herdr then it might make sense for you to try t
 Paned is Zed's editor in a terminal, and only the editor. I run it in a herdr pane next to a coding
 agent, to follow what it does, review it and send comments back.
 
-![Paned next to Claude Code in herdr: following its changes, reviewing them on one page, sending a comment back and seeing the fix arrive](docs/demo.gif)
+![Paned next to pi in herdr: following its changes, reviewing them on one page, sending a comment back and seeing the fix arrive](docs/demo.gif)
 
 ## Features
 
