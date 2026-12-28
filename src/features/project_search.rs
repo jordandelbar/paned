@@ -107,7 +107,8 @@ impl Root {
             let index = project.update(cx, |project, cx| {
                 project.find_or_create_worktree(root, true, cx)
             });
-            index.await?;
+            let (root_worktree, _) = index.await?;
+            let root_id = root_worktree.read_with(cx, |worktree, _| worktree.id());
             let results = project.update(cx, |project, cx| project.search(query, cx));
             let mut found = Found {
                 files: Vec::new(),
@@ -117,6 +118,14 @@ impl Root {
             while let Ok(result) = results.rx.recv().await {
                 match result {
                     SearchResult::Buffer { buffer, ranges } => {
+                        let in_root = buffer.read_with(cx, |buffer, cx| {
+                            buffer
+                                .file()
+                                .is_some_and(|file| file.worktree_id(cx) == root_id)
+                        });
+                        if !in_root {
+                            continue;
+                        }
                         found.limited |= ranges.len() > left;
                         let points = buffer.read_with(cx, |text, _| {
                             let ranges = ranges.iter().take(left);

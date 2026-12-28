@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     app::{Root, tabs::dirty_mark},
-    zed::mode::Mode,
+    zed::mode::{Keys, Mode},
 };
 
 pub fn draw_status_line(
@@ -108,7 +108,15 @@ fn message(
         1 => Some("1 unsaved file".to_string()),
         count => Some(format!("{count} unsaved files")),
     };
-    for part in [root.match_count(cx), hidden, server_progress(root, cx)] {
+    let restricted = root
+        .is_restricted(cx)
+        .then(|| format!("restricted ({})", Keys::name(":trust", cx)));
+    for part in [
+        restricted,
+        root.match_count(cx),
+        hidden,
+        server_progress(root, cx),
+    ] {
         line.extend(part.map(|part| format!(" | {part}")));
     }
     line

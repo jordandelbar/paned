@@ -40,6 +40,7 @@ pub struct Root {
     pub project: Entity<Project>,
     pub tabs: Tabs,
     pub search_root: PathBuf,
+    pub has_project_root: bool,
     pub picker: Option<Picker>,
     pub changes: Changes,
     pub follow: Option<Follow>,

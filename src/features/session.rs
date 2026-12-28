@@ -12,7 +12,7 @@ use gpui::{App, Context, Entity, Task, Window};
 use language::{Bias, Buffer, Point};
 use serde::{Deserialize, Serialize};
 
-use crate::app::Root;
+use crate::{app::Root, features::trust};
 
 /// The most typing that a crash or a closed terminal can lose.
 // Writes the whole text of each unsaved file; save only the edits if huge files lag.
@@ -255,10 +255,8 @@ impl Root {
         let open = |path: &PathBuf, may_be_gone: bool, cx: &mut Context<Self>| {
             let path = path.clone();
             // Opening a missing file would create it on the next save.
-            let buffer = (path.is_file() || may_be_gone).then(|| {
-                self.project
-                    .update(cx, |project, cx| project.open_local_buffer(&path, cx))
-            });
+            let buffer = (path.is_file() || may_be_gone)
+                .then(|| trust::open_local_buffer(&self.project, path, cx));
             async move { buffer?.await.ok() }
         };
         let mut files = Vec::new();

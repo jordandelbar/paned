@@ -5,7 +5,10 @@ use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
 
 use super::{Root, tabs::Tab};
-use crate::{features::substitute, zed::mode::Keys};
+use crate::{
+    features::{substitute, trust},
+    zed::mode::Keys,
+};
 
 #[derive(Default)]
 pub struct Save {
@@ -46,9 +49,7 @@ impl Root {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Entity<Buffer>, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let open = self
-            .project
-            .update(cx, |project, cx| project.open_local_buffer(&path, cx));
+        let open = trust::open_local_buffer(&self.project, path.clone(), cx);
         self.after(open, cx, move |this, opened, window, cx| {
             match opened {
                 Ok(buffer) => {
@@ -188,6 +189,8 @@ impl Root {
             "bc!" => self.discard_buffer(window, cx),
             "q" | "qa" => self.quit(cx),
             "q!" | "qa!" => self.quit_and_discard(cx),
+            "trust" => self.trust_project(cx),
+            "untrust" => self.untrust_project(cx),
             other => match other.parse::<u32>() {
                 Ok(line) => {
                     let point = language::Point::new(line.saturating_sub(1), 0);

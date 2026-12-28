@@ -68,6 +68,9 @@ installs what it needs.
 ## Good to know
 
 - I only use it on Linux.
+- Projects open in restricted mode (no `.zed/settings.json` or language servers) until you run
+  `:trust`, pass `--trust` for one session, or set `"session": { "trust_all_worktrees": true }` in
+  Zed's `settings.json`.
 - It doesn't download language servers. Zed has to have them already, or they are on your `PATH`.
 - I can't promise support for this project. If something is missing for you, fork it and make it
   yours.

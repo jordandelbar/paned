@@ -30,11 +30,22 @@ impl Root {
             return;
         };
         cx.notify();
-        let worktrees = self
+        let all_worktrees = self
             .project
             .read(cx)
             .visible_worktrees(cx)
-            .map(|worktree| worktree.read(cx).snapshot())
+            .map(|worktree| {
+                let worktree = worktree.read(cx);
+                (worktree.is_single_file(), worktree.snapshot())
+            })
+            .collect::<Vec<_>>();
+        // When a directory worktree is open, skip single-file worktrees (e.g. files opened
+        // outside the project or the initial loose file) so they do not pollute or duplicate `space f`.
+        let has_directory = all_worktrees.iter().any(|(single, _)| !*single);
+        let worktrees = all_worktrees
+            .into_iter()
+            .filter(|(single, _)| !has_directory || !*single)
+            .map(|(_, snapshot)| snapshot)
             .collect::<Vec<_>>();
 
         picker.cancel.store(true, Ordering::Release);

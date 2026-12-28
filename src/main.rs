@@ -15,6 +15,7 @@ mod features {
     pub mod search;
     pub mod session;
     pub mod substitute;
+    pub mod trust;
 }
 
 mod zed {
@@ -44,11 +45,14 @@ use gpui::AsyncApp;
 use app::{Message, mouse, start};
 use zed::clipboard;
 
-const USAGE: &str = "usage: paned [file | directory]
+const USAGE: &str = "usage: paned [--trust] [file | directory]
 
   Settings, theme, key bindings and vim, helix or no such mode come from Zed's own config, also when it
   changes while paned runs, but the keys below stay as they are. Pause after space, g, ] or [ to
   see what can come next.
+
+  Projects start restricted (no project settings, language servers or git) until trusted with :trust,
+  --trust for one run, or Zed's session.trust_all_worktrees setting.
 
   Without a file, the files, cursors and unsent comments from last time in this project come back.
   Unsaved edits do too if the terminal was closed, and undo takes them out again.
@@ -57,6 +61,7 @@ const USAGE: &str = "usage: paned [file | directory]
   space b, g n, g p           pick a buffer, next, previous (shift-l and shift-h too)
   :bc :bc!                    close the buffer, discarding changes
   :w :wa :q :q! :wq :<line>   save, save all, quit, go to line
+  :trust :untrust             trust or untrust this project (enables project settings, LSP and git)
   g d, g r, ctrl-o            definition, all references on one page, back
   space k, space r, space a   docs, rename, code actions (helix mode)
   space d                     the full error or warning on this line, or else the next one
@@ -142,12 +147,13 @@ impl Drop for TerminalGuard {
 
 async fn run(
     path: PathBuf,
+    trust: bool,
     notice: String,
     redraw: mpsc::UnboundedSender<Message>,
     mut messages: mpsc::UnboundedReceiver<Message>,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let window = start::open(path, notice, redraw, cx).await?;
+    let window = start::open(path, trust, notice, redraw, cx).await?;
     loop {
         let (columns, rows) = terminal::size()?;
         window.update(cx, |root, window, cx| {
@@ -206,6 +212,7 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
 
 fn main() -> Result<()> {
     let mut file = None;
+    let mut trust = false;
     for argument in std::env::args_os().skip(1) {
         match argument.to_str() {
             Some("-h" | "--help") => {
@@ -217,6 +224,7 @@ fn main() -> Result<()> {
                 util::shell_env::print_env();
                 return Ok(());
             }
+            Some("--trust") => trust = true,
             _ if file.is_none() => file = Some(argument),
             _ => bail!("{USAGE}"),
         }
@@ -253,7 +261,7 @@ fn main() -> Result<()> {
                 let initialized = start::init(cx);
                 cx.spawn(async move |cx| {
                     let result = match initialized {
-                        Ok(notice) => run(path, notice, sender, receiver, cx).await,
+                        Ok(notice) => run(path, trust, notice, sender, receiver, cx).await,
                         Err(error) => Err(error),
                     };
                     if let Err(error) = result
