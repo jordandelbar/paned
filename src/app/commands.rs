@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gpui::{Context, Entity, TaskExt as _, Window};
+use gpui::{Context, Entity, Task, TaskExt as _, Window};
 use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
 
@@ -49,7 +49,17 @@ impl Root {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Entity<Buffer>, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let open = trust::open_local_buffer(&self.project, path.clone(), cx);
+        // Reuse an already-open tab for the same path (e.g. a loose file whose folder worktree
+        // was opened later by `space f` or `space /`) instead of creating a duplicate buffer.
+        let existing = self
+            .tabs
+            .iter()
+            .find(|tab| tab.path.as_ref() == Some(&path))
+            .map(|tab| tab.buffer.clone());
+        let open = match existing {
+            Some(buffer) => Task::ready(Ok(buffer)),
+            None => trust::open_local_buffer(&self.project, path.clone(), cx),
+        };
         self.after(open, cx, move |this, opened, window, cx| {
             match opened {
                 Ok(buffer) => {
