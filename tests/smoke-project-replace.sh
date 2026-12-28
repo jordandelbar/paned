@@ -52,4 +52,53 @@ keys Space /; type_ 'needle'; keys Enter; expect 'of 151' 'finds in all'
 keys ':'; type_ '%s//pin/g'; keys Enter; expect 'in 151 files' 'replaces in all' 50; keys ':' w Enter; expect 'saved' 'and saves all' 100
 without ' more1.txt ' 'without leaving their tabs'
 [[ $(cat "$project"/src/*.txt | grep -c needle) == 0 ]] || fail 'none is left'; echo 'ok: none is left'
+keys ':' q '!' Enter; expect QUIT 'quits'
+
+# Loose file outside any git repo: project search & replace must reuse the open dirty buffer.
+loose=$work/loose
+mkdir -p "$loose"
+printf 'my zebra\n' >"$loose/a.txt"
+printf 'other zebra\n' >"$loose/b.txt"
+stop; rm -rf "$work/state"
+tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$loose" "$binary a.txt 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
+expect 'NORMAL | a.txt | 1:1' 'opens loose file'
+keys i; type_ 'EDIT '; keys Escape
+expect '1 EDIT my zebra' 'edits loose file without saving'
+keys Space /; type_ 'zebra'; expect 'match 1 of 2' 'project search finds open dirty loose file and sibling'
+keys Enter
+expect 'EDIT my zebra' 'search results show unsaved edits from open buffer'
+keys ':'; type_ '%s//lion/g'; keys Enter
+expect '2 replaced on 2 lines in 2 files' 'replaces in both files'
+keys ':'; type_ 'wa'; keys Enter
+expect 'saved' 'saves both files'
+[[ $(cat "$loose/a.txt") == 'EDIT my lion' ]] || fail "loose file kept both edit and replace (got: $(cat "$loose/a.txt"))"
+[[ $(cat "$loose/b.txt") == 'other lion' ]] || fail "sibling file replaced (got: $(cat "$loose/b.txt"))"
+echo 'ok: loose file keeps both unsaved edit and project replace on :wa'
+
+# Unsaved match added only in memory is also found by project search, and space f reuses the tab.
+keys ':' b c Enter
+expect 'NORMAL | a.txt' 'returns to loose file'
+keys g g i; type_ 'freshword '; keys Escape
+keys Space /; type_ 'freshword'; expect 'match 1 of 1' 'finds unsaved-only match in loose file'; keys Escape
+keys Space f; type_ 'a.txt'; expect '> a.txt' 'picker lists loose file'; keys Enter
+expect '1 freshword EDIT my lion' 'space f reuses the open dirty buffer'
+keys ':' q '!' Enter; expect QUIT 'quits'
+
+# Open gitignored file inside a git repo must stay excluded from project search & replace.
+printf 'secret.env\n' >"$project/.gitignore"
+printf 'secret_zebra\n' >"$project/secret.env"
+printf 'secret_zebra\n' >"$project/src/tracked.txt"
+commit_all "$project"
+rm -rf "$work/state"; start secret.env
+expect 'NORMAL | secret.env | 1:1' 'opens gitignored file'
+keys Space /; type_ 'secret_zebra'; expect 'match 1 of 1' 'project search skips open gitignored file'
+keys Enter
+keys ':'; type_ '%s//secret_lion/g'; keys Enter
+expect '1 replaced on 1 line in 1 file' 'replaces only in tracked file'
+keys ':'; type_ 'wa'; keys Enter
+expect 'saved' 'saves tracked file'
+[[ $(cat "$project/src/tracked.txt") == 'secret_lion' ]] || fail 'tracked file should be updated'
+[[ $(cat "$project/secret.env") == 'secret_zebra' ]] || fail 'gitignored file must remain untouched'
+echo 'ok: project replace skips open gitignored files'
+keys ':' q '!' Enter; expect QUIT 'quits'
 echo 'all good'

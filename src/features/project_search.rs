@@ -1,4 +1,9 @@
-use std::{ops::Range, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    path::PathBuf,
+    time::Duration,
+};
 
 use anyhow::Result;
 use editor::Direction;
@@ -12,6 +17,7 @@ use crate::app::{
 };
 
 use super::{
+    navigation::path_of,
     overview::{Listed, Page},
     search::{Case, Query, bad_pattern, build},
 };
@@ -102,18 +108,27 @@ impl Root {
     ) -> Task<Result<Found>> {
         let root = self.search_root.clone();
         let project = self.project.clone();
+        // A file opened outside a repository lives in its own single-file worktree; when search
+        // later opens the folder worktree, reuse the already-open buffer so edits cannot diverge.
+        let open_tabs = self
+            .tabs
+            .iter()
+            .filter_map(|tab| Some((tab.path.clone()?, tab.buffer.clone())))
+            .collect::<HashMap<PathBuf, Entity<Buffer>>>();
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(PAUSE).await;
             let index = project.update(cx, |project, cx| {
-                project.find_or_create_worktree(root, true, cx)
+                project.find_or_create_worktree(root.clone(), true, cx)
             });
             let (root_worktree, _) = index.await?;
             let root_id = root_worktree.read_with(cx, |worktree, _| worktree.id());
+            let local_query = query.clone();
             let results = project.update(cx, |project, cx| project.search(query, cx));
             let mut found = Found {
                 files: Vec::new(),
                 limited: false,
             };
+            let mut matched_open = HashSet::new();
             let mut left = limit;
             while let Ok(result) = results.rx.recv().await {
                 match result {
@@ -126,16 +141,49 @@ impl Root {
                         if !in_root {
                             continue;
                         }
-                        found.limited |= ranges.len() > left;
-                        let points = buffer.read_with(cx, |text, _| {
-                            let ranges = ranges.iter().take(left);
-                            let points = ranges
-                                .map(|range| range.start.to_point(text)..range.end.to_point(text));
-                            points.collect::<Vec<_>>()
-                        });
-                        left -= points.len();
-                        if !points.is_empty() {
-                            found.files.push((buffer, points));
+                        let path = cx.update(|cx| path_of(&buffer, cx));
+                        if let Some(ref path) = path
+                            && let Some(open) = open_tabs.get(path)
+                            && *open != buffer
+                        {
+                            if !matched_open.insert(path.clone()) {
+                                continue;
+                            }
+                            let snapshot = open.read_with(cx, |text, _| text.snapshot());
+                            let offsets = local_query
+                                .search_with_limit(&snapshot, None, left + 1)
+                                .await;
+                            found.limited |= offsets.len() > left;
+                            let points = offsets
+                                .into_iter()
+                                .take(left)
+                                .map(|range| {
+                                    snapshot.offset_to_point(range.start)
+                                        ..snapshot.offset_to_point(range.end)
+                                })
+                                .collect::<Vec<_>>();
+                            left -= points.len();
+                            if !points.is_empty() {
+                                found.files.push((open.clone(), points));
+                            }
+                        } else {
+                            if let Some(path) = path
+                                && open_tabs.contains_key(&path)
+                            {
+                                matched_open.insert(path);
+                            }
+                            found.limited |= ranges.len() > left;
+                            let points = buffer.read_with(cx, |text, _| {
+                                let ranges = ranges.iter().take(left);
+                                let points = ranges.map(|range| {
+                                    range.start.to_point(text)..range.end.to_point(text)
+                                });
+                                points.collect::<Vec<_>>()
+                            });
+                            left -= points.len();
+                            if !points.is_empty() {
+                                found.files.push((buffer, points));
+                            }
                         }
                     }
                     SearchResult::LimitReached => found.limited = true,
@@ -143,6 +191,43 @@ impl Root {
                 }
                 if found.limited {
                     break;
+                }
+            }
+            if !found.limited {
+                for (path, open) in open_tabs {
+                    if !path.starts_with(&root) || matched_open.contains(&path) {
+                        continue;
+                    }
+                    // Buffers already in the root worktree were searched (or intentionally
+                    // skipped, e.g. gitignored files) by `project.search`.
+                    let in_root_worktree = open.read_with(cx, |buffer, cx| {
+                        buffer
+                            .file()
+                            .is_some_and(|file| file.worktree_id(cx) == root_id)
+                    });
+                    if in_root_worktree {
+                        continue;
+                    }
+                    let snapshot = open.read_with(cx, |text, _| text.snapshot());
+                    let offsets = local_query
+                        .search_with_limit(&snapshot, None, left + 1)
+                        .await;
+                    found.limited |= offsets.len() > left;
+                    let points = offsets
+                        .into_iter()
+                        .take(left)
+                        .map(|range| {
+                            snapshot.offset_to_point(range.start)
+                                ..snapshot.offset_to_point(range.end)
+                        })
+                        .collect::<Vec<_>>();
+                    left -= points.len();
+                    if !points.is_empty() {
+                        found.files.push((open, points));
+                    }
+                    if found.limited {
+                        break;
+                    }
                 }
             }
             Ok(found)
