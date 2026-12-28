@@ -12,7 +12,7 @@ use language::{Buffer, LanguageRegistry};
 use managed_resources::{
     ManagedResourceStore, ResourceCommand, ResourcePermission, ResourcePermissionRequest,
 };
-use project::{LocalProjectFlags, Project};
+use project::{LocalProjectFlags, Project, trusted_worktrees::TrustedWorktrees};
 use theme::ActiveTheme as _;
 
 use super::{
@@ -23,6 +23,7 @@ use crate::{
     features::{
         problems,
         session::{Saved, Session},
+        trust,
     },
     picker::{Kind, Picker},
     zed::{
@@ -90,6 +91,7 @@ impl Root {
         let settings = config::settings().context("settings.json")?;
         let keymap = config::keymap(cx).context("keymap.json")?;
         let (mode, notice) = config::apply(settings, CELL_HEIGHT, cx);
+        trust::sync_setting(cx);
         keys::bind(mode, keymap, cx)?;
         let languages = self.project.read(cx).languages().clone();
         languages.set_theme(cx.theme().clone());
@@ -159,7 +161,7 @@ fn new_project(cx: &mut App) -> (Entity<Project>, Option<Extensions>, Option<Str
         // so that servers and compilers are the ones the project asks for.
         None,
         LocalProjectFlags {
-            init_worktree_trust: false,
+            init_worktree_trust: true,
             watch_global_configs: false,
         },
         cx,
@@ -173,7 +175,7 @@ fn subscriptions(
     window: &mut Window,
     cx: &mut Context<Root>,
 ) -> Vec<Subscription> {
-    vec![
+    let mut subs = vec![
         cx.observe_pending_input(window, Root::pending_keys_changed),
         cx.observe_self(move |_, _| {
             // The receiver only goes away while quitting, with nothing left to draw.
@@ -210,23 +212,35 @@ fn subscriptions(
                 this.refresh_picker(cx);
             }
         }),
-    ]
+    ];
+    if let Some(trusted) = TrustedWorktrees::try_get_global(cx) {
+        subs.push(cx.subscribe(&trusted, |_, _, _, cx| cx.notify()));
+    }
+    subs
 }
 
 pub async fn open(
     path: PathBuf,
+    trust: bool,
     notice: String,
     redraw: mpsc::UnboundedSender<Message>,
     cx: &mut AsyncApp,
 ) -> Result<WindowHandle<Root>> {
+    let mut notice = cx.update(|cx| trust::init(&path, cx)).unwrap_or(notice);
     let (project, extensions, problem) = cx.update(new_project);
-    let mut notice = problem.unwrap_or(notice);
+    if let Some(problem) = problem {
+        notice = problem;
+    }
 
-    // Zed finds git repositories by scanning a visible worktree, so open the repository root.
-    let repository = path.ancestors().find(|dir| dir.join(".git").exists());
+    // Prefer `.git` so a nested `.zed` folder inside a repository does not shrink the root.
+    let project_root = path
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .or_else(|| path.ancestors().find(|dir| dir.join(".zed").exists()));
     let is_directory = path.is_dir();
-    let search_root = match repository {
-        Some(repository) => repository,
+    let has_project_root = project_root.is_some() || is_directory;
+    let search_root = match project_root {
+        Some(root) => root,
         None if is_directory => &path,
         None => path.parent().unwrap_or(&path),
     }
@@ -234,10 +248,26 @@ pub async fn open(
     // Zed looks up some project files, such as rust-toolchain.toml, relative to its own folder.
     std::env::set_current_dir(&search_root)
         .with_context(|| format!("opening {}", search_root.display()))?;
-    if repository.is_some() || is_directory {
+    if trust {
+        let target = if has_project_root {
+            &search_root
+        } else {
+            &path
+        };
+        cx.update(|cx| trust::trust_for_session(target, &project, cx));
+    }
+    if has_project_root {
         project
             .update(cx, |project, cx| {
                 project.find_or_create_worktree(&search_root, true, cx)
+            })
+            .await?;
+    } else {
+        // Open loose files as a visible single-file worktree so Zed enforces trust checks
+        // (invisible worktrees skip trust checks and would start language servers immediately).
+        project
+            .update(cx, |project, cx| {
+                project.find_or_create_worktree(&path, true, cx)
             })
             .await?;
     }
@@ -275,6 +305,7 @@ pub async fn open(
                 project,
                 tabs: Tabs::new(tab),
                 search_root,
+                has_project_root,
                 picker: None,
                 changes: Default::default(),
                 follow: None,
