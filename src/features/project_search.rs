@@ -17,7 +17,7 @@ use crate::app::{
 };
 
 use super::{
-    navigation::path_of,
+    navigation::{path_of, real_path},
     overview::{Listed, Page},
     search::{Case, Query, bad_pattern, build},
 };
@@ -110,10 +110,11 @@ impl Root {
         let project = self.project.clone();
         // A file opened outside a repository lives in its own single-file worktree; when search
         // later opens the folder worktree, reuse the already-open buffer so edits cannot diverge.
+        // Real paths, so that a file and the symlinks to it count as one.
         let open_tabs = self
             .tabs
             .iter()
-            .filter_map(|tab| Some((tab.path.clone()?, tab.buffer.clone())))
+            .filter_map(|tab| Some((real_path(tab.path.as_deref()?), tab.buffer.clone())))
             .collect::<HashMap<PathBuf, Entity<Buffer>>>();
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(PAUSE).await;
@@ -128,7 +129,7 @@ impl Root {
                 files: Vec::new(),
                 limited: false,
             };
-            let mut matched_open = HashSet::new();
+            let mut seen = HashSet::new();
             let mut left = limit;
             while let Ok(result) = results.rx.recv().await {
                 match result {
@@ -142,13 +143,16 @@ impl Root {
                             continue;
                         }
                         let path = cx.update(|cx| path_of(&buffer, cx));
-                        if let Some(ref path) = path
+                        let path = path.map(|path| real_path(&path));
+                        if let Some(path) = &path
+                            && !seen.insert(path.clone())
+                        {
+                            continue;
+                        }
+                        if let Some(path) = &path
                             && let Some(open) = open_tabs.get(path)
                             && *open != buffer
                         {
-                            if !matched_open.insert(path.clone()) {
-                                continue;
-                            }
                             let snapshot = open.read_with(cx, |text, _| text.snapshot());
                             let offsets = local_query
                                 .search_with_limit(&snapshot, None, left + 1)
@@ -167,11 +171,6 @@ impl Root {
                                 found.files.push((open.clone(), points));
                             }
                         } else {
-                            if let Some(path) = path
-                                && open_tabs.contains_key(&path)
-                            {
-                                matched_open.insert(path);
-                            }
                             found.limited |= ranges.len() > left;
                             let points = buffer.read_with(cx, |text, _| {
                                 let ranges = ranges.iter().take(left);
@@ -195,7 +194,7 @@ impl Root {
             }
             if !found.limited {
                 for (path, open) in open_tabs {
-                    if !path.starts_with(&root) || matched_open.contains(&path) {
+                    if !path.starts_with(&root) || seen.contains(&path) {
                         continue;
                     }
                     // Buffers already in the root worktree were searched (or intentionally

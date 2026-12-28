@@ -101,4 +101,30 @@ expect 'saved' 'saves tracked file'
 [[ $(cat "$project/secret.env") == 'secret_zebra' ]] || fail 'gitignored file must remain untouched'
 echo 'ok: project replace skips open gitignored files'
 keys ':' q '!' Enter; expect QUIT 'quits'
+
+# A file and a symlink to it are one file, in a repository or not.
+for kind in loose repository; do
+  links=$work/links-$kind
+  mkdir -p "$links"
+  printf 'my zebra\n' >"$links/real.txt"; ln -s real.txt "$links/link.txt"
+  printf 'other zebra\n' >"$links/other.txt"
+  if [[ $kind == repository ]]; then git init -q "$links"; commit_all "$links"; fi
+  stop; rm -rf "$work/state"
+  tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$links" "$binary link.txt 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
+  expect 'NORMAL | real.txt | 1:1' "$kind: opens the file behind a symlink"
+  keys i; type_ 'EDIT '; keys Escape
+  expect '1 EDIT my zebra' "$kind: edits it without saving"
+  keys Space f; type_ 'link.txt'; expect '> link.txt' "$kind: picker lists the symlink"; keys Enter
+  expect '1 EDIT my zebra' "$kind: space f on the symlink reuses the open buffer"
+  keys Space /; type_ 'zebra'; expect 'match 1 of 2' "$kind: project search lists the file once"
+  keys Enter; keys ':'; type_ '%s//lion/g'; keys Enter
+  expect '2 replaced on 2 lines in 2 files' "$kind: replaces it once"
+  keys ':'; type_ 'wa'; keys Enter
+  expect 'saved' "$kind: saves"
+  [[ $(cat "$links/real.txt") == 'EDIT my lion' ]] || fail "$kind: keeps the edit and the replace (got: $(cat "$links/real.txt"))"
+  [[ $(cat "$links/other.txt") == 'other lion' ]] || fail "$kind: replaces in the other file"
+  [[ -L $links/link.txt ]] || fail "$kind: the symlink stays a symlink"
+  echo "ok: $kind: a symlinked file keeps both unsaved edit and project replace on :wa"
+  keys ':' q '!' Enter; expect QUIT 'quits'
+done
 echo 'all good'

@@ -6,7 +6,7 @@ use workspace::item::{Item as _, SaveOptions};
 
 use super::{Root, tabs::Tab};
 use crate::{
-    features::{substitute, trust},
+    features::{navigation::real_path, substitute, trust},
     zed::mode::Keys,
 };
 
@@ -49,12 +49,14 @@ impl Root {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Entity<Buffer>, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        // Reuse an already-open tab for the same path (e.g. a loose file whose folder worktree
-        // was opened later by `space f` or `space /`) instead of creating a duplicate buffer.
+        // Reuse an already-open tab for the same file (e.g. a loose file whose folder worktree
+        // was opened later by `space f` or `space /`, or a symlink to it) instead of creating a
+        // duplicate buffer.
+        let real = real_path(&path);
         let existing = self
             .tabs
             .iter()
-            .find(|tab| tab.path.as_ref() == Some(&path))
+            .find(|tab| tab.path.as_deref().map(real_path).as_ref() == Some(&real))
             .map(|tab| tab.buffer.clone());
         let open = match existing {
             Some(buffer) => Task::ready(Ok(buffer)),
