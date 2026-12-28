@@ -24,6 +24,11 @@ pub fn path_of(buffer: &Entity<Buffer>, cx: &gpui::App) -> Option<PathBuf> {
         .map(|file| language::LocalFile::abs_path(file, cx))
 }
 
+/// One file can have several paths, through symlinks.
+pub fn real_path(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.into())
+}
+
 fn targets(links: Result<Option<Vec<LocationLink>>>) -> Result<Vec<Location>> {
     let links = links?.unwrap_or_default();
     Ok(links.into_iter().map(|link| link.target).collect())
