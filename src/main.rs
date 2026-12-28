@@ -19,6 +19,7 @@ mod features {
 }
 
 mod zed {
+    pub mod appearance;
     pub mod clipboard;
     pub mod config;
     pub mod extensions;
@@ -28,7 +29,8 @@ mod zed {
 use std::{
     io::{self, Write as _},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use anyhow::{Result, bail};
@@ -150,6 +152,7 @@ async fn run(
     path: PathBuf,
     trust: bool,
     notice: String,
+    appearance: Arc<Mutex<gpui::WindowAppearance>>,
     redraw: mpsc::UnboundedSender<Message>,
     mut messages: mpsc::UnboundedReceiver<Message>,
     cx: &mut AsyncApp,
@@ -186,6 +189,12 @@ async fn run(
                 Message::Terminal(event) => window.update(cx, |root, window, cx| {
                     root.handle_event(event, window, cx);
                 })?,
+                Message::Appearance(detected) => {
+                    if let Ok(mut current) = appearance.lock() {
+                        *current = detected;
+                    }
+                    window.update(cx, |root, _, cx| root.appearance_changed(cx))?;
+                }
                 Message::TerminalClosed => {
                     window.update(cx, |root, _, cx| root.save_session(cx))?;
                     bail!("terminal closed")
@@ -239,13 +248,42 @@ fn main() -> Result<()> {
     }));
 
     let guard = TerminalGuard::enter()?;
+    let detected = zed::appearance::detect();
+    let appearance = Arc::new(Mutex::new(detected.appearance));
     let (sender, receiver) = mpsc::unbounded();
     std::thread::spawn({
         let sender = sender.clone();
+        let pending_reply = detected.pending_reply;
         move || {
-            while let Ok(event) = event::read() {
-                if sender.unbounded_send(Message::Terminal(event)).is_err() {
+            let mut filter = zed::appearance::LateReplyFilter::new(pending_reply);
+            loop {
+                if filter.is_buffering() {
+                    match event::poll(Duration::from_millis(50)) {
+                        Ok(false) => {
+                            for buffered in filter.flush() {
+                                if sender.unbounded_send(Message::Terminal(buffered)).is_err() {
+                                    return;
+                                }
+                            }
+                            continue;
+                        }
+                        Err(_) => break,
+                        Ok(true) => {}
+                    }
+                }
+                let Ok(event) = event::read() else {
+                    break;
+                };
+                let filtered = filter.push(event);
+                if let Some(late) = filtered.appearance
+                    && sender.unbounded_send(Message::Appearance(late)).is_err()
+                {
                     return;
+                }
+                for event in filtered.events {
+                    if sender.unbounded_send(Message::Terminal(event)).is_err() {
+                        return;
+                    }
                 }
             }
             sender.unbounded_send(Message::TerminalClosed).ok();
@@ -253,7 +291,8 @@ fn main() -> Result<()> {
     });
 
     let failure = Arc::new(std::sync::Mutex::new(None));
-    let platform = clipboard::TerminalPlatform::new(gpui_platform::current_platform(true));
+    let platform =
+        clipboard::TerminalPlatform::new(gpui_platform::current_platform(true), appearance.clone());
     gpui::Application::with_platform(std::rc::Rc::new(platform))
         .with_assets(assets::Assets)
         .run({
@@ -262,7 +301,9 @@ fn main() -> Result<()> {
                 let initialized = start::init(cx);
                 cx.spawn(async move |cx| {
                     let result = match initialized {
-                        Ok(notice) => run(path, trust, notice, sender, receiver, cx).await,
+                        Ok(notice) => {
+                            run(path, trust, notice, appearance, sender, receiver, cx).await
+                        }
                         Err(error) => Err(error),
                     };
                     if let Err(error) = result
