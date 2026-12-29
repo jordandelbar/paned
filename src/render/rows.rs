@@ -33,6 +33,7 @@ const INDENT_GUIDE: char = '▏';
 
 pub struct Marks {
     hunks: Vec<(Range<u32>, DiffHunkStatus)>,
+    word_diffs: Vec<Range<DisplayPoint>>,
     guides: Vec<IndentGuide>,
     found: Vec<Range<DisplayPoint>>,
     fresh: Vec<Range<DisplayPoint>>,
@@ -42,7 +43,17 @@ pub struct Marks {
 
 impl Marks {
     pub fn new(root: &mut Root, view: &View, window: &mut Window, cx: &mut Context<Root>) -> Self {
-        let hunks = view.snapshot.buffer_snapshot().diff_hunks();
+        let hunks = view
+            .snapshot
+            .buffer_snapshot()
+            .diff_hunks()
+            .collect::<Vec<_>>();
+        let word_diffs = hunks
+            .iter()
+            .filter(|hunk| hunk.status().is_modified())
+            .flat_map(|hunk| hunk.word_diffs.iter().cloned())
+            .collect::<Vec<_>>();
+        let word_diffs = visible_matches(&word_diffs, view);
         let found = if root.search.is_shown() {
             visible_matches(&root.matches(cx), view)
         } else {
@@ -51,8 +62,10 @@ impl Marks {
         let symbol = root.picker.as_ref().and_then(|picker| picker.symbol());
         Self {
             hunks: hunks
+                .into_iter()
                 .map(|hunk| (hunk.row_range.start.0..hunk.row_range.end.0, hunk.status()))
                 .collect(),
+            word_diffs,
             guides: root.tab().editor.clone().update(cx, |editor, cx| {
                 indent_guides(editor, &view.snapshot, view.rows.clone(), window, cx)
             }),
@@ -386,6 +399,20 @@ impl RowPainter<'_> {
             })
         } else if self.marks.fresh.iter().any(|range| range.contains(&at)) {
             background.blend(self.canvas.status.created.opacity(0.3))
+        } else if let Some(diff_status) = self.row.info.diff_status
+            && self
+                .marks
+                .word_diffs
+                .iter()
+                .any(|range| range.contains(&at))
+        {
+            match diff_status.kind {
+                DiffHunkStatusKind::Added => background.blend(colors.version_control_word_added),
+                DiffHunkStatusKind::Deleted => {
+                    background.blend(colors.version_control_word_deleted)
+                }
+                DiffHunkStatusKind::Modified => background,
+            }
         } else {
             background
         }
