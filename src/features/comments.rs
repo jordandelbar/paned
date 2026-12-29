@@ -35,6 +35,8 @@ pub struct Comment {
     range: Range<language::Anchor>,
     /// The old text, for a comment on lines that are gone. `range` is then where they were.
     removed: Option<String>,
+    /// Diff title when commenting on a read-only historic diff view.
+    context: Option<String>,
     text: String,
 }
 
@@ -52,12 +54,15 @@ impl Comment {
         let rows = self.rows(cx);
         let path = self.path.strip_prefix(folder).unwrap_or(&self.path);
         let mut text = format!("{}:{}", path.display(), rows.start + 1);
+        if self.removed.is_none() && rows.len() > 1 {
+            text += &format!("-{}", rows.end);
+        }
+        if let Some(context) = &self.context {
+            text += &format!(" (in diff: {context})");
+        }
         if let Some(removed) = &self.removed {
             let comment = &self.text;
             return format!("{text}, removed here:\n```\n{removed}\n```\nComment: {comment}");
-        }
-        if rows.len() > 1 {
-            text += &format!("-{}", rows.end);
         }
         let last = rows.end - 1;
         let whole = Point::new(rows.start, 0)..Point::new(last, buffer.line_len(last));
@@ -233,13 +238,26 @@ impl Root {
             Some(index) => self.comments[index].text = text,
             None if text.is_empty() => return,
             None => {
-                let path = path_of(&buffer, cx).or_else(|| self.tab().path.clone());
+                let path = path_of(&buffer, cx)
+                    .or_else(|| self.tab().path.clone())
+                    .or_else(|| {
+                        buffer
+                            .read(cx)
+                            .file()
+                            .map(|file| self.search_root.join(file.full_path(cx)))
+                    });
                 let Some(path) = path else {
                     return;
                 };
+                let context = self
+                    .tab()
+                    .overview
+                    .as_ref()
+                    .and_then(|overview| overview.diff_context());
                 self.comments.push(Comment {
                     range: comment_range(buffer.read(cx), rows),
                     removed: self.removed_lines(cx),
+                    context,
                     buffer,
                     path,
                     text,
@@ -262,17 +280,21 @@ impl Root {
     }
 
     pub fn saved_comments(&self, cx: &App) -> Vec<SavedComment> {
-        let saved = self.comments.iter().map(|comment| {
-            let rows = comment.rows(cx);
-            SavedComment {
-                path: comment.path.clone(),
-                first_row: rows.start,
-                last_row: rows.end - 1,
-                line: line_text(comment.buffer.read(cx), rows.start),
-                removed: comment.removed.clone(),
-                text: comment.text.clone(),
-            }
-        });
+        let saved = self
+            .comments
+            .iter()
+            .filter(|comment| comment.context.is_none())
+            .map(|comment| {
+                let rows = comment.rows(cx);
+                SavedComment {
+                    path: comment.path.clone(),
+                    first_row: rows.start,
+                    last_row: rows.end - 1,
+                    line: line_text(comment.buffer.read(cx), rows.start),
+                    removed: comment.removed.clone(),
+                    text: comment.text.clone(),
+                }
+            });
         saved.collect()
     }
 
@@ -292,12 +314,20 @@ impl Root {
             path: saved.path.clone(),
             range,
             removed: saved.removed.clone(),
+            context: None,
             text: saved.text.clone(),
         });
     }
 
     pub fn unsent_comments(&self) -> usize {
         self.comments.len()
+    }
+
+    pub fn unsent_diff_comments(&self) -> usize {
+        self.comments
+            .iter()
+            .filter(|comment| comment.context.is_some())
+            .count()
     }
 
     pub fn send_comments(&mut self, cx: &mut Context<Self>) {

@@ -154,6 +154,9 @@ impl Substitute {
 impl Root {
     // Matches within one line only, as almost every :s does.
     pub fn substitute(&mut self, substitute: Substitute, cx: &mut Context<Self>) -> Result<()> {
+        if self.tab().is_read_only() {
+            bail!("buffer is read-only");
+        }
         let mut pattern = substitute.pattern.clone();
         if pattern.is_empty()
             && let Some(text) = self.search.text()

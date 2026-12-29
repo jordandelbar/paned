@@ -120,6 +120,10 @@ impl Tab {
         self.path.is_none() && self.overview.is_none() && !self.is_dirty(cx)
     }
 
+    pub fn is_read_only(&self) -> bool {
+        self.overview.as_ref().is_some_and(|page| page.is_diff())
+    }
+
     pub fn dirty_mark(&self, cx: &App) -> &'static str {
         dirty_mark(self.buffer.read(cx))
     }
@@ -139,6 +143,16 @@ impl Tab {
         Some((buffer, path))
     }
 
+    /// File path under the cursor for any overview buffer, including read-only historic diffs.
+    pub fn display_path_under_cursor(&self, cx: &App) -> Option<PathBuf> {
+        let editor = self.editor.read(cx);
+        let page = editor.buffer().read(cx);
+        let head = editor.selections.newest_anchor().head();
+        let (head, _) = page.snapshot(cx).anchor_to_buffer_anchor(head)?;
+        let buffer = page.buffer(head.buffer_id)?;
+        path_of(&buffer, cx).or_else(|| buffer.read(cx).file().map(|file| file.full_path(cx)))
+    }
+
     pub fn go_to(&self, point: Point, window: &mut Window, cx: &mut App) {
         self.editor.update(cx, |editor, cx| {
             editor.go_to_singleton_buffer_point(point, window, cx)
@@ -151,7 +165,7 @@ impl Tab {
 
     pub fn name(&self, root: &Path) -> String {
         if let Some(overview) = &self.overview {
-            return overview.name().into();
+            return overview.name();
         }
         self.path.as_ref().map_or_else(
             || "[no file]".into(),

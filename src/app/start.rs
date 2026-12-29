@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     features::{
+        diff_view::DiffInput,
         problems,
         session::{Saved, Session},
         trust,
@@ -229,6 +230,7 @@ fn subscriptions(
 pub async fn open(
     path: PathBuf,
     trust: bool,
+    initial_diff: Option<DiffInput>,
     notice: String,
     redraw: mpsc::UnboundedSender<Message>,
     cx: &mut AsyncApp,
@@ -288,10 +290,14 @@ pub async fn open(
         (buffer, Some(path))
     };
 
-    let saved = Saved::load(&search_root).unwrap_or_else(|error| {
-        notice = format!("saved session ignored: {error:#}");
-        Default::default()
-    });
+    let saved = if initial_diff.is_some() {
+        None
+    } else {
+        Some(Saved::load(&search_root).unwrap_or_else(|error| {
+            notice = format!("saved session ignored: {error:#}");
+            Default::default()
+        }))
+    };
 
     let (columns, rows) = terminal::size()?;
     let options = WindowOptions {
@@ -308,6 +314,10 @@ pub async fn open(
             let focus_handle = gpui::Focusable::focus_handle(&tab.editor, cx);
             window.focus(&focus_handle, cx);
             let subscriptions = subscriptions(&project, redraw, window, cx);
+            let session = match saved {
+                Some(saved) => Session::new(saved, is_directory),
+                None => Session::ephemeral(),
+            };
             let mut root = Root {
                 project,
                 tabs: Tabs::new(tab),
@@ -315,6 +325,7 @@ pub async fn open(
                 has_project_root,
                 picker: None,
                 changes: Default::default(),
+                diff_generation: 0,
                 follow: None,
                 mouse: Default::default(),
                 comments: Vec::new(),
@@ -326,11 +337,15 @@ pub async fn open(
                 explain: false,
                 popup: Default::default(),
                 hints: Default::default(),
-                session: Session::new(saved, is_directory),
+                session,
                 window: window.window_handle(),
                 _subscriptions: subscriptions,
             };
-            root.restore_session(cx);
+            if let Some(diff) = initial_diff {
+                root.show_diff(diff, cx);
+            } else {
+                root.restore_session(cx);
+            }
             root.watch_config(cx);
             root
         })

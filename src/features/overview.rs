@@ -20,11 +20,12 @@ use crate::{
 
 use super::navigation::path_of;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Page {
     Changes,
     Results { limited: bool },
     References,
+    Diff { title: Option<String> },
 }
 
 pub struct Listed {
@@ -39,7 +40,7 @@ pub struct Overview {
     pub kind: Page,
     page: Entity<MultiBuffer>,
     files: BTreeSet<PathKey>,
-    _edits: Subscription,
+    _edits: Option<Subscription>,
 }
 
 impl Root {
@@ -102,7 +103,7 @@ impl Root {
         let files = files.collect::<Vec<_>>();
         self.remember_position(cx);
         self.fill_page(
-            self.page_of(Page::Changes),
+            self.page_of(&Page::Changes),
             Page::Changes,
             files,
             window,
@@ -111,8 +112,8 @@ impl Root {
         self.start_page(window, cx);
     }
 
-    fn page_of(&self, kind: Page) -> Option<usize> {
-        let is_kind = |tab: &Tab| tab.overview.as_ref().is_some_and(|page| page.kind == kind);
+    fn page_of(&self, kind: &Page) -> Option<usize> {
+        let is_kind = |tab: &Tab| tab.overview.as_ref().is_some_and(|page| page.kind == *kind);
         self.tabs.iter().position(is_kind)
     }
 
@@ -145,7 +146,7 @@ impl Root {
             Some(file.buffer.read(cx).anchor_before(start))
         });
         self.remember_position(cx);
-        let open = self.page_of(Page::References);
+        let open = self.page_of(&Page::References);
         self.fill_page(open, Page::References, files, window, cx);
         if let Some(first) = first {
             self.search_reference(first, window, cx);
@@ -212,15 +213,16 @@ impl Root {
                         this.open_edited(window, cx);
                     }
                 });
+                let is_results = matches!(kind, Page::Results { .. });
                 let overview = Overview {
                     kind,
                     page,
                     files: shown,
-                    _edits: edits,
+                    _edits: Some(edits),
                 };
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
                 // A search can still be cancelled, which goes back to a blank tab too.
-                if matches!(kind, Page::Results { .. }) {
+                if is_results {
                     self.tabs.add(tab);
                     self.tabs.activate(usize::MAX);
                 } else {
@@ -291,24 +293,73 @@ impl Root {
         if let Some((buffer, path)) = self.tab().file_under_cursor(cx) {
             let point = self.tab().cursor(cx);
             self.jump(buffer, path, Some(point), window, cx);
+            return;
+        }
+        if self.tab().is_read_only()
+            && let Some(rel) = self.tab().display_path_under_cursor(cx)
+        {
+            let point = self.tab().cursor(cx);
+            let full = if rel.is_absolute() {
+                rel.clone()
+            } else {
+                self.search_root.join(&rel)
+            };
+            if !full.exists() {
+                self.notice = format!("{} does not exist on disk", rel.display());
+                cx.notify();
+                return;
+            }
+            self.open_at(full, point, cx);
         }
     }
 }
 
 impl Overview {
+    pub fn read_only(kind: Page, page: Entity<MultiBuffer>, files: BTreeSet<PathKey>) -> Self {
+        Self {
+            kind,
+            page,
+            files,
+            _edits: None,
+        }
+    }
+
     pub fn page(&self) -> Entity<MultiBuffer> {
         self.page.clone()
+    }
+
+    pub fn files(&self) -> impl Iterator<Item = &PathKey> {
+        self.files.iter()
+    }
+
+    pub fn replace_files(&mut self, files: BTreeSet<PathKey>, kind: Page) {
+        self.files = files;
+        self.kind = kind;
+    }
+
+    pub fn is_diff(&self) -> bool {
+        matches!(self.kind, Page::Diff { .. })
+    }
+
+    pub fn diff_context(&self) -> Option<String> {
+        match &self.kind {
+            Page::Diff { title: Some(title) } => Some(title.clone()),
+            Page::Diff { title: None } => Some("read-only diff".into()),
+            _ => None,
+        }
     }
 
     pub fn is_cut_off(&self) -> bool {
         self.kind == Page::Results { limited: true }
     }
 
-    pub fn name(&self) -> &'static str {
-        match self.kind {
-            Page::Changes => "[all changes]",
-            Page::Results { .. } => "[search results]",
-            Page::References => "[references]",
+    pub fn name(&self) -> String {
+        match &self.kind {
+            Page::Changes => "[all changes]".into(),
+            Page::Results { .. } => "[search results]".into(),
+            Page::References => "[references]".into(),
+            Page::Diff { title: Some(title) } => format!("[diff: {title}]"),
+            Page::Diff { title: None } => "[diff]".into(),
         }
     }
 
