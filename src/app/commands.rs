@@ -1,5 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
+use anyhow::Result;
 use gpui::{Context, Entity, Task, TaskExt as _, Window};
 use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
@@ -111,10 +112,21 @@ impl Root {
         let project = self.project.clone();
         let saves = tabs
             .into_iter()
-            .map(|tab| (tab.editor.clone(), tab.buffer.clone()))
-            .collect::<Vec<_>>()
+            .map(|tab| (tab.editor.clone(), tab.buffer.clone(), tab.path.clone()))
+            .collect::<Vec<_>>();
+        for (_, _, path) in &saves {
+            if let Some(parent) = path.as_deref().and_then(Path::parent)
+                && !parent.as_os_str().is_empty()
+                && !parent.exists()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                self.notice = format!("save failed: {error:#}");
+                return;
+            }
+        }
+        let saves = saves
             .into_iter()
-            .map(|(editor, buffer)| {
+            .map(|(editor, buffer, _)| {
                 let save = editor.update(cx, |editor, cx| {
                     editor.save(SaveOptions::default(), project.clone(), window, cx)
                 });
@@ -203,14 +215,155 @@ impl Root {
             "q!" | "qa!" => self.quit_and_discard(cx),
             "trust" => self.trust_project(cx),
             "untrust" => self.untrust_project(cx),
-            other => match other.parse::<u32>() {
-                Ok(line) => {
-                    let point = language::Point::new(line.saturating_sub(1), 0);
-                    self.tab().go_to(point, window, cx);
+            other => {
+                let (head, arg) = match other.split_once(char::is_whitespace) {
+                    Some((head, rest)) => (head, Some(rest.trim())),
+                    None => (other, None),
+                };
+                match (head, arg) {
+                    ("e" | "edit" | "o" | "open", Some(path)) if !path.is_empty() => {
+                        self.edit_path(path, cx);
+                    }
+                    ("e!" | "edit!" | "o!" | "open!", Some(path)) if !path.is_empty() => {
+                        self.edit_path(path, cx);
+                    }
+                    ("e" | "edit" | "o" | "open", None | Some("")) => self.reload_buffer(false, cx),
+                    ("e!" | "edit!" | "o!" | "open!", None | Some("")) => {
+                        self.reload_buffer(true, cx);
+                    }
+                    _ => match other.parse::<u32>() {
+                        Ok(line) => {
+                            let point = language::Point::new(line.saturating_sub(1), 0);
+                            self.tab().go_to(point, window, cx);
+                        }
+                        Err(_) => self.notice = format!("not a paned command: {other}"),
+                    },
                 }
-                Err(_) => self.notice = format!("not a paned command: {other}"),
-            },
+            }
         }
         cx.notify();
+    }
+
+    fn edit_path(&mut self, raw: &str, cx: &mut Context<Self>) {
+        match resolve_path(&self.search_root, raw) {
+            Ok(path) if path.is_dir() => {
+                let shown = path.strip_prefix(&self.search_root).unwrap_or(&path);
+                self.notice = format!("{} is a directory", shown.display());
+            }
+            Ok(path) => self.open_file(path, cx),
+            Err(error) => self.notice = format!("cannot open {raw}: {error:#}"),
+        }
+    }
+
+    fn reload_buffer(&mut self, force: bool, cx: &mut Context<Self>) {
+        let tab = self.tab();
+        let Some(path) = tab.path.clone() else {
+            self.notice = "no file to reload".into();
+            return;
+        };
+        if !force && tab.is_dirty(cx) {
+            self.notice = format!("unsaved changes ({} discards them)", Keys::name(":e!", cx));
+            return;
+        }
+        if !path.exists() {
+            self.notice = format!("{} does not exist on disk", tab.name(&self.search_root));
+            return;
+        }
+        let buffers = [tab.buffer.clone()].into_iter().collect();
+        let reload = self
+            .project
+            .update(cx, |project, cx| project.reload_buffers(buffers, false, cx));
+        self.after(reload, cx, |this, result, _, cx| {
+            this.notice = match result {
+                Ok(_) => "reloaded".into(),
+                Err(error) => format!("reload failed: {error:#}"),
+            };
+            cx.notify();
+        })
+        .detach();
+    }
+}
+
+pub fn expand_tilde(raw: &str) -> PathBuf {
+    if raw == "~" {
+        return std::env::home_dir().unwrap_or_else(|| PathBuf::from(raw));
+    }
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(home) = std::env::home_dir()
+    {
+        return home.join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+pub fn resolve_path(root: &Path, raw: &str) -> Result<PathBuf> {
+    let expanded = expand_tilde(raw);
+    let combined = if expanded.is_absolute() {
+        expanded
+    } else {
+        root.join(expanded)
+    };
+    let clean = normalize_lexical(&std::path::absolute(&combined)?);
+    if let Ok(real) = clean.canonicalize() {
+        return Ok(real);
+    }
+    // Canonicalize the deepest existing ancestor so symlinks and `..` match compiler paths
+    // even when creating a file inside directories that do not exist yet.
+    let mut missing = Vec::new();
+    let mut current = clean.as_path();
+    while !current.exists() {
+        let Some(name) = current.file_name() else {
+            return Ok(clean);
+        };
+        missing.push(name.to_os_string());
+        let Some(parent) = current.parent() else {
+            return Ok(clean);
+        };
+        current = parent;
+    }
+    let mut resolved = current
+        .canonicalize()
+        .unwrap_or_else(|_| current.to_path_buf());
+    for part in missing.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_relative_and_nested_new_paths() {
+        let dir = std::env::temp_dir().join(format!("paned-resolve-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let real_dir = dir.canonicalize().unwrap();
+
+        assert_eq!(
+            resolve_path(&dir, "src/new.rs").unwrap(),
+            real_dir.join("src/new.rs")
+        );
+        assert_eq!(
+            resolve_path(&dir, "src/../brand/new/file.rs").unwrap(),
+            real_dir.join("brand/new/file.rs")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

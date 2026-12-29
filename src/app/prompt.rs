@@ -1,8 +1,10 @@
+use std::path::Path;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
-use super::Root;
+use super::{Root, commands::expand_tilde};
 use crate::features::search::Case;
 use editor::Direction;
 
@@ -29,14 +31,30 @@ impl PromptKind {
 }
 
 #[derive(Clone)]
+struct Completion {
+    prefix: String,
+    matches: Vec<String>,
+    index: usize,
+}
+
+#[derive(Clone)]
 pub struct Prompt {
     pub kind: PromptKind,
     pub text: String,
+    completion: Option<Completion>,
 }
 
 impl Prompt {
     pub fn new(kind: PromptKind, text: String) -> Self {
-        Self { kind, text }
+        Self {
+            kind,
+            text,
+            completion: None,
+        }
+    }
+
+    pub fn clear_completion(&mut self) {
+        self.completion = None;
     }
 
     pub fn shown(&self, columns: usize) -> String {
@@ -59,7 +77,7 @@ impl Root {
         };
         match key.code {
             KeyCode::Enter => {
-                let Some(Prompt { kind, text }) = self.prompt.take() else {
+                let Some(Prompt { kind, text, .. }) = self.prompt.take() else {
                     return;
                 };
                 match kind {
@@ -77,14 +95,23 @@ impl Root {
                     }
                 }
             }
+            KeyCode::Tab | KeyCode::BackTab => {
+                if matches!(prompt.kind, PromptKind::Command) {
+                    let forward =
+                        key.code == KeyCode::Tab && !key.modifiers.contains(KeyModifiers::SHIFT);
+                    complete_command_path(prompt, &self.search_root, forward);
+                }
+            }
             KeyCode::Esc => self.cancel_prompt(window, cx),
             KeyCode::Backspace => {
+                prompt.clear_completion();
                 if prompt.text.pop().is_none() {
                     self.cancel_prompt(window, cx);
                 }
                 self.preview_search(window, cx);
             }
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                prompt.clear_completion();
                 prompt.text.clear();
                 self.preview_search(window, cx);
             }
@@ -93,6 +120,7 @@ impl Root {
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
             {
+                prompt.clear_completion();
                 prompt.text.push(character);
                 self.preview_search(window, cx);
             }
@@ -115,5 +143,142 @@ impl Root {
         self.prompt = None;
         self.restore_origin(window, cx);
         self.cancel_project_search(window, cx);
+    }
+}
+
+fn split_path_command(text: &str) -> Option<(&str, &str)> {
+    let trimmed = text.trim_start();
+    let leading = text.len() - trimmed.len();
+    for command in ["edit!", "open!", "edit", "open", "e!", "o!", "e", "o"] {
+        if let Some(rest) = trimmed.strip_prefix(command)
+            && let Some(first) = rest.chars().next()
+            && first.is_whitespace()
+        {
+            let spaces = rest.len() - rest.trim_start().len();
+            let split = leading + command.len() + spaces;
+            return Some((&text[..split], &text[split..]));
+        }
+    }
+    None
+}
+
+fn complete_command_path(prompt: &mut Prompt, root: &Path, forward: bool) {
+    if let Some(completion) = prompt.completion.as_mut() {
+        let len = completion.matches.len();
+        completion.index = if forward {
+            (completion.index + 1) % len
+        } else {
+            (completion.index + len - 1) % len
+        };
+        prompt.text = format!(
+            "{}{}",
+            completion.prefix, completion.matches[completion.index]
+        );
+        return;
+    }
+
+    let Some((command, typed)) = split_path_command(&prompt.text) else {
+        return;
+    };
+    let (dir_text, name_prefix) = match typed.rfind('/') {
+        Some(slash) => (&typed[..=slash], &typed[slash + 1..]),
+        None => ("", typed),
+    };
+    let search_dir = if dir_text.is_empty() {
+        root.to_path_buf()
+    } else {
+        let expanded = expand_tilde(dir_text);
+        if expanded.is_absolute() {
+            expanded
+        } else {
+            root.join(expanded)
+        }
+    };
+    let Ok(entries) = std::fs::read_dir(&search_dir) else {
+        return;
+    };
+    let show_hidden = name_prefix.starts_with('.');
+    let mut matches = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let mut name = entry.file_name().into_string().ok()?;
+            if (!show_hidden && name.starts_with('.')) || !name.starts_with(name_prefix) {
+                return None;
+            }
+            if entry.path().is_dir() {
+                name.push('/');
+            }
+            Some(name)
+        })
+        .collect::<Vec<_>>();
+    matches.sort();
+    if matches.is_empty() {
+        return;
+    }
+    let prefix = format!("{command}{dir_text}");
+    if matches.len() == 1 {
+        prompt.text = format!("{prefix}{}", matches[0]);
+        return;
+    }
+    let common = common_prefix(&matches);
+    if common.len() > name_prefix.len() {
+        prompt.text = format!("{prefix}{common}");
+        return;
+    }
+    let index = if forward { 0 } else { matches.len() - 1 };
+    prompt.text = format!("{prefix}{}", matches[index]);
+    prompt.completion = Some(Completion {
+        prefix,
+        matches,
+        index,
+    });
+}
+
+fn common_prefix(items: &[String]) -> String {
+    let Some(first) = items.first() else {
+        return String::new();
+    };
+    let mut end = first.len();
+    for item in &items[1..] {
+        end = first[..end]
+            .char_indices()
+            .zip(item.chars())
+            .take_while(|((_, a), b)| a == b)
+            .last()
+            .map_or(0, |((index, ch), _)| index + ch.len_utf8());
+    }
+    first[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completes_and_cycles_paths_in_edit_command() {
+        let dir = std::env::temp_dir().join(format!("paned-complete-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/alpha.rs"), "").unwrap();
+        std::fs::write(dir.join("src/alpine.rs"), "").unwrap();
+        std::fs::write(dir.join(".hidden"), "").unwrap();
+
+        let mut prompt = Prompt::new(PromptKind::Command, "e s".into());
+        complete_command_path(&mut prompt, &dir, true);
+        assert_eq!(prompt.text, "e src/");
+
+        complete_command_path(&mut prompt, &dir, true);
+        assert_eq!(prompt.text, "e src/alp");
+
+        complete_command_path(&mut prompt, &dir, true);
+        assert_eq!(prompt.text, "e src/alpha.rs");
+
+        complete_command_path(&mut prompt, &dir, true);
+        assert_eq!(prompt.text, "e src/alpine.rs");
+
+        complete_command_path(&mut prompt, &dir, false);
+        assert_eq!(prompt.text, "e src/alpha.rs");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

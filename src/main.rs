@@ -62,6 +62,7 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   :bc :bc!                    close the buffer, discarding changes
   :w :wa :q :q! :wq :<line>   save, save all, quit, go to line
   :trust :untrust             trust or untrust this project (enables project settings, LSP and git)
+  :e <path> :o <path>         open or create a file (tab completes paths; :e! reloads)
   g d, g r, ctrl-o            definition, all references on one page, back
   space k, space r, space a   docs, rename, code actions (helix mode)
   space d                     the full error or warning on this line, or else the next one

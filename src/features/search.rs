@@ -227,7 +227,7 @@ impl Root {
     }
 
     pub fn preview_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Prompt { kind, text }) = self.prompt.clone() else {
+        let Some(Prompt { kind, text, .. }) = self.prompt.clone() else {
             return;
         };
         let to = match kind {

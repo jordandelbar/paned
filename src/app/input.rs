@@ -116,6 +116,7 @@ impl Root {
             picker.query.extend(line);
             self.picker_query_changed(cx);
         } else if let Some(prompt) = self.prompt.as_mut() {
+            prompt.clear_completion();
             prompt.text.extend(line);
             self.preview_search(window, cx);
         } else {
