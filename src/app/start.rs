@@ -97,6 +97,13 @@ impl Root {
         languages.set_theme(cx.theme().clone());
         Ok(notice)
     }
+
+    /// Re-applies the theme when a slow terminal replies to the appearance query after startup.
+    pub fn appearance_changed(&mut self, cx: &mut Context<Self>) {
+        theme::SystemAppearance::init(cx);
+        let _ = self.apply_config(cx);
+        cx.notify();
+    }
 }
 
 pub fn window_size(columns: u16, rows: u16, reserved: u16) -> gpui::Size<gpui::Pixels> {

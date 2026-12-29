@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     rc::Rc,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
@@ -25,15 +25,17 @@ const TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct TerminalPlatform {
     headless: Rc<dyn Platform>,
+    appearance: Arc<Mutex<WindowAppearance>>,
     /// The last copies, which know more than their text, such as the cursor each part came from.
     clipboard: RefCell<Option<ClipboardItem>>,
     primary: RefCell<Option<ClipboardItem>>,
 }
 
 impl TerminalPlatform {
-    pub fn new(headless: Rc<dyn Platform>) -> Self {
+    pub fn new(headless: Rc<dyn Platform>, appearance: Arc<Mutex<WindowAppearance>>) -> Self {
         Self {
             headless,
+            appearance,
             clipboard: RefCell::default(),
             primary: RefCell::default(),
         }
@@ -222,7 +224,10 @@ impl Platform for TerminalPlatform {
         self.headless.open_window(handle, options)
     }
     fn window_appearance(&self) -> WindowAppearance {
-        self.headless.window_appearance()
+        self.appearance
+            .lock()
+            .map(|appearance| *appearance)
+            .unwrap_or(WindowAppearance::Dark)
     }
     fn open_url(&self, url: &str) {
         self.headless.open_url(url)

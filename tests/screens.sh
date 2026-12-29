@@ -26,6 +26,8 @@ fi
 mode=$1 group=$2
 source "$(dirname "$0")/smoke-lib.sh"
 unset ZED_FILE_WATCHER_MODE
+# Reference screens were recorded in One Light; pin a light terminal for deterministic compares.
+export COLORFGBG="0;15"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 project=$work/project
 mkdir -p "$work/bin" "$work/config/zed" "$project/src/deep"

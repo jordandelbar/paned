@@ -1,5 +1,5 @@
-# Leaves the real clipboard and herdr alone.
-unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID
+# Leaves the real clipboard, herdr and terminal color hint alone.
+unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID COLORFGBG
 # tmux runs commands in this shell, and fish expands $PATH in its own way.
 export SHELL=/bin/sh
 cd "$(dirname "${BASH_SOURCE[0]}")"

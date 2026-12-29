@@ -32,6 +32,7 @@ const CELL_HEIGHT: f32 = 10.;
 
 pub enum Message {
     Terminal(Event),
+    Appearance(gpui::WindowAppearance),
     TerminalClosed,
     Redraw,
 }

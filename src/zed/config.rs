@@ -4,7 +4,9 @@ use std::{
 };
 
 use anyhow::Result;
-use gpui::{App, KeyBinding, KeyBindingContextPredicate, KeyContext, UpdateGlobal as _};
+use gpui::{
+    App, KeyBinding, KeyBindingContextPredicate, KeyContext, UpdateGlobal as _, WindowAppearance,
+};
 use serde_json::{Value, json};
 use settings::{KeymapFile, KeymapFileLoadResult, SettingsStore};
 use theme::{ActiveTheme as _, ThemeRegistry};
@@ -41,12 +43,7 @@ pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (Keys, String) 
     merge(&mut user, overrides(keys, cell_height));
     let mut with_defaults = defaults();
     merge(&mut with_defaults, user);
-    let mut user = with_defaults;
-    // "system" means dark, as a headless window cannot see the desktop's preference; ask
-    // the terminal for its background colour (OSC 11) if light terminals matter.
-    if user["theme"]["mode"] == json!("system") {
-        user["theme"]["mode"] = json!("dark");
-    }
+    let user = with_defaults;
 
     let user_text = user.to_string();
     let applied = SettingsStore::update_global(cx, |store, cx| {
@@ -67,7 +64,14 @@ pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (Keys, String) 
     }
     theme_settings::reload_theme(cx);
     let theme = &user["theme"];
-    let wanted = match theme["mode"].as_str() {
+    let mode = match theme["mode"].as_str() {
+        Some("system") => match cx.window_appearance() {
+            WindowAppearance::Light | WindowAppearance::VibrantLight => Some("light"),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Some("dark"),
+        },
+        other => other,
+    };
+    let wanted = match mode {
         Some(mode) => theme[mode].as_str(),
         None => theme.as_str(),
     };
