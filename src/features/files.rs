@@ -6,6 +6,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+const MAX_LINKS: u8 = 40;
+
 /// Which file a path leads to. One file can have several paths, through symlinks.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FileIdentity(PathBuf);
@@ -37,6 +39,21 @@ impl FilePath {
         &self.identity
     }
 
+    pub fn is_symlink(&self) -> bool {
+        !self.identity.is_at(&self.path)
+    }
+
+    pub fn without_target(self) -> Self {
+        Self {
+            identity: FileIdentity(self.path.clone()),
+            path: self.path,
+        }
+    }
+
+    pub fn set_real(&mut self, path: &Path) {
+        self.identity = FileIdentity::of(path);
+    }
+
     pub fn is_same_file(&self, other: &Self) -> bool {
         self.identity == other.identity
     }
@@ -47,9 +64,9 @@ impl FilePath {
 }
 
 #[derive(Serialize, Deserialize)]
-struct StoredPath {
+pub struct StoredPath {
     path: PathBuf,
-    real: Option<PathBuf>,
+    pub real: Option<PathBuf>,
 }
 
 impl From<StoredPath> for FilePath {
@@ -98,6 +115,10 @@ impl Deref for FilePath {
 /// The real path of a file, which may not exist yet. As the system does it, `..` after a symlink is
 /// the parent of the folder that the symlink leads to. Compilers report errors under this path.
 pub fn resolve(path: &Path) -> io::Result<PathBuf> {
+    resolve_links(path, MAX_LINKS)
+}
+
+fn resolve_links(path: &Path, left: u8) -> io::Result<PathBuf> {
     let path = std::path::absolute(path)?;
     if let Ok(real) = path.canonicalize() {
         return Ok(real);
@@ -111,6 +132,11 @@ pub fn resolve(path: &Path) -> io::Result<PathBuf> {
         real.push(part);
         if let Ok(found) = real.canonicalize() {
             real = found;
+        } else if left > 0
+            && let Ok(target) = real.read_link()
+        {
+            real.pop();
+            real = resolve_links(&real.join(target), left - 1)?;
         }
     }
     Ok(real)
@@ -145,7 +171,10 @@ mod tests {
         std::fs::write(dir.join("nested/real.rs"), "").unwrap();
         std::os::unix::fs::symlink("nested/src", dir.join("link")).unwrap();
         std::os::unix::fs::symlink("nested/real.rs", dir.join("link.rs")).unwrap();
+        std::os::unix::fs::symlink("nested/later.rs", dir.join("dangling")).unwrap();
+        std::os::unix::fs::symlink("missing/../loop", dir.join("loop")).unwrap();
         let real = dir.canonicalize().unwrap();
+        assert!(resolve(&dir.join("loop")).is_ok());
 
         for (typed, expected) in [
             ("nested/new.rs", "nested/new.rs"),
@@ -153,6 +182,7 @@ mod tests {
             ("missing/../new.rs", "new.rs"),
             ("link/../real.rs", "nested/real.rs"),
             ("link/../new.rs", "nested/new.rs"),
+            ("dangling", "nested/later.rs"),
             ("link/deep/new.rs", "nested/src/deep/new.rs"),
         ] {
             assert_eq!(resolve_typed(&dir, typed).unwrap(), real.join(expected));

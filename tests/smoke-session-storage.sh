@@ -53,4 +53,15 @@ echo '{}' >"$work/state/paned/=$(sed 's/%/%25/g; s|/|%2F|g' <<<"$work/a%b").json
 start "$work/a%b" ''; expect 'percent draft' 'also next to a newer session'
 command_ 'q!'; expect QUIT 'quits'
 start "$work/a/b" ''; expect 'Find a file' 'and it is gone from the old one'; without 'percent' 'for good'
+
+for order in 'a/b a%b' 'a%b a/b'; do
+  stop; rm -rf "$work/state"; mkdir -p "$work/state/paned"
+  echo "{\"files\":[$(old "$work/a%b" 'percent draft'),$(old "$work/a/b" 'slash draft')],\"comments\":[]}" >"$shared"
+  for project in $order; do
+    [[ $project == 'a/b' ]] && own=slash other=percent || own=percent other=slash
+    start "$work/$project" ''; expect "1 $own draft" "an old session of all of $project has its edit"; without "$other" 'and no other'
+    [[ $(screen) != *'a%b/'* && $(screen) != *'a/b/'* ]] || fail 'in one tab'; echo 'ok: in one tab'
+    command_ 'q!'; expect QUIT 'discards it'
+  done
+done
 echo 'all good'

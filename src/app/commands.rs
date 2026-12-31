@@ -59,8 +59,10 @@ impl Root {
     }
 
     pub fn open_buffer(&self, path: PathBuf, cx: &mut App) -> Task<Result<Entity<Buffer>>> {
-        let open = self.tabs.with_file(&FileIdentity::of(&path));
-        match open.and_then(Tab::buffer) {
+        let file = FileIdentity::of(&path);
+        let open = self.tabs.with_file(&file);
+        let open = open.and_then(Tab::buffer);
+        match open.or_else(|| self.comments.buffer_of(&file)) {
             Some(buffer) => Task::ready(Ok(buffer.clone())),
             None => trust::open_local_buffer(&self.project, path, cx),
         }
@@ -119,6 +121,16 @@ impl Root {
             return;
         }
         if how != Save::Overwrite
+            && let Some((tab, _)) = files.iter().find(|(_, file)| file.is_replaced(cx))
+        {
+            let name = tab.name(&self.search_root);
+            self.notice = format!(
+                "{name} leads to another file now ({} overwrites it)",
+                Keys::name(":w!", cx)
+            );
+            return;
+        }
+        if how != Save::Overwrite
             && let Some((tab, _)) = files
                 .iter()
                 .find(|(_, file)| file.buffer.read(cx).has_conflict())
@@ -135,6 +147,11 @@ impl Root {
             .into_iter()
             .map(|(tab, file)| (tab.editor.clone(), file.buffer.clone(), file.path.clone()))
             .collect::<Vec<_>>();
+        for file in self.tabs.files_mut() {
+            if saves.iter().any(|(_, buffer, _)| *buffer == file.buffer) {
+                file.identify(cx);
+            }
+        }
         for (_, _, path) in &saves {
             if let Some(parent) = path.as_deref().and_then(Path::parent)
                 && !parent.as_os_str().is_empty()

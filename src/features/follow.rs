@@ -117,12 +117,13 @@ impl Root {
     /// Notes what each reload brought, even for files that are not shown because another one changed
     /// at the same time. Otherwise their next change would lead to this one.
     pub fn reloaded(&mut self, buffer: &Entity<Buffer>, cx: &mut Context<Self>) {
-        if self.follow.is_none() {
-            return;
-        }
         let Some(file) = self.tabs.files_mut().find(|file| file.buffer == *buffer) else {
             return;
         };
+        file.identify(cx);
+        if self.follow.is_none() {
+            return;
+        }
         file.news.reloaded(buffer.read(cx));
         let path = file.path.clone();
         self.files_changed(path.into_iter().map(PathBuf::from).collect(), cx);

@@ -1,7 +1,7 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 
 use anyhow::{Context as _, Result};
@@ -11,10 +11,13 @@ use language::{Bias, Buffer, Point};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    files::{FileIdentity, FilePath},
+    files::{FileIdentity, FilePath, StoredPath},
     state, trust,
 };
-use crate::app::{Root, tabs::Tabs};
+use crate::app::{
+    Root,
+    tabs::{Tab, Tabs},
+};
 
 /// The most typing that a crash or a closed terminal can lose.
 // Writes the whole text of each unsaved file; save only the edits if huge files lag.
@@ -26,16 +29,53 @@ pub struct Saved {
     files: Vec<File>,
     active: Option<PathBuf>,
     pub comments: Vec<SavedComment>,
+    separate: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StoredFile")]
 struct File {
     #[serde(flatten)]
     path: FilePath,
     row: u32,
     column: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     unsaved: Option<Unsaved>,
+}
+
+#[derive(Deserialize)]
+struct StoredFile {
+    #[serde(flatten)]
+    path: StoredPath,
+    row: u32,
+    column: u32,
+    unsaved: Option<Unsaved>,
+}
+
+impl From<StoredFile> for File {
+    fn from(file: StoredFile) -> Self {
+        let is_old = file.path.real.is_none();
+        let mut path = FilePath::from(file.path);
+        if is_old
+            && path.is_symlink()
+            && let Some(unsaved) = &file.unsaved
+            && unsaved.written != written(&path)
+        {
+            path = path.without_target();
+        }
+        Self {
+            path,
+            row: file.row,
+            column: file.column,
+            unsaved: file.unsaved,
+        }
+    }
+}
+
+fn written(path: &Path) -> Option<(u64, u32)> {
+    let time = path.metadata().ok()?.modified().ok()?;
+    let time = time.duration_since(UNIX_EPOCH).ok()?;
+    Some((time.as_secs(), time.subsec_nanos()))
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -104,17 +144,57 @@ impl Saved {
             return Ok(Self::default());
         };
         let mut session: Self = state::load(&path)?;
-        if let Some(name) = folder.to_str().filter(|name| name.contains('%'))
-            && let Some(old_path) = state::path(&(old_name(name) + ".json"))
+        let Some(name) = folder.to_str() else {
+            return Ok(session);
+        };
+        if !name.contains('%') {
+            session.give_away(folder, &path);
+        } else if let Some(old_path) = state::path(&(old_name(name) + ".json"))
             && let Ok(mut old) = state::load::<Self>(&old_path)
+            && !old.separate
             && session.take_from(&mut old, folder, !path.exists())
         {
             // In this order, a failure leaves the edits in both files, not in neither.
             state::store(&path, &session)
                 .and_then(|()| state::store(&old_path, &old))
-                .context("moving the session to its own file")?;
+                .ok();
         }
         Ok(session)
+    }
+
+    fn give_away(&mut self, folder: &Path, path: &Path) {
+        if self.separate {
+            return;
+        }
+        let name = folder.to_str().map(old_name);
+        let files = self.files.iter().map(|file| &*file.path);
+        let paths = files.chain(self.comments.iter().map(|comment| &*comment.path));
+        let owner = |path: &Path| {
+            let mut folders = path.ancestors();
+            let owner = folders.find(|folder| folder.to_str().map(old_name) == name)?;
+            (owner != folder).then(|| owner.to_path_buf())
+        };
+        let owners = paths.filter_map(owner).collect::<BTreeSet<_>>();
+        self.separate = true;
+        for owner in &owners {
+            let mut left = self.clone();
+            let given = file_for(owner).is_some_and(|path| {
+                state::load::<Self>(&path).is_ok_and(|mut own| {
+                    !own.take_from(&mut left, owner, false) || state::store(&path, &own).is_ok()
+                })
+            });
+            if given {
+                *self = Self {
+                    separate: self.separate,
+                    ..left
+                };
+            } else {
+                self.separate = false;
+            }
+        }
+        if !owners.is_empty() {
+            state::store(path, self).ok();
+        }
     }
 
     /// Moves what is from this folder out of a session that several folders shared. Files outside
@@ -137,11 +217,12 @@ impl Saved {
         let comments = old
             .comments
             .extract_if(.., |comment| is_ours(&comment.path));
-        let comments = comments.collect::<Vec<_>>();
+        let mut comments = comments.collect::<Vec<_>>();
         let found = !files.is_empty() || !comments.is_empty();
         for file in files {
             file.remember_in(&mut self.files);
         }
+        comments.retain(|comment| !self.comments.contains(comment));
         self.comments.extend(comments);
         if self.active.is_none() {
             self.active = old.active.take_if(|path| is_ours(path));
@@ -242,6 +323,7 @@ impl Session {
                 .or_else(|| self.saved.active.clone()),
             files,
             comments,
+            separate: self.saved.separate,
         }
     }
 
@@ -305,7 +387,15 @@ impl Root {
         path: &Path,
         cx: &mut Context<Self>,
     ) {
-        let Some(unsaved) = self.session.unsaved.remove(&FileIdentity::of(path)) else {
+        let mut unsaved = self.session.unsaved.remove(&FileIdentity::of(path));
+        if unsaved.is_none() && !buffer.read(cx).is_dirty() {
+            let replaced = FilePath::from(path.to_path_buf()).without_target();
+            unsaved = self.session.unsaved.remove(replaced.identity());
+            if let Some(unsaved) = &mut unsaved {
+                unsaved.written = Some((0, 0));
+            }
+        }
+        let Some(unsaved) = unsaved else {
             return;
         };
         if buffer.read(cx).text() == unsaved.text {
@@ -367,7 +457,11 @@ impl Root {
             this.restore_files(&session, files, window, cx);
             for (comment, buffer) in session.comments.iter().zip(commented) {
                 match buffer {
-                    Some(buffer) => this.comments.restore(comment, buffer, cx),
+                    Some(buffer) => {
+                        let open = this.tabs.with_file(&FileIdentity::of(&comment.path));
+                        let open = open.and_then(Tab::buffer).cloned();
+                        this.comments.restore(comment, open.unwrap_or(buffer), cx);
+                    }
                     None => {
                         let path = comment.path.display();
                         this.notice = format!("comment dropped, {path} is gone");
@@ -433,7 +527,7 @@ impl Root {
             let path = &file.path;
             let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
             self.notice = format!(
-                "{} leads to another file now, its unsaved edits are kept",
+                "{} leads to another file now, open it for its unsaved edits",
                 shown.display()
             );
         }

@@ -13,7 +13,12 @@ use language::{Buffer, BufferId, Point, ToPoint as _};
 use multi_buffer::MultiBufferRow;
 use serde_json::Value;
 
-use super::{navigation::path_of, problems, session::SavedComment};
+use super::{
+    files::{FileIdentity, FilePath},
+    navigation::path_of,
+    problems,
+    session::SavedComment,
+};
 use crate::{
     app::{
         Root,
@@ -32,7 +37,7 @@ const SLOW: Duration = Duration::from_secs(2);
 
 pub struct Comment {
     buffer: Entity<Buffer>,
-    path: PathBuf,
+    path: FilePath,
     range: Range<language::Anchor>,
     /// The old text, for a comment on lines that are gone. `range` is then where they were.
     removed: Option<String>,
@@ -164,6 +169,13 @@ impl Comments {
         })
     }
 
+    pub fn buffer_of(&self, file: &FileIdentity) -> Option<&Entity<Buffer>> {
+        let mut comments = self.0.iter();
+        let comment = comments
+            .find(|comment| comment.path.identity() == file && !comment.path.leads_elsewhere())?;
+        Some(&comment.buffer)
+    }
+
     pub fn shown(&self, cx: &App) -> Vec<ShownComment> {
         let shown = self.0.iter().map(|comment| ShownComment {
             file: comment.buffer.read(cx).remote_id(),
@@ -181,7 +193,7 @@ impl Comments {
             .map(|comment| {
                 let rows = comment.rows(cx);
                 SavedComment {
-                    path: comment.path.clone(),
+                    path: comment.path.to_path_buf(),
                     first_row: rows.start,
                     last_row: rows.end - 1,
                     line: line_text(comment.buffer.read(cx), rows.start),
@@ -205,7 +217,7 @@ impl Comments {
         let range = comment_range(text, row..end + 1);
         self.0.push(Comment {
             buffer,
-            path: saved.path.clone(),
+            path: saved.path.clone().into(),
             range,
             removed: saved.removed.clone(),
             context: None,
@@ -340,7 +352,7 @@ impl Root {
                     removed: self.tab().removed_lines(cx),
                     context,
                     buffer,
-                    path,
+                    path: path.into(),
                     text,
                 });
             }
