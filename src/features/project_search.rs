@@ -309,7 +309,7 @@ impl Root {
             self.remove_page(old);
         }
         self.focus_active(window, cx);
-        self.start_page(window, cx);
+        self.start_page(page, window, cx);
     }
 
     pub fn cancel_project_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
