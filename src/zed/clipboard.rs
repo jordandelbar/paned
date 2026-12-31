@@ -1,4 +1,5 @@
-//! The system clipboard, which gpui does not reach without a display connection of its own.
+//! gpui's platform for a terminal: a window that nobody sees, and the system clipboard, which gpui
+//! does not reach without a display connection of its own.
 
 use std::{
     cell::RefCell,
@@ -20,6 +21,8 @@ use gpui::{
     PlatformTextSystem, PlatformWindow, Task, WindowAppearance, WindowParams,
 };
 
+use super::window::TerminalWindow;
+
 /// A clipboard owner that hangs must not freeze the editor for longer than this.
 const TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -29,6 +32,8 @@ pub struct TerminalPlatform {
     /// The last copies, which know more than their text, such as the cursor each part came from.
     clipboard: RefCell<Option<ClipboardItem>>,
     primary: RefCell<Option<ClipboardItem>>,
+    #[cfg(target_os = "macos")]
+    quit: RefCell<Option<Box<dyn FnMut() -> bool>>>,
 }
 
 impl TerminalPlatform {
@@ -38,6 +43,8 @@ impl TerminalPlatform {
             appearance,
             clipboard: RefCell::default(),
             primary: RefCell::default(),
+            #[cfg(target_os = "macos")]
+            quit: RefCell::default(),
         }
     }
 }
@@ -57,10 +64,17 @@ impl Board {
     }
 }
 
+/// Apple's programs go by the locale, and without one they garble everything but ASCII.
+fn utf8(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.env("LC_ALL", "en_US.UTF-8");
+    command
+}
+
 fn copy_command(board: Board) -> Option<Command> {
     let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     if cfg!(target_os = "macos") {
-        Some(Command::new("pbcopy"))
+        Some(utf8("pbcopy"))
     } else if set("WAYLAND_DISPLAY") {
         let mut command = Command::new("wl-copy");
         command.args(["--type", "text/plain"]);
@@ -78,7 +92,7 @@ fn copy_command(board: Board) -> Option<Command> {
 
 fn paste_command(board: Board) -> Option<Command> {
     let mut command = match copy_command(board)?.get_program().to_str()? {
-        "pbcopy" => return Some(Command::new("pbpaste")),
+        "pbcopy" => return Some(utf8("pbpaste")),
         "wl-copy" => {
             let mut command = Command::new("wl-paste");
             command.args(["--no-newline", "--type", "text"]);
@@ -189,11 +203,34 @@ impl Platform for TerminalPlatform {
     fn text_system(&self) -> Arc<dyn PlatformTextSystem> {
         self.headless.text_system()
     }
+    #[cfg(not(target_os = "macos"))]
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
         self.headless.run(on_finish_launching)
     }
+    #[cfg(not(target_os = "macos"))]
     fn quit(&self) {
         self.headless.quit()
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
+        self.headless.on_quit(callback)
+    }
+    #[cfg(target_os = "macos")]
+    fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
+        on_finish_launching();
+        super::run_loop::run();
+        let quit = self.quit.take();
+        if let Some(mut quit) = quit {
+            quit();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    fn quit(&self) {
+        super::run_loop::stop();
+    }
+    #[cfg(target_os = "macos")]
+    fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
+        self.quit.replace(Some(callback));
     }
     fn restart(&self, binary_path: Option<PathBuf>, arguments: Vec<OsString>) {
         self.headless.restart(binary_path, arguments)
@@ -218,10 +255,10 @@ impl Platform for TerminalPlatform {
     }
     fn open_window(
         &self,
-        handle: AnyWindowHandle,
+        _: AnyWindowHandle,
         options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
-        self.headless.open_window(handle, options)
+        Ok(Box::new(TerminalWindow::new(&options)))
     }
     fn window_appearance(&self) -> WindowAppearance {
         self.appearance
@@ -256,9 +293,6 @@ impl Platform for TerminalPlatform {
     }
     fn open_with_system(&self, path: &Path) {
         self.headless.open_with_system(path)
-    }
-    fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
-        self.headless.on_quit(callback)
     }
     fn on_reopen(&self, callback: Box<dyn FnMut()>) {
         self.headless.on_reopen(callback)

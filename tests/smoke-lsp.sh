@@ -49,7 +49,7 @@ tmux_ -f /dev/null new-session -d -x 110 -y 24 -c "$work/elsewhere" "$binary ../
 
 expect 'NORMAL | src/main.rs' 'opens'
 expect '✘ 1' 'the bottom bar counts errors' 600
-if pgrep -P "$(tmux_ display -p '#{pane_pid}')" paned | xargs -I{} readlink /proc/{}/cwd | grep -qx "$work"; then
+if [[ $(folder_of "$(pgrep -P "$(tmux_ display -p '#{pane_pid}')" paned)") == "$work" ]]; then
   echo 'ok: runs in the project folder'
 else
   echo 'FAILED: runs in the project folder'; exit 1
@@ -175,7 +175,7 @@ expect 'error: mismatched types' 'and shows the error in full'
 keys ':' 'q' '!' Enter
 sleep 2
 for pid in $(pgrep rust-analyzer || true); do
-  if [[ $(readlink "/proc/$pid/cwd") == "$work"* ]]; then echo 'FAILED: server left running'; exit 1; fi
+  if [[ $(folder_of "$pid") == "$work"* ]]; then echo 'FAILED: server left running'; exit 1; fi
 done
 echo 'ok: quitting stops the server'
 echo 'all passed'
