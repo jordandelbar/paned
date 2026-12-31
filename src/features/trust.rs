@@ -13,7 +13,7 @@ use project::{
 };
 use settings::Settings as _;
 
-use super::state;
+use super::{files::resolve, state};
 use crate::app::Root;
 
 const FILE: &str = "trusted.json";
@@ -74,12 +74,18 @@ pub fn sync_setting(cx: &mut App) {
 
 /// Like `Project::open_local_buffer`, but opens any newly created worktree as visible so Zed
 /// enforces trust checks instead of skipping them for an invisible worktree.
+///
+/// A symlink to a file in an open worktree opens that file, so that both have the same buffer. One
+/// that leads out of the project is opened as it is, and stays a part of the project.
 pub fn open_local_buffer(
     project: &Entity<Project>,
     path: PathBuf,
     cx: &mut App,
 ) -> Task<Result<Entity<Buffer>>> {
     let project = project.clone();
+    let real = resolve(&path).ok();
+    let real = real.filter(|real| project.read(cx).find_worktree(real, cx).is_some());
+    let path = real.unwrap_or(path);
     let worktree = project.update(cx, |project, cx| {
         project.find_or_create_worktree(&path, true, cx)
     });

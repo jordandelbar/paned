@@ -33,6 +33,19 @@ pub struct OpenFile {
     pub news: News,
 }
 
+impl OpenFile {
+    pub fn is_replaced(&self, cx: &App) -> bool {
+        let real = path_of(&self.buffer, cx).map(|path| FileIdentity::of(&path));
+        real.is_some() && real.as_ref() != self.path.as_ref().map(FilePath::identity)
+    }
+
+    pub fn identify(&mut self, cx: &App) {
+        if let Some((path, real)) = self.path.as_mut().zip(path_of(&self.buffer, cx)) {
+            path.set_real(&real);
+        }
+    }
+}
+
 enum Content {
     File(OpenFile),
     /// Parts of several files.
@@ -466,7 +479,12 @@ impl Root {
     ) {
         // The project returns the same buffer for a file that is already open.
         match self.tabs.with_buffer(&buffer).map(Tab::id) {
-            Some(id) => self.tabs.activate(id),
+            Some(id) => {
+                if let Some(path) = path.filter(|_| !buffer.read(cx).is_dirty()) {
+                    self.restore_unsaved(&buffer, &path, cx);
+                }
+                self.tabs.activate(id);
+            }
             None => {
                 if let Some(path) = &path {
                     self.restore_unsaved(&buffer, path, cx);

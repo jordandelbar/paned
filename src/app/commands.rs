@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, Entity, Task, TaskExt as _, Window};
+use anyhow::Result;
+use gpui::{App, Context, Entity, Task, TaskExt as _, Window};
 use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
 
@@ -57,23 +58,23 @@ impl Root {
         self.open_then(path, cx, Self::review);
     }
 
+    pub fn open_buffer(&self, path: PathBuf, cx: &mut App) -> Task<Result<Entity<Buffer>>> {
+        let file = FileIdentity::of(&path);
+        let open = self.tabs.with_file(&file);
+        let open = open.and_then(Tab::buffer);
+        match open.or_else(|| self.comments.buffer_of(&file)) {
+            Some(buffer) => Task::ready(Ok(buffer.clone())),
+            None => trust::open_local_buffer(&self.project, path, cx),
+        }
+    }
+
     fn open_then(
         &mut self,
         path: PathBuf,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Entity<Buffer>, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        // Reuse an already-open tab for the same file (e.g. a loose file whose folder worktree
-        // was opened later by `space f` or `space /`, or a symlink to it) instead of creating a
-        // duplicate buffer.
-        let open = match self
-            .tabs
-            .with_file(&FileIdentity::of(&path))
-            .and_then(Tab::buffer)
-        {
-            Some(buffer) => Task::ready(Ok(buffer.clone())),
-            None => trust::open_local_buffer(&self.project, path.clone(), cx),
-        };
+        let open = self.open_buffer(path.clone(), cx);
         self.after(open, cx, move |this, opened, window, cx| {
             match opened {
                 Ok(buffer) => {
@@ -120,6 +121,16 @@ impl Root {
             return;
         }
         if how != Save::Overwrite
+            && let Some((tab, _)) = files.iter().find(|(_, file)| file.is_replaced(cx))
+        {
+            let name = tab.name(&self.search_root);
+            self.notice = format!(
+                "{name} leads to another file now ({} overwrites it)",
+                Keys::name(":w!", cx)
+            );
+            return;
+        }
+        if how != Save::Overwrite
             && let Some((tab, _)) = files
                 .iter()
                 .find(|(_, file)| file.buffer.read(cx).has_conflict())
@@ -136,6 +147,11 @@ impl Root {
             .into_iter()
             .map(|(tab, file)| (tab.editor.clone(), file.buffer.clone(), file.path.clone()))
             .collect::<Vec<_>>();
+        for file in self.tabs.files_mut() {
+            if saves.iter().any(|(_, buffer, _)| *buffer == file.buffer) {
+                file.identify(cx);
+            }
+        }
         for (_, _, path) in &saves {
             if let Some(parent) = path.as_deref().and_then(Path::parent)
                 && !parent.as_os_str().is_empty()
