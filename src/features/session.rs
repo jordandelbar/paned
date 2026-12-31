@@ -108,6 +108,7 @@ impl Saved {
 pub struct Session {
     saved: Saved,
     whole: bool,
+    ephemeral: bool,
     restoring: bool,
     unsaved: HashMap<PathBuf, Unsaved>,
     discard: bool,
@@ -122,6 +123,20 @@ impl Session {
             unsaved: unsaved.collect(),
             saved,
             whole,
+            ephemeral: false,
+            restoring: false,
+            discard: false,
+            timer: None,
+        }
+    }
+
+    /// Used by standalone `--diff` so inspecting a patch never overwrites the project's saved session.
+    pub fn ephemeral() -> Self {
+        Self {
+            unsaved: HashMap::new(),
+            saved: Saved::default(),
+            whole: false,
+            ephemeral: true,
             restoring: false,
             discard: false,
             timer: None,
@@ -176,7 +191,7 @@ impl Root {
     // Two paneds in one project share a session, and the last one to save wins.
     pub fn save_session(&mut self, cx: &App) {
         // Until everything is back, the saved session has more than this one.
-        if self.session.restoring {
+        if self.session.restoring || self.session.ephemeral {
             return;
         }
         let session = self.current_session(cx);
@@ -237,6 +252,9 @@ impl Root {
 
     /// Closing the terminal gives no chance to save, so files and comments are saved right away.
     pub fn autosave_session(&mut self, cx: &App) {
+        if self.session.ephemeral {
+            return;
+        }
         let session = self.current_session(cx);
         let paths = |session: &Saved| {
             let files = session.files.iter();

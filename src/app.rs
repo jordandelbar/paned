@@ -15,8 +15,8 @@ use project::Project;
 
 use crate::{
     features::{
-        changes::Changes, comments::Comment, follow::Follow, hints::Hints, search::Search,
-        session::Session,
+        changes::Changes, comments::Comment, diff_view::DiffInput, follow::Follow, hints::Hints,
+        search::Search, session::Session,
     },
     picker::Picker,
     render::PopupArea,
@@ -33,6 +33,7 @@ const CELL_HEIGHT: f32 = 10.;
 pub enum Message {
     Terminal(Event),
     Appearance(gpui::WindowAppearance),
+    ShowDiff(DiffInput),
     TerminalClosed,
     Redraw,
 }
@@ -44,6 +45,7 @@ pub struct Root {
     pub has_project_root: bool,
     pub picker: Option<Picker>,
     pub changes: Changes,
+    pub diff_generation: u64,
     pub follow: Option<Follow>,
     pub mouse: Mouse,
     pub comments: Vec<Comment>,

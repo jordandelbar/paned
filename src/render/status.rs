@@ -85,17 +85,28 @@ fn message(
         return format!("{mode} {problem}");
     }
     let tab = root.tab();
-    let shown = tab
+    let (name, dirty) = match tab
         .overview
         .as_ref()
-        .and_then(|_| tab.file_under_cursor(cx));
-    let (name, dirty) = match shown {
+        .and_then(|_| tab.file_under_cursor(cx))
+    {
         Some((buffer, path)) => {
             let path = path.strip_prefix(&root.search_root).unwrap_or(&path);
             let name = format!("{} | {}", tab.name(&root.search_root), path.display());
             (name, dirty_mark(buffer.read(cx)))
         }
-        None => (tab.name(&root.search_root), tab.dirty_mark(cx)),
+        None => match tab
+            .overview
+            .as_ref()
+            .and_then(|_| tab.display_path_under_cursor(cx))
+        {
+            Some(path) => {
+                let path = path.strip_prefix(&root.search_root).unwrap_or(&path);
+                let name = format!("{} | {}", tab.name(&root.search_root), path.display());
+                (name, "")
+            }
+            None => (tab.name(&root.search_root), tab.dirty_mark(cx)),
+        },
     };
     let (row, column) = (view.position.row + 1, view.position.column + 1);
     let mut line = format!("{mode} {name}{dirty} | {row}:{column}");
@@ -108,10 +119,11 @@ fn message(
         1 => Some("1 unsaved file".to_string()),
         count => Some(format!("{count} unsaved files")),
     };
-    let restricted = root
-        .is_restricted(cx)
+    let read_only = tab.is_read_only().then(|| "read-only".to_string());
+    let restricted = (!tab.is_read_only() && root.is_restricted(cx))
         .then(|| format!("restricted ({})", Keys::name(":trust", cx)));
     for part in [
+        read_only,
         restricted,
         root.match_count(cx),
         hidden,

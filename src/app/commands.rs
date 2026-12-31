@@ -7,7 +7,7 @@ use workspace::item::{Item as _, SaveOptions};
 
 use super::{Root, tabs::Tab};
 use crate::{
-    features::{navigation::real_path, substitute, trust},
+    features::{comments::counted, navigation::real_path, substitute, trust},
     zed::mode::Keys,
 };
 
@@ -20,24 +20,37 @@ pub struct Save {
 
 impl Root {
     pub fn quit(&mut self, cx: &mut Context<Self>) {
-        match self.tabs.iter().find(|tab| tab.is_dirty(cx)) {
-            Some(tab) => {
-                self.notice = format!(
-                    "unsaved changes in {} ({} discards them)",
-                    tab.name(&self.search_root),
-                    Keys::name(":q!", cx)
-                );
-                cx.notify();
-            }
-            None => {
-                self.save_session(cx);
-                cx.quit();
-            }
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.is_dirty(cx)) {
+            self.notice = format!(
+                "unsaved changes in {} ({} discards them)",
+                tab.name(&self.search_root),
+                Keys::name(":q!", cx)
+            );
+            cx.notify();
+            return;
         }
+        let diff_comments = self.unsent_diff_comments();
+        if diff_comments > 0 {
+            self.notice = format!(
+                "unsent {} on diff ({} discards them)",
+                counted(diff_comments),
+                Keys::name(":q!", cx)
+            );
+            cx.notify();
+            return;
+        }
+        self.save_session(cx);
+        cx.quit();
     }
 
     pub fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.open_then(path, cx, |_, _, _, _| {});
+    }
+
+    pub fn open_at(&mut self, path: PathBuf, point: language::Point, cx: &mut Context<Self>) {
+        self.open_then(path, cx, move |this, _, window, cx| {
+            this.tab().go_to(point, window, cx);
+        });
     }
 
     pub fn review_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -79,6 +92,10 @@ impl Root {
 
     pub fn save(&mut self, how: Save, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
+        if !how.all && self.tab().is_read_only() {
+            self.notice = "buffer is read-only".into();
+            return;
+        }
         let tabs = self
             .tabs
             .iter()

@@ -5,9 +5,11 @@ mod render;
 mod features {
     pub mod changes;
     pub mod comments;
+    pub mod diff_view;
     pub mod edits;
     pub mod follow;
     pub mod hints;
+    pub mod ipc;
     pub mod navigation;
     pub mod overview;
     pub mod problems;
@@ -27,13 +29,14 @@ mod zed {
 }
 
 use std::{
-    io::{self, Write as _},
+    ffi::OsString,
+    io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use crossterm::{
     cursor::{SetCursorStyle, Show},
     event::{self, DisableBracketedPaste, EnableBracketedPaste},
@@ -45,9 +48,12 @@ use futures::{StreamExt as _, channel::mpsc};
 use gpui::AsyncApp;
 
 use app::{Message, mouse, start};
+use features::{diff_view::DiffInput, ipc};
 use zed::clipboard;
 
 const USAGE: &str = "usage: paned [--trust] [file | directory]
+       paned --diff [--title <title>] [patch-file]
+       paned --send-diff [--title <title>] [patch-file]
 
   Settings, theme, key bindings and vim, helix or no such mode come from Zed's own config, also when it
   changes while paned runs, but the keys below stay as they are. Pause after space, g, ] or [ to
@@ -55,6 +61,10 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
 
   Projects start restricted (no project settings, language servers or git) until trusted with :trust,
   --trust for one run, or Zed's session.trust_all_worktrees setting.
+
+  --diff opens a unified diff from stdin or a file in a read-only multi-file view (with syntax
+  highlighting and word-level diffs; enter or g space opens the live file on disk).
+  --send-diff sends a unified diff to an already-running paned in the same herdr tab, space or project.
 
   Without a file, the files, cursors and unsent comments from last time in this project come back.
   Unsaved edits do too if the terminal was closed, and undo takes them out again.
@@ -148,16 +158,31 @@ impl Drop for TerminalGuard {
     }
 }
 
-async fn run(
+struct Launch {
     path: PathBuf,
     trust: bool,
+    initial_diff: Option<DiffInput>,
+}
+
+async fn run(
+    launch: Launch,
     notice: String,
     appearance: Arc<Mutex<gpui::WindowAppearance>>,
     redraw: mpsc::UnboundedSender<Message>,
     mut messages: mpsc::UnboundedReceiver<Message>,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let window = start::open(path, trust, notice, redraw, cx).await?;
+    let window = start::open(
+        launch.path,
+        launch.trust,
+        launch.initial_diff,
+        notice,
+        redraw.clone(),
+        cx,
+    )
+    .await?;
+    let search_root = window.read_with(cx, |root, _| root.search_root.clone())?;
+    let _ipc = ipc::listen(search_root, redraw);
     loop {
         let (columns, rows) = terminal::size()?;
         window.update(cx, |root, window, cx| {
@@ -195,6 +220,9 @@ async fn run(
                     }
                     window.update(cx, |root, _, cx| root.appearance_changed(cx))?;
                 }
+                Message::ShowDiff(diff) => {
+                    window.update(cx, |root, _, cx| root.show_diff(diff, cx))?;
+                }
                 Message::TerminalClosed => {
                     window.update(cx, |root, _, cx| root.save_session(cx))?;
                     bail!("terminal closed")
@@ -204,6 +232,20 @@ async fn run(
             next = messages.try_recv().ok();
         }
         window.update(cx, |root, _, cx| root.autosave_session(cx))?;
+    }
+}
+
+fn read_diff_source(file: Option<&OsString>) -> Result<String> {
+    match file {
+        Some(path) if path != "-" => std::fs::read_to_string(path)
+            .with_context(|| format!("reading {}", Path::new(path).display())),
+        _ => {
+            let mut raw = String::new();
+            io::stdin()
+                .read_to_string(&mut raw)
+                .context("reading diff from stdin")?;
+            Ok(raw)
+        }
     }
 }
 
@@ -221,9 +263,13 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
 }
 
 fn main() -> Result<()> {
-    let mut file = None;
+    let mut file: Option<OsString> = None;
     let mut trust = false;
-    for argument in std::env::args_os().skip(1) {
+    let mut diff_mode = false;
+    let mut send_diff = false;
+    let mut title: Option<String> = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(argument) = args.next() {
         match argument.to_str() {
             Some("-h" | "--help") => {
                 println!("{USAGE}");
@@ -235,10 +281,33 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             Some("--trust") => trust = true,
+            Some("--diff") => diff_mode = true,
+            Some("--send-diff") => send_diff = true,
+            Some("--title") => {
+                let value = args
+                    .next()
+                    .and_then(|value| value.into_string().ok())
+                    .context("--title requires a UTF-8 argument")?;
+                title = Some(value);
+            }
             _ if file.is_none() => file = Some(argument),
             _ => bail!("{USAGE}"),
         }
     }
+    if diff_mode && send_diff {
+        bail!("--diff and --send-diff cannot be used together");
+    }
+    if send_diff {
+        let raw = read_diff_source(file.as_ref())?;
+        let cwd = std::env::current_dir()?;
+        return ipc::send_diff(title, raw, &cwd);
+    }
+    let initial_diff = if diff_mode {
+        let raw = read_diff_source(file.take().as_ref())?;
+        Some(DiffInput { title, raw })
+    } else {
+        None
+    };
     let path = resolve(Path::new(&file.unwrap_or_else(|| ".".into())))?;
 
     let default_hook = std::panic::take_hook();
@@ -302,7 +371,19 @@ fn main() -> Result<()> {
                 cx.spawn(async move |cx| {
                     let result = match initialized {
                         Ok(notice) => {
-                            run(path, trust, notice, appearance, sender, receiver, cx).await
+                            run(
+                                Launch {
+                                    path,
+                                    trust,
+                                    initial_diff,
+                                },
+                                notice,
+                                appearance,
+                                sender,
+                                receiver,
+                                cx,
+                            )
+                            .await
                         }
                         Err(error) => Err(error),
                     };
