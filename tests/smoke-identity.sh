@@ -62,7 +62,7 @@ command_ 'q!'; expect QUIT 'quits'
 fresh; open_link; keys i; type_ 'draft '; keys Escape; kept 'draft one' 'an edit is kept'; stop
 ln -sfn other.txt "$project/link.txt"
 start other.txt; expect '1 other' 'a file that the symlink leads to since does not get it'
-command_ w; expect saved 'saves'; command_ q; expect QUIT 'quits'
+command_ w; expect ' saved' 'saves'; command_ q; expect QUIT 'quits'
 [[ $(cat "$project/other.txt") == other ]] || fail 'and keeps its text'; echo 'ok: and keeps its text'
 start ''; expect 'unsaved edits are back in real.txt' 'the edit comes back in the file it was made to'
 command_ 'e real.txt'; expect '1 draft one' 'and is still there'

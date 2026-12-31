@@ -29,16 +29,16 @@ old_session() {
 fresh "$project"; old_session
 start ''; expect 'link.txt may lead to another file now' 'an old session cannot tell where a symlink led'
 pick; expect 'draft one' 'opening it brings the edit back'; command_ w; expect 'changed on disk' 'saving asks first'
-command_ 'w!'; expect saved 'and saves'; has "$project/real.txt" 'draft one' 'to its file'; command_ 'q!'; expect QUIT 'quits'
+command_ 'w!'; expect ' saved' 'and saves'; has "$project/real.txt" 'draft one' 'to its file'; command_ 'q!'; expect QUIT 'quits'
 fresh "$project"; old_session; ln -sfn other.txt "$project/link.txt"
 start other.txt; expect '1 other' 'but not for the file that it leads to since'
-command_ w; expect saved 'saves'; command_ q; expect QUIT 'quits'; has "$project/other.txt" other 'which keeps its text'
+command_ w; expect ' saved' 'saves'; command_ q; expect QUIT 'quits'; has "$project/other.txt" other 'which keeps its text'
 start ''; expect 'link.txt may lead to another file now' 'and says so'
 pick; expect 'draft one' 'opening the symlink brings the edit back'
 command_ w; expect 'changed on disk' 'saving asks first'; has "$project/other.txt" other 'and leaves the file alone'
 sleep 1; start ''; expect 'draft one' 'also after closing the terminal'
 command_ w; expect 'changed on disk' 'it still asks'
-command_ 'w!'; expect saved 'then saves'; has "$project/other.txt" 'draft one' 'when told to'
+command_ 'w!'; expect ' saved' 'then saves'; has "$project/other.txt" 'draft one' 'when told to'
 command_ q; expect QUIT 'quits'
 
 fresh "$outside"; start ''; expect 'Find a file' 'starts'; pick; expect '1 one' 'a file outside of the project'
@@ -46,9 +46,9 @@ keys i; type_ 'draft '; keys Escape; kept 'draft one' 'an edit is kept'
 ln -sfn "$outside/other.txt" "$project/link.txt"
 for command in w wa wq; do command_ "$command"; expect 'leads to another file now' ":$command refuses"; keys Escape; done
 has "$outside/other.txt" other 'the new file is untouched'
-command_ 'w!'; expect saved 'saves when told to'; has "$outside/other.txt" 'draft one' 'to the new file'; has "$outside/real.txt" one 'and not the old one'
+command_ 'w!'; expect ' saved' 'saves when told to'; has "$outside/other.txt" 'draft one' 'to the new file'; has "$outside/real.txt" one 'and not the old one'
 keys i; type_ 'more '; keys Escape; kept 'more ' 'the next edit is kept'
-start ''; expect 'more ' 'for the new file'; command_ w; expect saved 'which can be saved'; has "$outside/real.txt" one 'the old one is untouched'
+start ''; expect 'more ' 'for the new file'; command_ w; expect ' saved' 'which can be saved'; has "$outside/real.txt" one 'the old one is untouched'
 command_ q; expect QUIT 'quits'
 
 fresh "$outside"; start ''; expect 'Find a file' 'starts'; pick; expect '1 one' 'opens'

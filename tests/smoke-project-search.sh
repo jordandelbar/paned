@@ -33,7 +33,7 @@ keys n; expect 'match 1 of 4' 'and wraps'; keys N; expect 'match 4 of 4' 'N goes
 keys Space m; type_ 'why'; keys Enter; expect '💬 why' 'comments work here'
 keys c; type_ 'thread'; keys Escape; expect 'src/b.txt [+]' 'so does editing'; expect 'thread too' 'which changes the text'
 expect '| 3 matches' 'and the matches'
-keys ':' w Enter; expect 'saved' ':w saves'; [[ $(sed -n 3p "$project/src/b.txt") == 'thread too' ]] || fail 'on disk'; echo 'ok: on disk'
+keys ':' w Enter; expect ' saved' ':w saves'; [[ $(sed -n 3p "$project/src/b.txt") == 'thread too' ]] || fail 'on disk'; echo 'ok: on disk'
 keys /; type_ 'line 8'; expect '/line 8' '/ searches on the page'; keys Enter; expect 'src/a.txt | 8:6 | match 1 of 1' 'and finds'
 keys '*'; keys g Space; expect 'NORMAL | src/a.txt | 8:6' 'g space opens the file on that line'
 keys C-o; expect '[search results] | src/a.txt | 8:6' 'ctrl-o returns to the page'

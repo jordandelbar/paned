@@ -44,7 +44,7 @@ type_ ' too'; keys Enter; expect 'line 1  💬 handle zero too' 'which can be ch
 keys g e; comment 'oops'; expect '3 comments' 'a third comment'
 keys Space m C-u Enter; expect '2 comments' 'emptying a comment removes it'
 keys k; expect ' 💬 2' 'the bottom bar keeps counting them'
-keys ':' w Enter; expect 'saved' 'saves'
+keys ':' w Enter; expect ' saved' 'saves'
 ! grep -q '💬' "$work/src/a.txt" || fail 'comments stay out of the file'; echo 'ok: comments stay out of the file'
 keys ':' q Enter; expect 'QUIT' 'quits with comments left'
 keep=1 start a.txt HC_TERMINAL_ID=t1

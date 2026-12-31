@@ -193,7 +193,7 @@ expect '[search results]' 'enters search results page'
 keys ':'; type_ '%s//changed_token/g'; keys Enter
 expect 'replaced on' 'replaces inside project'
 keys ':'; type_ 'wa'; keys Enter
-expect 'saved' 'saves replaced files'
+expect ' saved' 'saves replaced files'
 grep -qF 'changed_token' "$mono/root.txt" || fail 'project file should be updated'
 grep -qF 'unique_token' "$outside" || fail 'outside file must not be modified by project replace'
 echo 'ok: project-wide replace does not touch open files outside the project'

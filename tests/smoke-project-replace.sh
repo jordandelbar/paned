@@ -24,21 +24,21 @@ keys ':'; type_ '%s//thread/g'; keys Enter; expect '4 replaced on 3 lines in 2 f
 expect 'let thread = 1;' 'in the first'; expect 'a thread and a thread' 'more than once on a line'; expect 'thread too' 'and in the next'
 [[ $(state) == "$before" ]] || fail 'nothing is saved yet'; echo 'ok: nothing is saved yet'
 keys u; expect 'let needle = 1;' 'one undo takes it back'; expect 'needle too' 'in every file'
-keys ':' w Enter; expect 'saved' 'saves'; [[ $(state) == "$before" ]] || fail 'which leaves the files as they were'; echo 'ok: which leaves the files as they were'
+keys ':' w Enter; expect ' saved' 'saves'; [[ $(state) == "$before" ]] || fail 'which leaves the files as they were'; echo 'ok: which leaves the files as they were'
 keys ':'; type_ '%s/needle/pin/'; keys Enter; expect '3 replaced on 3 lines in 2 files' 'without g only the first on each line'
-expect 'a pin and a needle' 'so the second stays'; keys Escape; expect '| 2 unsaved files' 'counts the unsaved files'; without 'b.txt [+]' 'without a tab for each'; keys ':' w Enter; expect 'saved' 'saves again'
+expect 'a pin and a needle' 'so the second stays'; keys Escape; expect '| 2 unsaved files' 'counts the unsaved files'; without 'b.txt [+]' 'without a tab for each'; keys ':' w Enter; expect ' saved' 'saves again'
 keys Escape; without 'unsaved file' 'and then there are none'
 keys u; expect 'a needle and a needle' 'undo still works'; expect '2 unsaved files' 'and is an edit again'; keys Space b; expect '2 results' 'the list of buffers leaves them out'; keys Escape; keys U; expect 'a pin and a needle' 'redone'
 [[ $(sed -n 30p "$project/src/a.txt") == 'a pin and a needle' && $(sed -n 3p "$project/src/b.txt") == 'pin too' ]] || fail 'both files are written'; echo 'ok: both files are written'
 [[ $(grep -c . "$project/src/a.txt") == 40 ]] || fail 'the hidden lines are still there'; echo 'ok: the hidden lines are still there'
 keys g g ':'; type_ 's/line/LINE/'; keys Enter; expect '1 replaced on 1 line in 1 file' ':s only replaces on the selected line'
-keys ':' w Enter; expect 'saved' 'saves'
+keys ':' w Enter; expect ' saved' 'saves'
 keys ':'; type_ '%s/pin/bolt/'; keys Enter; keys Escape; expect '2 unsaved files' 'more edits'
 keys L; expect 'NORMAL | src/same.txt' 'the next tab skips them'; keys H; expect 'NORMAL | [search results]' 'also backwards'
 keys g g Enter; expect 'NORMAL | src/a.txt [+]' 'opening one'; expect '[search results]  a.txt [+]' 'gives it a tab'; expect '1 unsaved file' 'and leaves the other'; click 3 0; expect 'NORMAL | src/same.txt' 'clicks still find their tab'; keys H H; expect 'NORMAL | [search results]' 'and returns'
-keys ':' w Enter; expect 'saved' 'saves'; expect '[search results]  a.txt' 'the one looked at stays'
+keys ':' w Enter; expect ' saved' 'saves'; expect '[search results]  a.txt' 'the one looked at stays'
 keys ':'; type_ '%s/bolt/nut/'; keys Enter; expect '3 replaced' 'once more'; keys ':' b c Enter; expect ' b.txt [+]' 'without the page, unsaved files show'; expect ' a.txt [+]' 'all of them'
-keys ':' q Enter; expect 'unsaved changes in' 'and still protect the edits'; keys ':' w a Enter; expect 'saved' 'saves all'
+keys ':' q Enter; expect 'unsaved changes in' 'and still protect the edits'; keys ':' w a Enter; expect ' saved' 'saves all'
 keys Space /; type_ 'many'; expect 'of 1002+' 'stops early while typing'; keys Enter; expect 'match 1 of 1500' 'enter finds the rest'
 seq -f 'crowd %g' 10500 >"$project/src/crowd.txt"; sleep 1
 keys Space /; type_ 'crowd'; keys Enter; expect 'of 10002+' 'finds too many'; keys ':'; type_ '%s//few/'; keys Enter
@@ -49,7 +49,7 @@ grep -q few "$project/src/crowd.txt" && fail 'and drops it'; echo 'ok: and drops
 for file in $(seq 150); do echo "needle $file" >"$project/src/more$file.txt"; done
 rm -rf "$work/state"; start src/same.txt; expect 'same.txt | 1:1' 'opens a project with many files'; sleep 1
 keys Space /; type_ 'needle'; keys Enter; expect 'of 151' 'finds in all'
-keys ':'; type_ '%s//pin/g'; keys Enter; expect 'in 151 files' 'replaces in all' 50; keys ':' w Enter; expect 'saved' 'and saves all' 100
+keys ':'; type_ '%s//pin/g'; keys Enter; expect 'in 151 files' 'replaces in all' 50; keys ':' w Enter; expect ' saved' 'and saves all' 100
 without ' more1.txt ' 'without leaving their tabs'
 [[ $(cat "$project"/src/*.txt | grep -c needle) == 0 ]] || fail 'none is left'; echo 'ok: none is left'
 keys ':' q '!' Enter; expect QUIT 'quits'
@@ -70,7 +70,7 @@ expect 'EDIT my zebra' 'search results show unsaved edits from open buffer'
 keys ':'; type_ '%s//lion/g'; keys Enter
 expect '2 replaced on 2 lines in 2 files' 'replaces in both files'
 keys ':'; type_ 'wa'; keys Enter
-expect 'saved' 'saves both files'
+expect ' saved' 'saves both files'
 [[ $(cat "$loose/a.txt") == 'EDIT my lion' ]] || fail "loose file kept both edit and replace (got: $(cat "$loose/a.txt"))"
 [[ $(cat "$loose/b.txt") == 'other lion' ]] || fail "sibling file replaced (got: $(cat "$loose/b.txt"))"
 echo 'ok: loose file keeps both unsaved edit and project replace on :wa'
@@ -96,7 +96,7 @@ keys Enter
 keys ':'; type_ '%s//secret_lion/g'; keys Enter
 expect '1 replaced on 1 line in 1 file' 'replaces only in tracked file'
 keys ':'; type_ 'wa'; keys Enter
-expect 'saved' 'saves tracked file'
+expect ' saved' 'saves tracked file'
 [[ $(cat "$project/src/tracked.txt") == 'secret_lion' ]] || fail 'tracked file should be updated'
 [[ $(cat "$project/secret.env") == 'secret_zebra' ]] || fail 'gitignored file must remain untouched'
 echo 'ok: project replace skips open gitignored files'
@@ -120,7 +120,7 @@ for kind in loose repository; do
   keys Enter; keys ':'; type_ '%s//lion/g'; keys Enter
   expect '2 replaced on 2 lines in 2 files' "$kind: replaces it once"
   keys ':'; type_ 'wa'; keys Enter
-  expect 'saved' "$kind: saves"
+  expect ' saved' "$kind: saves"
   [[ $(cat "$links/real.txt") == 'EDIT my lion' ]] || fail "$kind: keeps the edit and the replace (got: $(cat "$links/real.txt"))"
   [[ $(cat "$links/other.txt") == 'other lion' ]] || fail "$kind: replaces in the other file"
   [[ -L $links/link.txt ]] || fail "$kind: the symlink stays a symlink"

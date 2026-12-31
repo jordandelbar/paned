@@ -26,7 +26,7 @@ command_ bc; expect '[all changes] | a.txt [+]' 'closing one page leaves the oth
 expect '| 1 unsaved file' 'which still keeps the file hidden'; [[ $(screen | head -1) != *' a.txt'* ]] || fail 'without a tab'; echo 'ok: without a tab'
 command_ bc; expect ' a.txt [+]' 'closing the last page gives the unsaved file a tab'
 command_ q; expect 'unsaved changes in a.txt' 'and quitting still warns'
-command_ wa; expect 'saved' 'saves it'; [[ $(sed -n 5p "$project/a.txt") == 'edited needle five' ]] || fail 'to the file'; echo 'ok: to the file'
+command_ wa; expect ' saved' 'saves it'; [[ $(sed -n 5p "$project/a.txt") == 'edited needle five' ]] || fail 'to the file'; echo 'ok: to the file'
 command_ q; expect QUIT 'quits'
 
 start locked/b.txt; expect 'locked/b.txt | 1:1' 'opens a file'; keys i; type_ 'lost? '; keys Escape

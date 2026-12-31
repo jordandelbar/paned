@@ -28,7 +28,7 @@ expect 'NORMAL | src/existing.rs' 'shows opened file in status bar'
 keys ':'; type_ 'e src/brand_new.rs'; keys Enter
 expect 'NORMAL | src/brand_new.rs' ':e opens missing file'
 keys i; type_ 'pub fn created() {}'; keys Escape ':' w Enter
-expect 'saved' ':w saves the new file'
+expect ' saved' ':w saves the new file'
 grep -qF 'pub fn created() {}' "$project/src/brand_new.rs"
 echo 'ok: :e + :w writes new file to disk'
 
@@ -38,7 +38,7 @@ expect 'NORMAL | nested/deep/dir/leaf.rs' ':e opens path with missing parent dir
 [[ ! -d "$project/nested" ]] || fail 'missing parent directories should not be created before :w'
 echo 'ok: parent dirs not created before :w'
 keys i; type_ 'fn leaf() {}'; keys Escape ':' w Enter
-expect 'saved' ':w creates parent dirs and saves'
+expect ' saved' ':w creates parent dirs and saves'
 grep -qF 'fn leaf() {}' "$project/nested/deep/dir/leaf.rs"
 echo 'ok: :w created nested parent dirs and saved file'
 

@@ -33,7 +33,7 @@ keys i; type_ 'more '; keys Escape; kept 'more other' 'and is kept as well'
 crash 'crashes again'
 start
 keys Escape; expect 'draft.txt [+]' 'both come back'; expect 'second.txt [+]' 'without naming a file'
-command_ wa; expect 'saved' 'saves them'
+command_ wa; expect ' saved' 'saves them'
 [[ $(cat "$file") == $'one\ntyped two' ]] || fail 'to the files'; echo 'ok: to the files'
 gone 'typed two' 'and keeps no copy'
 command_ q; expect QUIT 'quits'
