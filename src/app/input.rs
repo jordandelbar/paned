@@ -80,7 +80,7 @@ impl Root {
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let command = first && plain && (normal || mode.is_selecting());
-        let overview = self.tab().overview.is_some();
+        let overview = self.tab().page().is_some();
         match key.code {
             KeyCode::Enter if command && overview => self.open_from_overview(window, cx),
             KeyCode::Char(':') if command => self.open_command("", cx),
@@ -101,7 +101,9 @@ impl Root {
             }
             KeyCode::Esc if normal || mode == Mode::Off => {
                 self.search.hide();
-                self.tabs.current_mut().news.clear();
+                if let Some(file) = self.tabs.current_mut().file_mut() {
+                    file.news.clear();
+                }
                 self.close_change(cx);
                 return false;
             }

@@ -36,14 +36,17 @@ impl Root {
     /// Diffs load after their file does, so this runs again whenever the editor changes.
     pub fn show_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.tab();
-        if self.changes.review.as_ref() != Some(&tab.buffer) {
+        let Some(buffer) = tab
+            .buffer()
+            .filter(|buffer| self.changes.review.as_ref() == Some(buffer))
+        else {
             return;
-        }
+        };
         let snapshot = tab.editor.read(cx).buffer().read(cx).snapshot(cx);
         let Some(hunk) = snapshot.diff_hunks().next() else {
             return;
         };
-        let start = hunk.buffer_range.start.to_point(tab.buffer.read(cx));
+        let start = hunk.buffer_range.start.to_point(buffer.read(cx));
         let editor = tab.editor.clone();
         self.changes.review = None;
         editor.update(cx, |editor, cx| {

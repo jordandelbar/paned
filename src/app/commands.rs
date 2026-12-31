@@ -69,8 +69,12 @@ impl Root {
         // Reuse an already-open tab for the same file (e.g. a loose file whose folder worktree
         // was opened later by `space f` or `space /`, or a symlink to it) instead of creating a
         // duplicate buffer.
-        let open = match self.tabs.with_file(&FileIdentity::of(&path)) {
-            Some((_, tab)) => Task::ready(Ok(tab.buffer.clone())),
+        let open = match self
+            .tabs
+            .with_file(&FileIdentity::of(&path))
+            .and_then(Tab::buffer)
+        {
+            Some(buffer) => Task::ready(Ok(buffer.clone())),
             None => trust::open_local_buffer(&self.project, path.clone(), cx),
         };
         self.after(open, cx, move |this, opened, window, cx| {
@@ -93,20 +97,23 @@ impl Root {
             self.notice = "buffer is read-only".into();
             return;
         }
-        let tabs = self
+        let current = self.tab();
+        let files = self
             .tabs
             .iter()
-            .enumerate()
-            .filter(|(index, tab)| match &self.tab().overview {
-                _ if how.all => tab.path.is_some() && tab.is_dirty(cx),
-                Some(overview) => tab.is_dirty(cx) && overview.has(&tab.buffer, cx),
-                None => *index == self.tabs.active(),
+            .filter(|tab| match current.page() {
+                _ if how.all => tab.path().is_some() && tab.is_dirty(cx),
+                Some(page) => {
+                    let on_page = |buffer| page.has(buffer, cx);
+                    tab.is_dirty(cx) && tab.buffer().is_some_and(on_page)
+                }
+                None => tab.id() == current.id(),
             })
-            .map(|(_, tab)| tab)
+            .filter_map(|tab| Some((tab, tab.file()?)))
             .collect::<Vec<_>>();
-        let unnamed = |tab: &Tab| tab.path.is_none() && tab.is_dirty(cx);
+        let unnamed = |tab: &Tab| tab.path().is_none() && tab.is_dirty(cx);
         let left_out = how.all && self.tabs.iter().any(unnamed);
-        if tabs.iter().any(|tab| tab.path.is_none()) || tabs.is_empty() && left_out {
+        if files.iter().any(|(_, file)| file.path.is_none()) || files.is_empty() && left_out {
             self.notice = format!(
                 "no file to save to ({} opens one)",
                 Keys::name("space f", cx)
@@ -114,7 +121,9 @@ impl Root {
             return;
         }
         if !how.force
-            && let Some(tab) = tabs.iter().find(|tab| tab.buffer.read(cx).has_conflict())
+            && let Some((tab, _)) = files
+                .iter()
+                .find(|(_, file)| file.buffer.read(cx).has_conflict())
         {
             let name = tab.name(&self.search_root);
             self.notice = format!(
@@ -124,9 +133,9 @@ impl Root {
             return;
         }
         let project = self.project.clone();
-        let saves = tabs
+        let saves = files
             .into_iter()
-            .map(|tab| (tab.editor.clone(), tab.buffer.clone(), tab.path.clone()))
+            .map(|(tab, file)| (tab.editor.clone(), file.buffer.clone(), file.path.clone()))
             .collect::<Vec<_>>();
         for (_, _, path) in &saves {
             if let Some(parent) = path.as_deref().and_then(Path::parent)
@@ -169,7 +178,7 @@ impl Root {
             }
             this.update(cx, |this, cx| {
                 this.notice = notice;
-                this.settle_hidden(cx);
+                this.tabs.settle_hidden(cx);
                 if how.quit && !failed {
                     this.quit(cx);
                 }
@@ -271,7 +280,7 @@ impl Root {
 
     fn reload_buffer(&mut self, force: bool, cx: &mut Context<Self>) {
         let tab = self.tab();
-        let Some(path) = tab.path.clone() else {
+        let Some((path, buffer)) = tab.path().zip(tab.buffer()) else {
             self.notice = "no file to reload".into();
             return;
         };
@@ -283,7 +292,7 @@ impl Root {
             self.notice = format!("{} does not exist on disk", tab.name(&self.search_root));
             return;
         }
-        let buffers = [tab.buffer.clone()].into_iter().collect();
+        let buffers = [buffer.clone()].into_iter().collect();
         let reload = self
             .project
             .update(cx, |project, cx| project.reload_buffers(buffers, false, cx));

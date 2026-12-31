@@ -91,9 +91,9 @@ impl Root {
                     let labels = self.tabs.labels(&self.search_root, cx);
                     let clicked =
                         render::label_at(&labels, self.tabs.active_label(), columns, at.x);
-                    let clicked = clicked.and_then(|label| self.tabs.shown().nth(label));
-                    if let Some((index, _)) = clicked {
-                        self.tabs.activate(index);
+                    let clicked = clicked.and_then(|label| self.tabs.at_label(label));
+                    if let Some(tab) = clicked {
+                        self.tabs.activate(tab);
                         self.focus_active(window, cx);
                     }
                 } else if event.row < bar_rows + rows && !self.on_heading(event.row, cx) {

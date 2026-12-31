@@ -147,8 +147,10 @@ impl Session {
         }
         files.retain(|file| self.scope != Scope::Project || file.unsaved.is_some());
         for tab in tabs.iter() {
-            let Some(path) = &tab.path else { continue };
-            let unsaved = Unsaved::of(tab.buffer.read(cx));
+            let Some((path, buffer)) = tab.path().zip(tab.buffer()) else {
+                continue;
+            };
+            let unsaved = Unsaved::of(buffer.read(cx));
             let unsaved = unsaved.filter(|_| self.phase != Phase::Discarding);
             let remember = match path.strip_prefix(root) {
                 Ok(path) => !path.starts_with(".git"),
@@ -173,7 +175,7 @@ impl Session {
                 None => files.push(file),
             }
         }
-        let active = tabs.current().path.clone();
+        let active = tabs.current().path().cloned();
         let active = active.filter(|path| files.iter().any(|file| file.path.is_same_file(path)));
         Saved {
             active: active.or_else(|| self.saved.active.clone()),
@@ -323,9 +325,10 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let started_on = self.tab().path.clone();
-        if let Some(path) = &started_on {
-            let (buffer, cursor) = self.cursor(cx);
+        let started_on = self.tab().path().cloned();
+        if let Some(path) = &started_on
+            && let Some((buffer, cursor)) = self.cursor(cx)
+        {
             self.restore_unsaved(&buffer, path, cx);
             // Replacing the text pushes the cursor to its end.
             if self.tab().cursor(cx) != cursor {
@@ -343,22 +346,22 @@ impl Root {
         for tab in self.tabs.iter() {
             let mut files = saved.files.iter();
             let Some(file) = files.find(|file| {
-                let path = tab.path.as_ref();
+                let path = tab.path();
                 path.is_some_and(|path| path.is_same_file(&file.path))
             }) else {
                 continue;
             };
             let point = Point::new(file.row, file.column);
-            let point = tab.buffer.read(cx).clip_point(point, Bias::Left);
+            let point = tab.buffer().map_or(point, |buffer| {
+                buffer.read(cx).clip_point(point, Bias::Left)
+            });
             if tab.cursor(cx) == Point::zero() {
                 tab.go_to(point, window, cx);
             }
         }
         let shown = started_on.or(saved.active.clone());
-        if let Some(index) = self.tabs.iter().position(|tab| {
-            tab.path.as_ref().map(FilePath::identity) == shown.as_ref().map(FilePath::identity)
-        }) {
-            self.tabs.activate(index);
+        if let Some(tab) = shown.and_then(|path| self.tabs.with_file(path.identity())) {
+            self.tabs.activate(tab.id());
         }
         self.focus_active(window, cx);
     }

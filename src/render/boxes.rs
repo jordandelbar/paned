@@ -48,14 +48,16 @@ fn cursor_popup(
     }
     // Keeps the line numbers in view.
     let width = width.min(canvas.columns.saturating_sub(view.gutter + 4));
-    let file = root.cursor(cx).0.read(cx).remote_id();
+    let file = root
+        .cursor(cx)
+        .map(|(buffer, _)| buffer.read(cx).remote_id());
     let lines = marks
         .comments
         .iter()
         .zip(&drawn.cut_comments)
         .filter(|(_, cut)| **cut && !drawn.on_deleted)
         .map(|(comment, _)| comment)
-        .filter(|comment| comment.file == file && comment.rows.contains(&view.position.row))
+        .filter(|comment| Some(comment.file) == file && comment.rows.contains(&view.position.row))
         .flat_map(|comment| popup::wrap(&popup::text(&comment.text, Look::default()), width))
         .collect::<Vec<_>>();
     if lines.is_empty() {

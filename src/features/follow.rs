@@ -5,8 +5,11 @@ use gpui::{App, Context, Entity, Task, TaskExt as _, Window};
 use language::{Buffer, ToOffset as _, ToPoint as _};
 use project::{PathChange, UpdatedEntriesSet, WorktreeId};
 
-use super::files::FileIdentity;
-use crate::{app::Root, zed::mode::Keys};
+use super::files::{FileIdentity, FilePath};
+use crate::{
+    app::{Root, tabs::OpenFile},
+    zed::mode::Keys,
+};
 
 /// Changes are collected for this long, so that quick edits do not make the screen flicker.
 const DELAY: Duration = Duration::from_millis(400);
@@ -61,8 +64,8 @@ impl News {
 impl Root {
     pub fn start_follow(&mut self, cx: &mut Context<Self>) {
         self.remember_position(cx);
-        for tab in self.tabs.iter_mut() {
-            tab.news.restart(tab.buffer.read(cx));
+        for file in self.tabs.files_mut() {
+            file.news.restart(file.buffer.read(cx));
         }
         self.follow = Some(Follow::default());
         self.notice = "waiting for changes, any key stops".into();
@@ -76,9 +79,11 @@ impl Root {
     }
 
     pub fn fresh(&self, cx: &App) -> Vec<Range<usize>> {
-        let tab = self.tab();
-        let buffer = tab.buffer.read(cx);
-        tab.news
+        let Some(file) = self.tab().file() else {
+            return Vec::new();
+        };
+        let buffer = file.buffer.read(cx);
+        file.news
             .added
             .iter()
             .map(|range| range.start.to_offset(buffer)..range.end.to_offset(buffer))
@@ -115,11 +120,11 @@ impl Root {
         if self.follow.is_none() {
             return;
         }
-        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.buffer == *buffer) else {
+        let Some(file) = self.tabs.files_mut().find(|file| file.buffer == *buffer) else {
             return;
         };
-        tab.news.reloaded(buffer.read(cx));
-        let path = tab.path.clone();
+        file.news.reloaded(buffer.read(cx));
+        let path = file.path.clone();
         self.files_changed(path.into_iter().map(PathBuf::from).collect(), cx);
     }
 
@@ -168,36 +173,39 @@ impl Root {
             return;
         };
 
-        let Some((index, _)) = self.tabs.with_file(&FileIdentity::of(&path)) else {
+        let identity = FileIdentity::of(&path);
+        let Some(tab) = self.tabs.with_file(&identity) else {
             self.follow_into(path, cx);
             return;
         };
-        let Some(tab) = self.tabs.iter_mut().nth(index) else {
+        let (id, name) = (tab.id(), tab.name(&self.search_root));
+        let has_identity =
+            |file: &&mut OpenFile| file.path.as_ref().map(FilePath::identity) == Some(&identity);
+        let Some(file) = self.tabs.files_mut().find(has_identity) else {
             return;
         };
         // Zed only watches the symlink itself, not the file it leads to.
-        let through_symlink = tab.path.as_deref() != Some(&path);
-        let buffer = tab.buffer.read(cx);
+        let through_symlink = file.path.as_deref() != Some(&path);
+        let buffer = file.buffer.read(cx);
         if buffer.has_conflict() || through_symlink && buffer.is_dirty() {
-            let name = tab.name(&self.search_root);
             self.notice = format!("{name} has unsaved edits here, and changed on disk");
             return;
         }
         // Without news the file is still being reloaded, which reports a change again.
-        if !std::mem::take(&mut tab.news.unread) {
+        if !std::mem::take(&mut file.news.unread) {
             if through_symlink {
-                let buffers = [tab.buffer.clone()].into_iter().collect();
+                let buffers = [file.buffer.clone()].into_iter().collect();
                 self.project
                     .update(cx, |project, cx| project.reload_buffers(buffers, false, cx))
                     .detach_and_log_err(cx);
             }
             return;
         }
-        let Some(first) = tab.news.added.first() else {
+        let Some(first) = file.news.added.first() else {
             return;
         };
-        let target = (tab.buffer.clone(), Some(first.start));
-        self.tabs.activate(index);
+        let target = (file.buffer.clone(), Some(first.start));
+        self.tabs.activate(id);
         self.focus_active(window, cx);
         self.follow_target(target, window, cx);
     }
@@ -239,7 +247,9 @@ impl Root {
 
     pub fn expand_followed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let editor = self.tab().editor.clone();
-        let buffer = self.tab().buffer.clone();
+        let Some(buffer) = self.tab().buffer().cloned() else {
+            return;
+        };
         let Some(follow) = self.follow.as_mut() else {
             return;
         };

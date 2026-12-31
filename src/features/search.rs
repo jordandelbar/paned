@@ -208,8 +208,8 @@ impl Root {
             }
         };
         let current = matches.iter().position(on_match);
-        let overview = self.tab().overview.as_ref();
-        let more = if overview.is_some_and(|overview| overview.is_cut_off()) {
+        let page = self.tab().page();
+        let more = if page.is_some_and(|page| page.is_cut_off()) {
             "+"
         } else {
             ""
@@ -446,14 +446,16 @@ impl Root {
     }
 
     fn word_pattern(&mut self, cx: &App) -> Option<Pattern> {
-        let (buffer, point) = self.cursor(cx);
-        let buffer = buffer.read(cx).snapshot();
-        let (word, kind) = buffer.surrounding_word(point, None);
-        if kind != Some(language::CharKind::Word) {
+        let word = self.cursor(cx).and_then(|(buffer, point)| {
+            let buffer = buffer.read(cx).snapshot();
+            let (word, kind) = buffer.surrounding_word(point, None);
+            let word = buffer.text_for_range(word).collect::<String>();
+            (kind == Some(language::CharKind::Word)).then_some(word)
+        });
+        let Some(word) = word else {
             self.notice = "no word under the cursor".into();
             return None;
-        }
-        let word = buffer.text_for_range(word).collect::<String>();
+        };
         Some(Pattern::exact(format!(r"\b{}\b", regex::escape(&word))))
     }
 }

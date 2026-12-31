@@ -213,7 +213,7 @@ impl Root {
 
     pub fn start_comment(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.tab().overview.is_none() && self.tab().path.is_none() {
+        if self.tab().page().is_none() && self.tab().path().is_none() {
             self.notice = "no file to comment on".into();
             return;
         }
@@ -239,7 +239,7 @@ impl Root {
             None if text.is_empty() => return,
             None => {
                 let path = path_of(&buffer, cx)
-                    .or_else(|| self.tab().path.clone().map(PathBuf::from))
+                    .or_else(|| self.tab().path().cloned().map(PathBuf::from))
                     .or_else(|| {
                         buffer
                             .read(cx)
@@ -251,8 +251,7 @@ impl Root {
                 };
                 let context = self
                     .tab()
-                    .overview
-                    .as_ref()
+                    .page()
                     .and_then(|overview| overview.diff_context());
                 self.comments.push(Comment {
                     range: comment_range(buffer.read(cx), rows),

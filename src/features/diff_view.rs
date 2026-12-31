@@ -761,13 +761,13 @@ impl Root {
             self.notice = "empty diff".into();
             return;
         }
-        let open = self
-            .tabs
-            .iter()
-            .position(|tab| tab.overview.as_ref().is_some_and(|page| page.is_diff()));
-
+        let open = self.tabs.with_page(Overview::is_diff);
+        let old_files = open
+            .and_then(Tab::page)
+            .map(|overview| overview.files().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
         let page = open
-            .and_then(|index| self.tabs.iter().nth(index)?.overview.as_ref())
+            .and_then(Tab::page)
             .map(|overview| overview.page())
             .unwrap_or_else(|| {
                 cx.new(|cx| {
@@ -778,10 +778,7 @@ impl Root {
             });
 
         let context = multibuffer_context_lines(cx);
-        let old_files = open
-            .and_then(|index| self.tabs.iter().nth(index)?.overview.as_ref())
-            .map(|overview| overview.files().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
+        let open = open.map(Tab::id);
 
         let shown = page.update(cx, |page, cx| {
             if !old_files.is_empty() {
@@ -806,9 +803,9 @@ impl Root {
 
         let kind = Page::Diff { title };
         match open {
-            Some(index) => {
-                self.tabs.activate(index);
-                if let Some(overview) = &mut self.tabs.current_mut().overview {
+            Some(tab) => {
+                self.tabs.activate(tab);
+                if let Some(overview) = self.tabs.current_mut().page_mut() {
                     overview.replace_files(shown, kind);
                 }
                 self.tab().editor.update(cx, |editor, cx| {

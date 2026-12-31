@@ -85,21 +85,13 @@ fn message(
         return format!("{mode} {problem}");
     }
     let tab = root.tab();
-    let (name, dirty) = match tab
-        .overview
-        .as_ref()
-        .and_then(|_| tab.file_under_cursor(cx))
-    {
+    let (name, dirty) = match tab.page().and_then(|_| tab.file_under_cursor(cx)) {
         Some((buffer, path)) => {
             let path = path.strip_prefix(&root.search_root).unwrap_or(&path);
             let name = format!("{} | {}", tab.name(&root.search_root), path.display());
             (name, dirty_mark(buffer.read(cx)))
         }
-        None => match tab
-            .overview
-            .as_ref()
-            .and_then(|_| tab.display_path_under_cursor(cx))
-        {
+        None => match tab.page().and_then(|_| tab.display_path_under_cursor(cx)) {
             Some(path) => {
                 let path = path.strip_prefix(&root.search_root).unwrap_or(&path);
                 let name = format!("{} | {}", tab.name(&root.search_root), path.display());
@@ -110,11 +102,7 @@ fn message(
     };
     let (row, column) = (view.position.row + 1, view.position.column + 1);
     let mut line = format!("{mode} {name}{dirty} | {row}:{column}");
-    let hidden = root
-        .tabs
-        .iter()
-        .filter(|tab| tab.hidden && tab.is_dirty(cx));
-    let hidden = match hidden.count() {
+    let hidden = match root.tabs.hidden_unsaved(cx) {
         0 => None,
         1 => Some("1 unsaved file".to_string()),
         count => Some(format!("{count} unsaved files")),

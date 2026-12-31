@@ -19,7 +19,10 @@ use crate::{
 
 impl Root {
     fn problem_lines(&self, cx: &App) -> Vec<Point> {
-        let buffer = self.tab().buffer.read(cx).snapshot();
+        let Some(buffer) = self.tab().buffer() else {
+            return Vec::new();
+        };
+        let buffer = buffer.read(cx).snapshot();
         let mut points = buffer
             .diagnostics_in_range::<_, Point>(Point::zero()..buffer.max_point(), false)
             .filter(|entry| {

@@ -15,7 +15,11 @@ use crate::{
 
 impl Root {
     pub fn start_rename(&mut self, cx: &mut Context<Self>) {
-        let (buffer, point) = self.cursor(cx);
+        let Some((buffer, point)) = self.cursor(cx) else {
+            self.notice = "nothing to rename here".into();
+            cx.notify();
+            return;
+        };
         let snapshot = buffer.read(cx).snapshot();
         let (word, _) = snapshot.surrounding_word(point, None);
         let word = snapshot.text_for_range(word).collect::<String>();
@@ -27,7 +31,9 @@ impl Root {
         if name.trim().is_empty() {
             return;
         }
-        let (buffer, point) = self.cursor(cx);
+        let Some((buffer, point)) = self.cursor(cx) else {
+            return;
+        };
         let renamed = self.project.update(cx, |project, cx| {
             project.perform_rename(buffer, point, name.trim().to_string(), None, cx)
         });
@@ -61,7 +67,7 @@ impl Root {
                 Ok(transaction) => {
                     let changed = transaction.0.len();
                     for buffer in transaction.0.into_keys() {
-                        if this.tabs.position(&buffer).is_none() {
+                        if this.tabs.with_buffer(&buffer).is_none() {
                             let path = path_of(&buffer, cx);
                             let project = this.project.clone();
                             this.tabs.add(Tab::new(project, buffer, path, window, cx));

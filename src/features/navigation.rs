@@ -6,10 +6,29 @@ use language::{Bias, Buffer, Point, ToPoint as _};
 use project::{Location, LocationLink};
 
 use crate::{
-    app::Root,
+    app::{
+        Root,
+        tabs::{Tab, TabId},
+    },
     picker::{Kind, Match, Picker, Target},
     render::popup::{self, Look},
 };
+
+/// Where `Root::go_back` goes.
+pub enum Jump {
+    File(Entity<Buffer>, language::Anchor),
+    /// A page keeps its own cursor.
+    Page(TabId),
+}
+
+impl Jump {
+    pub fn is_to(&self, tab: &Tab) -> bool {
+        match self {
+            Self::File(buffer, _) => tab.buffer() == Some(buffer),
+            Self::Page(id) => tab.id() == *id,
+        }
+    }
+}
 
 pub enum Goto {
     Definition,
@@ -31,7 +50,11 @@ fn targets(links: Result<Option<Vec<LocationLink>>>) -> Result<Vec<Location>> {
 
 impl Root {
     pub fn go_to(&mut self, kind: Goto, cx: &mut Context<Self>) {
-        let (buffer, point) = self.cursor(cx);
+        let Some((buffer, point)) = self.cursor(cx) else {
+            self.notice = "nothing found".into();
+            cx.notify();
+            return;
+        };
         let references = matches!(kind, Goto::References);
         let locations: Task<Result<Vec<Location>>> = self.project.update(cx, |project, cx| {
             let links = match kind {
@@ -137,29 +160,43 @@ impl Root {
         }
     }
 
+    pub fn jump_to_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_position(cx);
+        self.tabs.activate(tab);
+        self.focus_active(window, cx);
+    }
+
     pub fn remember_position(&mut self, cx: &mut Context<Self>) {
         // The first file takes its place, so there is nothing to go back to.
         if self.tab().is_blank(cx) {
             return;
         }
-        // A page with several files keeps its own cursor, so its tab is all there is to remember.
-        let buffer = self.tab().buffer.clone();
-        let point = self.tab().cursor(cx);
-        let point = buffer.read(cx).clip_point(point, Bias::Left);
-        let anchor = buffer.read(cx).anchor_before(point);
-        self.jumps.push((buffer, anchor));
+        let tab = self.tab();
+        let jump = match tab.buffer() {
+            None => Jump::Page(tab.id()),
+            Some(buffer) => {
+                let text = buffer.read(cx);
+                let point = text.clip_point(tab.cursor(cx), Bias::Left);
+                Jump::File(buffer.clone(), text.anchor_before(point))
+            }
+        };
+        self.jumps.push(jump);
     }
 
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((buffer, anchor)) = self.jumps.pop() else {
-            self.notice = "no earlier position".into();
-            cx.notify();
-            return;
-        };
-        let point = anchor.to_point(buffer.read(cx));
-        let path = path_of(&buffer, cx);
-        self.show(buffer, path, window, cx);
-        self.tab().go_to(point, window, cx);
+        match self.jumps.pop() {
+            None => self.notice = "no earlier position".into(),
+            Some(Jump::Page(tab)) => {
+                self.tabs.activate(tab);
+                self.focus_active(window, cx);
+            }
+            Some(Jump::File(buffer, anchor)) => {
+                let point = anchor.to_point(buffer.read(cx));
+                let path = path_of(&buffer, cx);
+                self.show(buffer, path, window, cx);
+                self.tab().go_to(point, window, cx);
+            }
+        }
         cx.notify();
     }
 }

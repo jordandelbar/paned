@@ -10,13 +10,12 @@ use std::path::PathBuf;
 
 use crossterm::event::Event;
 use gpui::{Context, Entity, Subscription, Task, Window};
-use language::Buffer;
 use project::Project;
 
 use crate::{
     features::{
         changes::Changes, comments::Comment, diff_view::DiffInput, follow::Follow, hints::Hints,
-        search::Search, session::Session,
+        navigation::Jump, search::Search, session::Session,
     },
     picker::Picker,
     render::PopupArea,
@@ -49,7 +48,7 @@ pub struct Root {
     pub follow: Option<Follow>,
     pub mouse: Mouse,
     pub comments: Vec<Comment>,
-    pub jumps: Vec<(Entity<Buffer>, language::Anchor)>,
+    pub jumps: Vec<Jump>,
     pub prompt: Option<Prompt>,
     pub search: Search,
     pub extensions: Option<Extensions>,

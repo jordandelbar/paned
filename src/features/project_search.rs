@@ -16,12 +16,13 @@ use project::{
 use crate::app::{
     Root,
     prompt::{Prompt, PromptKind},
+    tabs::{Tab, TabId},
 };
 
 use super::{
     files::FileIdentity,
     navigation::path_of,
-    overview::{Listed, Page},
+    overview::{Listed, Overview, Page},
     search::{Pattern, Query, bad_pattern},
 };
 
@@ -34,9 +35,9 @@ const PAUSE: Duration = Duration::from_millis(60);
 
 /// Lasts until its results are kept with Enter, or thrown away.
 pub struct ProjectSearch {
-    from: Entity<Buffer>,
+    from: TabId,
     query: Option<Query>,
-    page: Option<Entity<Buffer>>,
+    page: Option<TabId>,
     searching: Option<Task<()>>,
     confirmed: bool,
     limited: bool,
@@ -90,7 +91,7 @@ impl Root {
     pub fn start_project_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_project_search(window, cx);
         self.search.project = Some(ProjectSearch {
-            from: self.tab().buffer.clone(),
+            from: self.tab().id(),
             query: self.search.query.take(),
             page: None,
             searching: None,
@@ -155,7 +156,7 @@ impl Root {
         let open_tabs = self
             .tabs
             .iter()
-            .filter_map(|tab| Some((tab.path.as_ref()?.identity().clone(), tab.buffer.clone())))
+            .filter_map(|tab| Some((tab.path()?.identity().clone(), tab.buffer()?.clone())))
             .collect::<HashMap<FileIdentity, Entity<Buffer>>>();
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(PAUSE).await;
@@ -225,8 +226,7 @@ impl Root {
         search.searching = None;
         search.limited = found.limited;
         let confirmed = search.confirmed;
-        let page = search.page.clone();
-        let index = page.and_then(|page| self.tabs.position(&page));
+        let page = search.page;
         let files = found.files.into_iter();
         let files = files.map(|(buffer, ranges)| Listed {
             buffer,
@@ -236,8 +236,8 @@ impl Root {
         let kind = Page::Results {
             limited: found.limited,
         };
-        self.fill_page(index, kind, files.collect(), window, cx);
-        let page = self.tab().buffer.clone();
+        self.fill_page(page, kind, files.collect(), window, cx);
+        let page = self.tab().id();
         if let Some(search) = self.search.project.as_mut() {
             search.page = Some(page);
         }
@@ -286,23 +286,19 @@ impl Root {
         else {
             return;
         };
-        if let Some(index) = self.tabs.position(&from) {
-            self.tabs.activate(index);
-            self.remember_position(cx);
-            if self.tab().is_blank(cx) {
-                self.tabs.remove(index);
-            }
+        self.tabs.activate(from);
+        self.remember_position(cx);
+        self.tabs.activate(page);
+        if self.tabs.get(from).is_some_and(|tab| tab.is_blank(cx)) {
+            self.tabs.remove(from);
         }
-        let results = self.tabs.iter().filter(|tab| {
-            let overview = tab.overview.as_ref();
-            tab.buffer != page
-                && overview.is_some_and(|page| matches!(page.kind, Page::Results { .. }))
-        });
-        for old in results.map(|tab| tab.buffer.clone()).collect::<Vec<_>>() {
-            self.remove_page(&old);
-        }
-        if let Some(index) = self.tabs.position(&page) {
-            self.tabs.activate(index);
+        let old = |tab: &Tab| {
+            let is_results = |page: &Overview| matches!(page.kind, Page::Results { .. });
+            tab.id() != page && tab.page().is_some_and(is_results)
+        };
+        let old = self.tabs.iter().filter(|tab| old(tab)).map(Tab::id);
+        for old in old.collect::<Vec<_>>() {
+            self.remove_page(old);
         }
         self.focus_active(window, cx);
         self.start_page(window, cx);
@@ -320,22 +316,20 @@ impl Root {
             return;
         };
         search.searching = None;
-        let from = search.from.clone();
+        let from = search.from;
         let Some(page) = search.page.take() else {
             return;
         };
         self.search.query = None;
-        self.remove_page(&page);
-        if let Some(index) = self.tabs.position(&from) {
-            self.tabs.activate(index);
-        }
+        self.tabs.activate(from);
+        self.remove_page(page);
         self.focus_active(window, cx);
     }
 
-    fn remove_page(&mut self, page: &Entity<Buffer>) {
-        if let Some(index) = self.tabs.position(page) {
-            self.tabs.remove(index);
+    fn remove_page(&mut self, page: TabId) {
+        if let Some(tab) = self.tabs.get(page) {
+            self.jumps.retain(|jump| !jump.is_to(tab));
         }
-        self.jumps.retain(|(buffer, _)| buffer != page);
+        self.tabs.remove(page);
     }
 }

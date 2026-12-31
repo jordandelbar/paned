@@ -170,7 +170,7 @@ impl Root {
             .map_err(|error| anyhow::anyhow!(bad_pattern(&error)))?;
         let page = self.tab().editor.read(cx).buffer().clone();
         let snapshot = page.read(cx).snapshot(cx);
-        let several_files = self.tab().overview.is_some();
+        let several_files = self.tab().page().is_some();
         let all = 0..snapshot.max_point().row + 1;
         let rows = match substitute.lines {
             Lines::Selected => self.selected_rows(cx),
@@ -225,8 +225,8 @@ impl Root {
             let files = files.len();
             self.notice += &format!(" in {files} file{}", plural(files));
         }
-        let overview = self.tab().overview.as_ref();
-        if overview.is_some_and(|overview| overview.is_cut_off()) {
+        let page = self.tab().page();
+        if page.is_some_and(|page| page.is_cut_off()) {
             self.notice += ", search again for the rest";
         }
         Ok(())
