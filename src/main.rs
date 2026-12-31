@@ -17,6 +17,7 @@ mod features {
     pub mod project_search;
     pub mod search;
     pub mod session;
+    pub mod state;
     pub mod substitute;
     pub mod trust;
 }
