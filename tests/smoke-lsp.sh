@@ -107,7 +107,8 @@ expect 'double_it_twice(' 'completion opens while typing'
 expect 'double_it_twice(u32) -> u32' 'and shows the signature'
 expect '╭─' 'in a round box'
 expect 'f double_it_twice' 'with a letter for its kind'
-row=$(screen -e | grep 'ble_it_twice' | tail -1)
+# The menu can be gone for a moment while the server answers.
+eventually "row=\$(screen -e | grep '│.*ble_it_twice' | tail -1)" 'in a row of its own'
 (( $(grep -o '38;2;[0-9;]*m' <<<"${row#*│}" | sort -u | wc -l) >= 4 )) || { echo 'FAILED: in color'; cat -v <<<"$row"; exit 1; }
 echo 'ok: in color'
 [[ $row =~ \[1m[^m]*dou || $row =~ \[1\;[0-9\;]*mdou ]] || { echo 'FAILED: typed letters are bold'; cat -v <<<"$row"; exit 1; }
