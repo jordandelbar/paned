@@ -61,6 +61,19 @@ impl News {
     }
 }
 
+impl OpenFile {
+    /// What changed on disk since someone last looked.
+    pub fn fresh(&self, cx: &App) -> Vec<Range<usize>> {
+        let buffer = self.buffer.read(cx);
+        self.news
+            .added
+            .iter()
+            .map(|range| range.start.to_offset(buffer)..range.end.to_offset(buffer))
+            .filter(|range| !range.is_empty())
+            .collect()
+    }
+}
+
 impl Root {
     pub fn start_follow(&mut self, cx: &mut Context<Self>) {
         self.remember_position(cx);
@@ -76,19 +89,6 @@ impl Root {
         if self.follow.take().is_some() {
             self.notice = format!("stopped following ({} resumes)", Keys::name("space F", cx));
         }
-    }
-
-    pub fn fresh(&self, cx: &App) -> Vec<Range<usize>> {
-        let Some(file) = self.tab().file() else {
-            return Vec::new();
-        };
-        let buffer = file.buffer.read(cx);
-        file.news
-            .added
-            .iter()
-            .map(|range| range.start.to_offset(buffer)..range.end.to_offset(buffer))
-            .filter(|range| !range.is_empty())
-            .collect()
     }
 
     pub fn entries_changed(

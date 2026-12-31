@@ -104,7 +104,7 @@ impl Root {
                 if let Some(file) = self.tabs.current_mut().file_mut() {
                     file.news.clear();
                 }
-                self.close_change(cx);
+                self.changes.close(cx);
                 return false;
             }
             _ => return false,

@@ -330,7 +330,7 @@ pub async fn open(
                 diff_generation: 0,
                 follow: None,
                 mouse: Default::default(),
-                comments: Vec::new(),
+                comments: Default::default(),
                 jumps: Vec::new(),
                 prompt: None,
                 search: Default::default(),

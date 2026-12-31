@@ -6,7 +6,7 @@ use editor::{
     set_diagnostic_renderer,
 };
 use gpui::{App, AppContext as _, Context, Entity, Hsla, SharedString, WeakEntity, Window};
-use language::{BufferId, DiagnosticEntryRef, DiagnosticSeverity, LanguageRegistry, Point};
+use language::{Buffer, BufferId, DiagnosticEntryRef, DiagnosticSeverity, LanguageRegistry, Point};
 use markdown::Markdown;
 use multi_buffer::{MultiBufferRow, MultiBufferSnapshot};
 use theme::ActiveTheme as _;
@@ -17,28 +17,26 @@ use crate::{
     zed::mode::Keys,
 };
 
-impl Root {
-    fn problem_lines(&self, cx: &App) -> Vec<Point> {
-        let Some(buffer) = self.tab().buffer() else {
-            return Vec::new();
-        };
-        let buffer = buffer.read(cx).snapshot();
-        let mut points = buffer
-            .diagnostics_in_range::<_, Point>(Point::zero()..buffer.max_point(), false)
-            .filter(|entry| {
-                entry.diagnostic.is_primary && problem_kind(entry.diagnostic.severity).is_some()
-            })
-            .map(|entry| entry.range.start)
-            .collect::<Vec<_>>();
-        points.sort();
-        points.dedup_by_key(|point| point.row);
-        points
-    }
+fn problem_lines(buffer: &Buffer) -> Vec<Point> {
+    let buffer = buffer.snapshot();
+    let mut points = buffer
+        .diagnostics_in_range::<_, Point>(Point::zero()..buffer.max_point(), false)
+        .filter(|entry| {
+            entry.diagnostic.is_primary && problem_kind(entry.diagnostic.severity).is_some()
+        })
+        .map(|entry| entry.range.start)
+        .collect::<Vec<_>>();
+    points.sort();
+    points.dedup_by_key(|point| point.row);
+    points
+}
 
+impl Root {
     pub fn next_problem(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let row = self.tab().cursor(cx).row;
-        let points = self.problem_lines(cx);
+        let points = self.tab().buffer();
+        let points = points.map_or_else(Vec::new, |buffer| problem_lines(buffer.read(cx)));
         let mut lines = points.iter();
         let next = match to {
             Direction::Next => lines.find(|point| point.row > row).or(points.first()),

@@ -29,7 +29,7 @@ impl Root {
             cx.notify();
             return;
         }
-        let diff_comments = self.unsent_diff_comments();
+        let diff_comments = self.comments.on_diffs();
         if diff_comments > 0 {
             self.notice = format!(
                 "unsent {} on diff ({} discards them)",

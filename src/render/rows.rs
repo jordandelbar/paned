@@ -60,6 +60,8 @@ impl Marks {
         } else {
             Vec::new()
         };
+        let file = root.tab().file();
+        let fresh = file.map_or_else(Vec::new, |file| file.fresh(cx));
         let symbol = root.picker.as_ref().and_then(|picker| picker.symbol());
         Self {
             hunks: hunks
@@ -71,8 +73,8 @@ impl Marks {
                 indent_guides(editor, &view.snapshot, view.rows.clone(), window, cx)
             }),
             found,
-            fresh: visible_news(&root.fresh(cx), view),
-            comments: root.shown_comments(cx),
+            fresh: visible_news(&fresh, view),
+            comments: root.comments.shown(cx),
             symbol: symbol.map(|(_, symbol)| symbol.rows.clone()),
         }
     }

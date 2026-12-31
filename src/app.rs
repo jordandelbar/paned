@@ -16,7 +16,7 @@ use project::Project;
 
 use crate::{
     features::{
-        changes::Changes, comments::Comment, diff_view::DiffInput, follow::Follow, hints::Hints,
+        changes::Changes, comments::Comments, diff_view::DiffInput, follow::Follow, hints::Hints,
         navigation::Jump, search::Search, session::Session,
     },
     picker::Picker,
@@ -49,7 +49,7 @@ pub struct Root {
     pub diff_generation: u64,
     pub follow: Option<Follow>,
     pub mouse: Mouse,
-    pub comments: Vec<Comment>,
+    pub comments: Comments,
     pub jumps: Vec<Jump>,
     pub prompt: Option<Prompt>,
     pub search: Search,

@@ -173,7 +173,7 @@ impl Root {
         let several_files = self.tab().page().is_some();
         let all = MultiBufferRow(0)..MultiBufferRow(snapshot.max_point().row + 1);
         let rows = match substitute.lines {
-            Lines::Selected => self.selected_rows(cx),
+            Lines::Selected => self.tab().selected_rows(cx),
             Lines::Numbered(..) if several_files => bail!("line numbers need a single file"),
             Lines::All | Lines::Numbered(..) => all,
         };

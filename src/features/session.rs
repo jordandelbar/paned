@@ -207,7 +207,7 @@ impl Session {
 
 impl Root {
     fn current_session(&self, cx: &App) -> Saved {
-        let comments = self.saved_comments(cx);
+        let comments = self.comments.saved(cx);
         self.session
             .snapshot(&self.tabs, &self.search_root, comments, cx)
     }
@@ -306,7 +306,7 @@ impl Root {
             this.restore_files(&session, files, window, cx);
             for (comment, buffer) in session.comments.iter().zip(commented) {
                 match buffer {
-                    Some(buffer) => this.restore_comment(comment, buffer, cx),
+                    Some(buffer) => this.comments.restore(comment, buffer, cx),
                     None => {
                         let path = comment.path.display();
                         this.notice = format!("comment dropped, {path} is gone");

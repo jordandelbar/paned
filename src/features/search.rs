@@ -6,6 +6,7 @@ use editor::{
 };
 use gpui::{App, Context, Entity, EntityId, Window};
 use language::{Buffer, Selection};
+use multi_buffer::MultiBuffer;
 use project::search::SearchQuery;
 use regex::{Regex, RegexBuilder};
 use util::paths::PathMatcher;
@@ -152,12 +153,11 @@ fn step<T: Ord>(matches: &[Range<T>], current: &Range<T>, to: Direction) -> Opti
     }
 }
 
-impl Root {
+impl Search {
     // Searches all the text on the main thread after each edit; move it to the
     // background if typing lags in huge files.
-    pub fn matches(&mut self, cx: &App) -> Matches {
-        let page = self.tab().editor.read(cx).buffer().clone();
-        let Some(query) = self.search.query.as_mut() else {
+    fn matches(&mut self, page: &Entity<MultiBuffer>, cx: &App) -> Matches {
+        let Some(query) = self.query.as_mut() else {
             return Rc::default();
         };
         let snapshot = page.read(cx).snapshot(cx);
@@ -188,6 +188,13 @@ impl Root {
         let matches = Rc::new(found);
         query.cache = Some((shown, matches.clone()));
         matches
+    }
+}
+
+impl Root {
+    pub fn matches(&mut self, cx: &App) -> Matches {
+        let page = self.tab().editor.read(cx).buffer().clone();
+        self.search.matches(&page, cx)
     }
 
     pub fn match_count(&mut self, cx: &App) -> Option<String> {

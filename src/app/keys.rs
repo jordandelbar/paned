@@ -100,7 +100,7 @@ impl Render for Root {
             }))
             // It hides all changes if one is open, which must be one that someone opened.
             .capture_action(cx.listener(|this, _: &ToggleAllDiffHunks, _, cx| {
-                this.close_change(cx);
+                this.changes.close(cx);
             }))
             // Zed's own skip warnings about unused code, and stop at hints.
             .capture_action(cx.listener(|this, _: &GoToDiagnostic, window, cx| {

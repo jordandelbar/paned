@@ -4,7 +4,7 @@ use buffer_diff::DiffHunkStatus;
 use editor::{
     Anchor, Direction, SelectionEffects, actions::ExpandAllDiffHunks, scroll::Autoscroll,
 };
-use gpui::{Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 use language::{Buffer, Point, ToPoint as _};
 use multi_buffer::{MultiBuffer, MultiBufferRow};
 
@@ -24,6 +24,16 @@ impl Changes {
     /// From here on it is up to whoever opened or closed it.
     pub fn forget_opened(&mut self) {
         self.opened = None;
+    }
+
+    pub fn close(&mut self, cx: &mut App) {
+        if let Some((buffer, range)) = self.opened.take() {
+            buffer.update(cx, |buffer, cx| {
+                if buffer.single_hunk_is_expanded(range.clone(), cx) {
+                    buffer.toggle_single_diff_hunk(range, cx);
+                }
+            });
+        }
     }
 }
 
@@ -56,7 +66,7 @@ impl Root {
     }
 
     pub fn go_to_change(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_change(cx);
+        self.changes.close(cx);
         let editor = self.tab().editor.clone();
         self.changes.opened = editor.update(cx, |editor, cx| {
             let snapshot = editor.snapshot(window, cx);
@@ -98,15 +108,5 @@ impl Root {
             })?;
             Some((buffer, range))
         });
-    }
-
-    pub fn close_change(&mut self, cx: &mut Context<Self>) {
-        if let Some((buffer, range)) = self.changes.opened.take() {
-            buffer.update(cx, |buffer, cx| {
-                if buffer.single_hunk_is_expanded(range.clone(), cx) {
-                    buffer.toggle_single_diff_hunk(range, cx);
-                }
-            });
-        }
     }
 }
