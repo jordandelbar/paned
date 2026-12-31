@@ -26,7 +26,7 @@ use prompt::Prompt;
 use tabs::Tabs;
 
 /// gpui's no-op text system advances every glyph by 0.6em, so a 10px font gives a 6x10 cell.
-const CELL_WIDTH: f32 = 6.;
+pub const CELL_WIDTH: f32 = 6.;
 const CELL_HEIGHT: f32 = 10.;
 
 pub enum Message {

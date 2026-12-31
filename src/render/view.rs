@@ -9,6 +9,7 @@ use gpui::{App, Entity, Hsla, Window};
 use language::{Bias, CharKind, CursorShape, Point};
 use theme::ActiveTheme as _;
 
+use super::cells;
 use crate::{features::problems, zed::mode::Mode};
 
 pub struct Selection {
@@ -24,7 +25,8 @@ pub struct View {
     pub shape: CursorShape,
     selections: Vec<Selection>,
     pub rows: Range<u32>,
-    pub first_column: usize,
+    /// The cell at the left edge.
+    pub first_cell: usize,
     pub gutter: usize,
     pub position: Point,
     /// Differs from the row in `position` by the old lines of open changes.
@@ -53,7 +55,7 @@ impl View {
                 shape: editor.cursor_shape(),
                 selections,
                 rows: first_row..end_row.min(first_row + text_rows as u32),
-                first_column: scroll.x.max(0.) as usize,
+                first_cell: cells::first_cell(editor, &snapshot, window, cx),
                 gutter: super::gutter(&snapshot),
                 position: super::buffer_head(editor, cx),
                 multibuffer_row: head.row,
@@ -63,8 +65,7 @@ impl View {
     }
 
     pub fn cursor(&self) -> Option<DisplayPoint> {
-        let newest = self.selections.iter().find(|selection| selection.newest);
-        newest.map(|selection| selection.head)
+        cursor(&self.selections)
     }
 
     pub fn is_selected(&self, point: DisplayPoint) -> bool {
@@ -80,7 +81,12 @@ impl View {
     }
 }
 
-fn selections(editor: &mut Editor, snapshot: &DisplaySnapshot, mode: Mode) -> Vec<Selection> {
+pub fn cursor(selections: &[Selection]) -> Option<DisplayPoint> {
+    let newest = selections.iter().find(|selection| selection.newest);
+    newest.map(|selection| selection.head)
+}
+
+pub fn selections(editor: &mut Editor, snapshot: &DisplaySnapshot, mode: Mode) -> Vec<Selection> {
     let line_mode = editor.selections.line_mode();
     let on_character = mode == Mode::Visual || mode.is_helix();
     let all = editor.selections.all_display(snapshot);

@@ -14,10 +14,11 @@ use language::{Bias, BufferId, LanguageAwareStyling, Point};
 use multi_buffer::{MultiBufferRow, RowInfo};
 use settings::IndentGuideColoring;
 use theme::{ActiveTheme as _, StatusColors};
-use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
+use unicode_width::UnicodeWidthStr as _;
 
 use super::{
     canvas::{Canvas, Cell, color, fit, printable},
+    cells,
     view::{Problems, View},
 };
 use crate::{
@@ -331,7 +332,7 @@ impl RowPainter<'_> {
         characters: &mut impl Iterator<Item = (char, HighlightStyle)>,
         room: usize,
     ) -> io::Result<()> {
-        let first_column = self.view.first_column;
+        let first = self.view.first_cell;
         let mut column = 0;
         let mut cell = 0;
         loop {
@@ -339,8 +340,8 @@ impl RowPainter<'_> {
                 .next()
                 .filter(|(character, _)| *character != '\n');
             let at = DisplayPoint::new(self.row.index, column);
-            if self.view.cursor() == Some(at) && cell >= first_column {
-                let cell = self.view.gutter + cell - first_column;
+            if self.view.cursor() == Some(at) && cell >= first {
+                let cell = self.view.gutter + cell - first;
                 self.drawn.cursor = Some(point(cell, self.row.on_screen));
             }
             let background = self.background(at);
@@ -357,13 +358,22 @@ impl RowPainter<'_> {
             let guide = self.guides().find(|guide| guide.cell == cell);
             let guide = guide.filter(|_| character == ' ').map(|guide| guide.color);
             let character = guide.map_or_else(|| printable(character), |_| INDENT_GUIDE);
-            let width = character.width().unwrap_or(0);
-            let visible = cell >= first_column && self.painted + width <= room;
-            cell += width;
-            if !visible {
+            let start = cell;
+            cell += cells::width(character);
+            let end = (self.view.gutter + cell).saturating_sub(first);
+            if start < first {
+                // Half of a wide character can still be in view.
+                if cell > first && end <= room {
+                    self.canvas.restyle(background)?;
+                    self.canvas.blank(cell - first)?;
+                    self.painted = end;
+                }
                 continue;
             }
-            self.painted += width;
+            if end > room {
+                continue;
+            }
+            self.painted = end;
             let foreground = match guide {
                 Some(guide) => background.blend(guide),
                 None => {
@@ -447,7 +457,7 @@ impl RowPainter<'_> {
 
     fn guides(&self) -> impl Iterator<Item = &IndentGuide> + use<'_> {
         self.marks.guides.iter().filter(|guide| {
-            guide.rows.contains(&self.row.index.0) && guide.cell >= self.view.first_column
+            guide.rows.contains(&self.row.index.0) && guide.cell >= self.view.first_cell
         })
     }
 
@@ -455,7 +465,7 @@ impl RowPainter<'_> {
     fn rest_of_guides(&mut self) -> io::Result<()> {
         let guides = self.guides().map(|guide| (guide.cell, guide.color));
         for (cell, color) in guides.collect::<Vec<_>>() {
-            let at = self.view.gutter + cell - self.view.first_column;
+            let at = self.view.gutter + cell - self.view.first_cell;
             if (self.painted..self.canvas.columns).contains(&at) {
                 self.canvas.blank(at - self.painted)?;
                 let color = self.row.text_background.blend(color);

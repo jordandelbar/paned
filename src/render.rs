@@ -1,5 +1,6 @@
 mod boxes;
 mod canvas;
+pub mod cells;
 mod lists;
 mod markdown;
 pub mod popup;

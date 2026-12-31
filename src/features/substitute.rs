@@ -171,7 +171,7 @@ impl Root {
         let page = self.tab().editor.read(cx).buffer().clone();
         let snapshot = page.read(cx).snapshot(cx);
         let several_files = self.tab().page().is_some();
-        let all = 0..snapshot.max_point().row + 1;
+        let all = MultiBufferRow(0)..MultiBufferRow(snapshot.max_point().row + 1);
         let rows = match substitute.lines {
             Lines::Selected => self.selected_rows(cx),
             Lines::Numbered(..) if several_files => bail!("line numbers need a single file"),
@@ -180,10 +180,7 @@ impl Root {
         let mut edits = Vec::new();
         let mut lines = 0;
         let mut files = HashSet::new();
-        for (row, info) in rows
-            .clone()
-            .zip(snapshot.row_infos(MultiBufferRow(rows.start)))
-        {
+        for (row, info) in (rows.start.0..rows.end.0).zip(snapshot.row_infos(rows.start)) {
             // Removed lines are only shown, they are not in the file any more.
             if info.diff_status.is_some_and(|status| status.is_deleted()) {
                 continue;

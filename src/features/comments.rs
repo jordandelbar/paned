@@ -153,6 +153,8 @@ fn find_agents(own: &str) -> Result<(Vec<Agent>, bool)> {
 
 impl Root {
     /// The selected lines, unless they are from different files.
+    ///
+    /// Counted in the file, unlike `selected_rows`.
     pub fn selected_lines(&self, cx: &App) -> Option<(Entity<Buffer>, Range<u32>)> {
         let editor = self.tab().editor.read(cx);
         let page = editor.buffer().read(cx);
@@ -175,7 +177,7 @@ impl Root {
     }
 
     /// Counted on the page, which can have removed lines and parts of several files.
-    pub fn selected_rows(&self, cx: &App) -> Range<u32> {
+    pub fn selected_rows(&self, cx: &App) -> Range<MultiBufferRow> {
         let editor = self.tab().editor.read(cx);
         let snapshot = editor.buffer().read(cx).snapshot(cx);
         let selected = editor.selections.newest_anchor().range();
@@ -184,23 +186,21 @@ impl Root {
             selected.end.to_point(&snapshot),
         );
         let whole_lines = last.column == 0 && last.row > first.row;
-        first.row..last.row + u32::from(!whole_lines)
+        MultiBufferRow(first.row)..MultiBufferRow(last.row + u32::from(!whole_lines))
     }
 
     /// The selected lines if all of them are old ones.
     fn removed_lines(&self, cx: &App) -> Option<String> {
         let editor = self.tab().editor.read(cx);
         let snapshot = editor.buffer().read(cx).snapshot(cx);
-        let rows = self.selected_rows(cx);
-        let mut infos = snapshot
-            .row_infos(MultiBufferRow(rows.start))
-            .take(rows.len());
+        let Range { start, end } = self.selected_rows(cx);
+        let mut infos = snapshot.row_infos(start).take((end.0 - start.0) as usize);
         if !infos.all(|info| info.diff_status.is_some_and(|status| status.is_deleted())) {
             return None;
         }
-        let last = rows.end - 1;
+        let last = end.0 - 1;
         let end = Point::new(last, snapshot.line_len(MultiBufferRow(last)));
-        let text = snapshot.text_for_range(Point::new(rows.start, 0)..end);
+        let text = snapshot.text_for_range(Point::new(start.0, 0)..end);
         Some(text.collect())
     }
 
