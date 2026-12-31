@@ -14,7 +14,7 @@
 [39m                                                                                
                  [38;2;88;88;90mIN A FILE ────────────────────────────────────                 
 [39m                 [38;2;36;37;41mSymbols here, in the project      [38;2;92;120;226malt-s, alt-S                 
-[39m                 [38;2;36;37;41mDocs, or the full error              [38;2;92;120;226malt-i, f8                 
+[39m                 [38;2;36;37;41mDocs, or the next error              [38;2;92;120;226malt-i, f8                 
 [39m                 [38;2;36;37;41mComment for the agent, send       [38;2;92;120;226malt-m, alt-M                 
 [39m                 [38;2;36;37;41mSave, quit                      [38;2;92;120;226mctrl-s, ctrl-q                 
 [39m                                                                                

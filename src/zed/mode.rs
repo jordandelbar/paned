@@ -1,6 +1,8 @@
 use editor::Editor;
 use gpui::{App, Global, Window};
 
+use crate::app::shortcuts::SHORTCUTS;
+
 /// Which keys Zed's settings ask for.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Keys {
@@ -18,18 +20,19 @@ impl Keys {
             return key.into();
         }
         match key {
-            ":w" => "ctrl-s".into(),
-            ":q" => "ctrl-q".into(),
-            "enter" => "alt-enter".into(),
-            // herdr has its own use for alt-k, alt-d and alt-/.
-            "space k" => "alt-i".into(),
-            "space d" => "f8".into(),
-            "space /" => "alt-p".into(),
-            _ => match key.strip_prefix("space ") {
-                Some(letter) => format!("alt-{letter}"),
-                None => key.replacen(':', "ctrl-g ", 1),
-            },
+            ":w" => return "ctrl-s".into(),
+            ":q" => return "ctrl-q".into(),
+            "enter" => return "alt-enter".into(),
+            // herdr has its own use for alt-k.
+            "space k" => return "alt-i".into(),
+            _ => {}
         }
+        let Some(letter) = key.strip_prefix("space ") else {
+            return key.replacen(':', "ctrl-g ", 1);
+        };
+        let shortcut = SHORTCUTS.iter().find(|it| it.key() == letter);
+        let plain = shortcut.and_then(|shortcut| shortcut.plain.first());
+        plain.map_or_else(|| format!("alt-{letter}"), ToString::to_string)
     }
 }
 

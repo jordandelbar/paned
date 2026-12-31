@@ -9,7 +9,7 @@ use editor::{
     },
 };
 use gpui::{
-    Action, App, Context, InteractiveElement as _, IntoElement, KeyBinding, Keystroke, NoAction,
+    App, Context, InteractiveElement as _, IntoElement, KeyBinding, Keystroke, NoAction,
     ParentElement as _, Render, Styled as _, Window, div,
 };
 use settings::{KeybindSource, KeymapFile};
@@ -17,7 +17,11 @@ use workspace::{
     ActivateNextItem, ActivatePreviousItem, CloseActiveItem, DeploySearch, ToggleFileFinder,
 };
 
-use super::{Root, commands::Save};
+use super::{
+    Root,
+    command::Save,
+    shortcuts::{SHORTCUTS, Shortcut},
+};
 use crate::{
     features::navigation::Goto,
     zed::{config, mode::Keys},
@@ -51,7 +55,7 @@ impl Render for Root {
             .size_full()
             .key_context("Workspace")
             .on_action(cx.listener(|this, _: &workspace::Save, window, cx| {
-                this.save(Save::default(), window, cx)
+                this.save(Save::Current, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleFileFinder, _, cx| this.open_picker(cx)))
             // Captured before the editor sees them: its own handlers need a workspace.
@@ -199,40 +203,7 @@ pub fn bind(keys: Keys, user: Vec<KeyBinding>, cx: &mut App) -> Result<()> {
     // In Helix space does nothing by itself, so it can wait for the next key.
     let helix = "Editor && (vim_mode == helix_normal || vim_mode == helix_select)";
     cx.bind_keys([KeyBinding::new("space", NoAction, Some(helix))]);
-    let selecting = "Editor && (vim_mode == normal || vim_mode == helix_normal || vim_mode == visual || vim_mode == helix_select)";
-    bind_both(["space m", "alt-m"], Comment, selecting, cx);
-    bind_both(
-        ["space shift-m", "alt-shift-m"],
-        SendComments,
-        selecting,
-        cx,
-    );
-    bind_both(["space b", "alt-b"], PickBuffer, normal, cx);
-    bind_both(["space g", "alt-g"], PickChange, normal, cx);
-    bind_both(["space shift-g", "alt-shift-g"], ShowOverview, normal, cx);
-    bind_both(["space d", "alt-d"], ShowProblem, normal, cx);
-    bind_both(
-        ["space f", "alt-f"],
-        ToggleFileFinder::default(),
-        normal,
-        cx,
-    );
-    bind_both(["space /", "alt-/"], DeploySearch::default(), normal, cx);
-    bind_both(["space s", "alt-s"], PickSymbol, normal, cx);
-    bind_both(
-        ["space shift-s", "alt-shift-s"],
-        PickProjectSymbol,
-        normal,
-        cx,
-    );
-    bind_both(["space e", "alt-e"], PickProblem, normal, cx);
-    bind_both(["space shift-f", "alt-shift-f"], Follow, normal, cx);
-    bind_both(
-        ["space shift-d", "alt-shift-d"],
-        ToggleAllDiffHunks,
-        normal,
-        cx,
-    );
+    cx.bind_keys(SHORTCUTS.iter().flat_map(Shortcut::bindings));
     cx.bind_keys([
         // Without `alt-i` for plain mode, as that shows docs there.
         KeyBinding::new("space i", ToggleInlayHints, Some(normal)),
@@ -258,23 +229,9 @@ pub fn bind(keys: Keys, user: Vec<KeyBinding>, cx: &mut App) -> Result<()> {
         KeyBinding::new("alt-enter", OpenExcerpts, Some(PLAIN)),
         KeyBinding::new("alt-i", Hover, Some(PLAIN)),
         KeyBinding::new("alt-a", ToggleCodeActions::default(), Some(PLAIN)),
-        KeyBinding::new("alt-p", DeploySearch::default(), Some(PLAIN)),
         KeyBinding::new("alt-r", Rename, Some(PLAIN)),
     ]);
     Ok(())
 }
 
-const PLAIN: &str = "Editor && !vim_mode";
-
-/// After space in vim and helix mode, and with alt in plain mode, where space is just text.
-fn bind_both(
-    [space, alt]: [&'static str; 2],
-    action: impl Action + Clone,
-    context: &'static str,
-    cx: &mut App,
-) {
-    cx.bind_keys([
-        KeyBinding::new(space, action.clone(), Some(context)),
-        KeyBinding::new(alt, action, Some(PLAIN)),
-    ]);
-}
+pub const PLAIN: &str = "Editor && !vim_mode";

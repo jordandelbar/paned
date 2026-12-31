@@ -1,8 +1,10 @@
+pub mod command;
 mod commands;
 mod input;
 mod keys;
 pub mod mouse;
 pub mod prompt;
+pub mod shortcuts;
 pub mod start;
 pub mod tabs;
 

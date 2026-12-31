@@ -4,22 +4,19 @@ use gpui::{Context, Entity, Task, TaskExt as _, Window};
 use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
 
-use super::{Root, tabs::Tab};
+use super::{
+    Root,
+    command::{Command, Save},
+    tabs::Tab,
+};
 use crate::{
     features::{
         comments::counted,
         files::{FileIdentity, resolve_typed},
-        substitute, trust,
+        trust,
     },
     zed::mode::Keys,
 };
-
-#[derive(Default)]
-pub struct Save {
-    pub all: bool,
-    pub force: bool,
-    pub quit: bool,
-}
 
 impl Root {
     pub fn quit(&mut self, cx: &mut Context<Self>) {
@@ -93,7 +90,9 @@ impl Root {
 
     pub fn save(&mut self, how: Save, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        if !how.all && self.tab().is_read_only() {
+        let all = matches!(how, Save::All | Save::AllThenQuit);
+        let quits = matches!(how, Save::CurrentThenQuit | Save::AllThenQuit);
+        if !all && self.tab().is_read_only() {
             self.notice = "buffer is read-only".into();
             return;
         }
@@ -102,7 +101,7 @@ impl Root {
             .tabs
             .iter()
             .filter(|tab| match current.page() {
-                _ if how.all => tab.path().is_some() && tab.is_dirty(cx),
+                _ if all => tab.path().is_some() && tab.is_dirty(cx),
                 Some(page) => {
                     let on_page = |buffer| page.has(buffer, cx);
                     tab.is_dirty(cx) && tab.buffer().is_some_and(on_page)
@@ -112,7 +111,7 @@ impl Root {
             .filter_map(|tab| Some((tab, tab.file()?)))
             .collect::<Vec<_>>();
         let unnamed = |tab: &Tab| tab.path().is_none() && tab.is_dirty(cx);
-        let left_out = how.all && self.tabs.iter().any(unnamed);
+        let left_out = all && self.tabs.iter().any(unnamed);
         if files.iter().any(|(_, file)| file.path.is_none()) || files.is_empty() && left_out {
             self.notice = format!(
                 "no file to save to ({} opens one)",
@@ -120,7 +119,7 @@ impl Root {
             );
             return;
         }
-        if !how.force
+        if how != Save::Overwrite
             && let Some((tab, _)) = files
                 .iter()
                 .find(|(_, file)| file.buffer.read(cx).has_conflict())
@@ -179,7 +178,7 @@ impl Root {
             this.update(cx, |this, cx| {
                 this.notice = notice;
                 this.tabs.settle_hidden(cx);
-                if how.quit && !failed {
+                if quits && !failed {
                     this.quit(cx);
                 }
                 cx.notify();
@@ -190,81 +189,28 @@ impl Root {
 
     pub fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        if let Some(substitute) = substitute::parse(command) {
-            if let Err(error) = substitute.and_then(|command| self.substitute(command, cx)) {
-                self.notice = format!("{error:#}");
+        match Command::parse(command) {
+            Err(error) => self.notice = format!("{error:#}"),
+            Ok(Command::Nothing) => {}
+            Ok(Command::Save(how)) => self.save(how, window, cx),
+            Ok(Command::Close { discard: false }) => self.close_buffer(window, cx),
+            Ok(Command::Close { discard: true }) => self.discard_buffer(window, cx),
+            Ok(Command::Quit { discard: false }) => self.quit(cx),
+            Ok(Command::Quit { discard: true }) => self.quit_and_discard(cx),
+            Ok(Command::Trust) => self.trust_project(cx),
+            Ok(Command::Untrust) => self.untrust_project(cx),
+            Ok(Command::Edit(path)) => self.edit_path(path, cx),
+            Ok(Command::Reload { discard }) => self.reload_buffer(discard, cx),
+            Ok(Command::GoToLine(line)) => {
+                let point = language::Point::new(line.saturating_sub(1), 0);
+                self.tab().go_to(point, window, cx);
             }
-            return;
-        }
-        match command.trim() {
-            "" => {}
-            "w" => self.save(Save::default(), window, cx),
-            "w!" => self.save(
-                Save {
-                    force: true,
-                    ..Save::default()
-                },
-                window,
-                cx,
-            ),
-            "wa" => self.save(
-                Save {
-                    all: true,
-                    ..Save::default()
-                },
-                window,
-                cx,
-            ),
-            "wq" | "x" => self.save(
-                Save {
-                    quit: true,
-                    ..Save::default()
-                },
-                window,
-                cx,
-            ),
-            "wqa" | "xa" => self.save(
-                Save {
-                    all: true,
-                    quit: true,
-                    ..Save::default()
-                },
-                window,
-                cx,
-            ),
-            "bc" => self.close_buffer(window, cx),
-            "bc!" => self.discard_buffer(window, cx),
-            "q" | "qa" => self.quit(cx),
-            "q!" | "qa!" => self.quit_and_discard(cx),
-            "trust" => self.trust_project(cx),
-            "untrust" => self.untrust_project(cx),
-            other => {
-                let (head, arg) = match other.split_once(char::is_whitespace) {
-                    Some((head, rest)) => (head, Some(rest.trim())),
-                    None => (other, None),
-                };
-                match (head, arg) {
-                    ("e" | "edit" | "o" | "open", Some(path)) if !path.is_empty() => {
-                        self.edit_path(path, cx);
-                    }
-                    ("e!" | "edit!" | "o!" | "open!", Some(path)) if !path.is_empty() => {
-                        self.edit_path(path, cx);
-                    }
-                    ("e" | "edit" | "o" | "open", None | Some("")) => self.reload_buffer(false, cx),
-                    ("e!" | "edit!" | "o!" | "open!", None | Some("")) => {
-                        self.reload_buffer(true, cx);
-                    }
-                    _ => match other.parse::<u32>() {
-                        Ok(line) => {
-                            let point = language::Point::new(line.saturating_sub(1), 0);
-                            self.tab().go_to(point, window, cx);
-                        }
-                        Err(_) => self.notice = format!("not a paned command: {other}"),
-                    },
+            Ok(Command::Substitute(substitute)) => {
+                if let Err(error) = self.substitute(substitute, cx) {
+                    self.notice = format!("{error:#}");
                 }
             }
         }
-        cx.notify();
     }
 
     fn edit_path(&mut self, raw: &str, cx: &mut Context<Self>) {

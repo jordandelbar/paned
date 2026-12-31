@@ -25,6 +25,12 @@ fn lines(folder: &Path, colors: &ThemeColors, cx: &App) -> Vec<popup::Text> {
         |inside| format!("~/{}", inside.display()),
     );
     let mut lines = vec![popup::text("paned", title), popup::text(&folder, muted)];
+    // In herdr alt-d does something else, and f8 always goes on to the next error.
+    let error = if *cx.global::<Keys>() == Keys::Plain {
+        ("Docs, or the next error", "space k, f8")
+    } else {
+        ("Docs, or the full error", "space k, space d")
+    };
     let sections = [
         (
             "GET STARTED",
@@ -41,7 +47,7 @@ fn lines(folder: &Path, colors: &ThemeColors, cx: &App) -> Vec<popup::Text> {
             "IN A FILE",
             &[
                 ("Symbols here, in the project", "space s, space S"),
-                ("Docs, or the full error", "space k, space d"),
+                error,
                 ("Comment for the agent, send", "space m, space M"),
                 ("Save, quit", ":w, :q"),
             ][..],

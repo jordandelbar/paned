@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
-use super::Root;
+use super::{Root, command::Edit};
 use crate::features::{files::expand_tilde, search::Pattern};
 use editor::Direction;
 
@@ -146,22 +146,6 @@ impl Root {
     }
 }
 
-fn split_path_command(text: &str) -> Option<(&str, &str)> {
-    let trimmed = text.trim_start();
-    let leading = text.len() - trimmed.len();
-    for command in ["edit!", "open!", "edit", "open", "e!", "o!", "e", "o"] {
-        if let Some(rest) = trimmed.strip_prefix(command)
-            && let Some(first) = rest.chars().next()
-            && first.is_whitespace()
-        {
-            let spaces = rest.len() - rest.trim_start().len();
-            let split = leading + command.len() + spaces;
-            return Some((&text[..split], &text[split..]));
-        }
-    }
-    None
-}
-
 fn complete_command_path(prompt: &mut Prompt, root: &Path, forward: bool) {
     if let Some(completion) = prompt.completion.as_mut() {
         let len = completion.matches.len();
@@ -177,9 +161,11 @@ fn complete_command_path(prompt: &mut Prompt, root: &Path, forward: bool) {
         return;
     }
 
-    let Some((command, typed)) = split_path_command(&prompt.text) else {
+    let edit = Edit::parse(&prompt.text);
+    let Some(edit) = edit.filter(|edit| edit.before.ends_with(char::is_whitespace)) else {
         return;
     };
+    let (command, typed) = (edit.before, edit.path);
     let (dir_text, name_prefix) = match typed.rfind('/') {
         Some(slash) => (&typed[..=slash], &typed[slash + 1..]),
         None => ("", typed),
