@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stand-ins for wl-copy and wl-paste keep the real clipboard out of it.
+# Stand-ins for the clipboard programs keep the real clipboard out of it.
 set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 fail() { echo "FAILED: $1"; echo "clipboard: $(cat "$work/clip" 2>/dev/null)"; screen; exit 1; }
@@ -17,6 +17,7 @@ cat > "$work/bin/wl-paste" <<F
 #!/bin/sh
 case "\$*" in *--primary*) cat '$work/primary';; *) cat '$work/clip';; esac
 F
+cp "$work/bin/wl-copy" "$work/bin/pbcopy"; cp "$work/bin/wl-paste" "$work/bin/pbpaste"
 chmod +x "$work/bin/"*
 seq -f 'line %g has words' 99 > "$work/src/a.txt"
 sed -i '3s/.*/日本 wide text/; 4s/.*/\ttabbed text/' "$work/src/a.txt"
@@ -37,7 +38,8 @@ click 11 1; expect '| 2:6' 'a click places the cursor'
 click 11 2; expect '| 3:8' 'wide characters take two cells'
 click 10 3; expect '| 4:2' 'tabs are taken into account'
 click 60 4; expect '| 5:17' 'past the end of a line goes to its end'
-sleep 0.5; click 14 5; click 14 5; keys y; copied 'has' 'a double-click selects a word, and y copies it'
+# At once, as a slow machine takes too long between two calls to tmux.
+sleep 0.5; type_ "$(click_event 14 5; click_event 14 5)"; sleep 0.1; keys y; copied 'has' 'a double-click selects a word, and y copies it'
 mouse 0 6 7 M; mouse 32 9 7 M; mouse 32 10 7 M; mouse 0 10 7 m
 keys y; copied 'line' 'a drag selects'
 echo -n 'FROM OUTSIDE' > "$work/clip"
@@ -64,7 +66,7 @@ keys Escape; sleep 0.7
 keys Space F; expect 'FOLLOWING' 'following starts'
 type_ $'\e[O'; sleep 0.1; click 8 4; type_ $'\e[I'; sleep 0.4
 expect 'FOLLOWING' 'a click that comes just before focus only focuses'
-type_ $'\e[O'; sleep 0.1; type_ $'\e[I'; click 8 4; sleep 0.4
+type_ $'\e[O'; sleep 0.1; type_ $'\e[I'"$(click_event 8 4)"; sleep 0.4
 expect 'FOLLOWING' 'and so does one just after'
 click 8 4; expect 'stopped following' 'any other click stops following'
 keys Space F; expect 'FOLLOWING' 'following again'; mouse 65 8 4 M; expect 'stopped following' 'the wheel stops it too'

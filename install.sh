@@ -9,23 +9,30 @@ fail() {
 
 # In a function, so that a download that stops halfway runs nothing.
 main() {
-  [ "$(uname -sm)" = "Linux x86_64" ] || fail "there is only a build for Linux on x86_64, see the README to build it yourself"
+  case $(uname -sm) in
+    "Linux x86_64") platform=x86_64-linux ;;
+    "Linux aarch64") platform=aarch64-linux ;;
+    "Darwin arm64") platform=aarch64-darwin ;;
+    *) fail "there is no build for $(uname -sm), see the README to build it yourself" ;;
+  esac
 
   releases=https://github.com/jordandelbar/paned/releases
   latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest")
   tag=${latest##*/}
   case $tag in v*) ;; *) fail "no release found" ;; esac
-  name=paned-$tag-x86_64-linux
+  name=paned-$tag-$platform
 
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   cd "$work"
   echo "downloading paned $tag"
-  curl -fsSLO "$releases/download/$tag/$name.tar.xz"
+  curl -fsSLO "$releases/download/$tag/$name.tar.xz" || fail "$tag has no build for $platform"
   curl -fsSLO "$releases/download/$tag/$name.tar.xz.sha256"
-  sha256sum -c "$name.tar.xz.sha256" >/dev/null || fail "the download is damaged, try again"
+  # macOS has the second one.
+  if command -v sha256sum >/dev/null; then check="sha256sum -c"; else check="shasum -a 256 -c"; fi
+  $check "$name.tar.xz.sha256" >/dev/null || fail "the download is damaged, try again"
   tar -xf "$name.tar.xz"
-  "$name/paned" --help >/dev/null || fail "it does not run here, it needs glibc 2.35 or later"
+  "$name/paned" --help >/dev/null || fail "it does not run here, it needs glibc 2.35 or macOS 12 or later"
 
   mkdir -p "$HOME/.local/bin"
   # Replacing the file instead of writing into it also works while paned runs.

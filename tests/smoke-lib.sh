@@ -6,15 +6,23 @@ unset NO_COLOR
 export SHELL=/bin/sh
 cd "$(dirname "${BASH_SOURCE[0]}")"
 paned=${BINARY:-$PWD/../target/debug/paned}
+# The temporary folder of macOS is behind a symlink.
+work=$(cd "$(mktemp -d)" && pwd -P)
+if [[ $(uname) == Darwin ]]; then
+  export PANED_TEST_BINARY=$paned PANED_TEST_WORK=$work
+  paned=$PWD/paned-on-macos.sh
+fi
 binary="$paned --trust"
-work=$(mktemp -d)
 session=paned-$(basename "$0" .sh)-$$
 tmux_() { tmux -L "$session" "$@"; }
-trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work" "$work.home"' EXIT
 # Waits until it is gone, as a new session could still reach the old server.
 stop() {
   local pid; pid=$(tmux_ display -p '#{pid}' 2>/dev/null) || return 0
   tmux_ kill-server; while kill -0 "$pid" 2>/dev/null; do sleep 0.02; done
+}
+folder_of() { # folder_of <pid>
+  if [[ -d /proc ]]; then readlink "/proc/$1/cwd"; else lsof -a -p "$1" -d cwd -Fn | sed -n 's/^n//p'; fi
 }
 screen() { tmux_ capture-pane -p "$@"; }
 keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.08; done; }
@@ -36,7 +44,9 @@ eventually() {
 }
 without() { sleep 0.4; [[ $(screen) != *"$1"* ]] || fail "$2"; echo "ok: $2"; }
 # Cells count from 0 here: mouse <button> <column> <row> <M for down, m for up>
-mouse() { type_ $'\e'"[<$1;$(($2 + 1));$(($3 + 1))$4"; sleep 0.05; }
+mouse_event() { printf '\e[<%s;%s;%s%s' "$1" "$(($2 + 1))" "$(($3 + 1))" "$4"; }
+mouse() { type_ "$(mouse_event "$@")"; sleep 0.05; }
+click_event() { mouse_event 0 "$1" "$2" M; mouse_event 0 "$1" "$2" m; }
 click() { mouse 0 "$1" "$2" M; mouse 0 "$1" "$2" m; }
 commit_all() { # commit_all <repository>
   git -C "$1" add .

@@ -28,6 +28,9 @@ mod zed {
     pub mod config;
     pub mod extensions;
     pub mod mode;
+    #[cfg(target_os = "macos")]
+    pub mod run_loop;
+    pub mod window;
 }
 
 use std::{

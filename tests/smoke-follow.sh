@@ -56,7 +56,7 @@ expect '| 3:1' 'and goes to what is added later'
 
 mkdir "$work/ignored"
 unchanged 'ignored files are left alone' cp "$work/a.txt" "$work/ignored/c.txt"
-unchanged 'so are files that are not text' cp /bin/true "$work/program"
+unchanged 'so are files that are not text' cp /bin/ls "$work/program"
 for i in $(seq 30); do echo "$i" >"$work/many/$i.txt"; done
 expect 'files changed at once' 'a burst of files is announced instead'
 expect 'fresh three' 'without leaving the current file'

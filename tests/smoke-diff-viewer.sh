@@ -86,7 +86,7 @@ cat >"$work/bin/wl-copy" <<'C'
 #!/usr/bin/env bash
 cat >"$CLIP_FILE"
 C
-chmod +x "$work/bin/wl-copy"
+chmod +x "$work/bin/wl-copy"; cp "$work/bin/wl-copy" "$work/bin/pbcopy"
 tmux_ -f /dev/null new-session -d -x 100 -y 24 -c "$project" \
   "PATH='$work/bin':\$PATH WAYLAND_DISPLAY=1 CLIP_FILE='$work/clip' $binary alpha.rs 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
 expect 'NORMAL | alpha.rs' 'opens normal paned instance'

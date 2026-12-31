@@ -14,10 +14,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  linux:
-    # The oldest Ubuntu on offer: the binary needs a glibc at least as recent as this one's.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 90
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu on offer: the binary needs a glibc at least as recent as this one's.
+          - { platform: x86_64-linux, runner: ubuntu-22.04, locale: C.UTF-8 }
+          - { platform: aarch64-linux, runner: ubuntu-22.04-arm, locale: C.UTF-8 }
+          - { platform: aarch64-darwin, runner: macos-15, locale: en_US.UTF-8 }
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,63 +36,90 @@ jobs:
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
           if [[ $REF_TYPE == tag && $REF_NAME != "v$version" ]]; then
             echo "::error::the tag is $REF_NAME, but Cargo.toml says $version"
             exit 1
           fi
-          echo "NAME=paned-v$version-x86_64-linux" >>"$GITHUB_ENV"
+          echo "NAME=paned-v$version-$PLATFORM" >>"$GITHUB_ENV"
       - name: Build
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: cargo build --release --locked
       - name: Package
+        env:
+          # Keeps files with macOS metadata out of the archive.
+          COPYFILE_DISABLE: 1
         run: |
           mkdir "$NAME"
           cp target/release/paned README.md LICENSE "$NAME"
           strip "$NAME/paned"
           tar -cJf "$NAME.tar.xz" "$NAME"
-          sha256sum "$NAME.tar.xz" >"$NAME.tar.xz.sha256"
+          shasum -a 256 "$NAME.tar.xz" >"$NAME.tar.xz.sha256"
+      # Before the tests, so that a build that fails them can be looked at.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}.tar.xz*
       - uses: cachix/install-nix-action@v32
       # Not screens.sh: its screens hold messages that change with the version of rust-analyzer.
       - name: Test the packaged binary
         env:
-          LANG: C.UTF-8
+          LANG: ${{ matrix.locale }}
+        shell: nix develop --no-update-lock-file -c bash -euo pipefail {0}
         run: |
           rustup component add rust-analyzer rust-src
           # The tests work outside this folder, where rust-toolchain.toml does not apply.
           RUSTUP_TOOLCHAIN=$(rustc --version | cut -d' ' -f2)
           export RUSTUP_TOOLCHAIN BINARY="$PWD/$NAME/paned"
+          failed=0
           for suite in tests/smoke.sh tests/smoke-*.sh; do
             [[ $suite == */smoke-lib.sh ]] && continue
-            echo "== $suite"
-            nix develop --no-update-lock-file -c "$suite"
+            echo "::group::$suite"
+            code=0
+            "$suite" || code=$?
+            echo "::endgroup::"
+            if [[ $code != 0 ]]; then
+              echo "::error::$suite failed"
+              failed=1
+            fi
           done
-      - uses: actions/upload-artifact@v7
+          exit "$failed"
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
         with:
-          name: ${{ env.NAME }}
-          path: ${{ env.NAME }}.tar.xz*
-      # release-please leaves a draft, so that install.sh never finds a release without its binary.
+          path: archives
+          merge-multiple: true
+      # release-please leaves a draft, so that install.sh never finds a release without its binaries.
       - name: Publish
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
-          gh release upload "$TAG" "$NAME.tar.xz" "$NAME.tar.xz.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" archives/* --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-      # The checksum is only known now, so the version in flake.nix changes here too.
+      - uses: cachix/install-nix-action@v32
+      # The checksums are only known now, so the version in flake.nix changes here too.
       - name: Update the nix package
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
-          hash=sha256-$(openssl dgst -sha256 -binary "$NAME.tar.xz" | base64)
           gh auth setup-git
-          gh repo clone "$GITHUB_REPOSITORY" "$RUNNER_TEMP/main" -- --branch main --depth 1
-          cd "$RUNNER_TEMP/main"
-          sed -i -e "s|^\( *version = \)\".*\";|\1\"${TAG#v}\";|" -e "s|^\( *hash = \)\".*\";|\1\"$hash\";|" flake.nix
+          gh repo clone "$GITHUB_REPOSITORY" main -- --branch main --depth 1
+          sed -i "s|^\( *version = \)\".*\";|\1\"${TAG#v}\";|" main/flake.nix
+          for platform in x86_64-linux aarch64-linux aarch64-darwin; do
+            hash=sha256-$(openssl dgst -sha256 -binary "archives/paned-$TAG-$platform.tar.xz" | base64)
+            sed -i "s|^\( *$platform = \)\".*\";|\1\"$hash\";|" main/flake.nix
+          done
+          cd main
           if git diff --quiet; then exit; fi
+          sed -i '/From the next release on/d' flake.nix
           nix build --no-link --no-update-lock-file .
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

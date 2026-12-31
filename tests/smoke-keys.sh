@@ -20,7 +20,13 @@ hunks() {
 }
 
 start '{ "helix_mode": true }' 24
-keys Space; without '╭' 'nothing shows right away'
+# The keys show after 0.7 seconds, so a look that took longer says nothing.
+for _ in $(seq 20); do
+  before=${EPOCHREALTIME/[.,]/}; type_ ' '; sleep 0.2; early=$(screen)
+  (( ${EPOCHREALTIME/[.,]/} - before > 650000 )) || break
+  early='too late ╭'; keys Escape; sleep 0.5
+done
+[[ $early != *'╭'* ]] || fail 'nothing shows right away'; echo 'ok: nothing shows right away'
 expect '╭' 'after a pause, the next keys show'
 expect 'f  find a file' 'with what they do'
 expect 'S  symbols in the project' 'also shifted ones'

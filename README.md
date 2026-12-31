@@ -34,13 +34,13 @@ instead of `space` (`alt-m` to comment, `alt-M` to send), `ctrl-s` to save and `
 
 ## Install
 
-On Linux with an x86_64 processor:
+On Linux (x86_64 or ARM) and on a Mac with Apple silicon:
 
     curl -fsSL https://raw.githubusercontent.com/jordandelbar/paned/main/install.sh | sh
 
 It puts the [latest release](https://github.com/jordandelbar/paned/releases/latest) in `~/.local/bin`,
-which has to be on your `PATH`. Run it again to update. You need glibc 2.35 or later, so Ubuntu 22.04,
-Debian 12 or anything more recent. Then run `paned` in your project.
+which has to be on your `PATH`. Run it again to update. On Linux you need glibc 2.35 or later, so Ubuntu
+22.04, Debian 12 or anything more recent. On a Mac you need macOS 12. Then run `paned` in your project.
 
 ### With Nix
 
@@ -53,7 +53,7 @@ To keep it:
     nix profile install github:jordandelbar/paned
 
 Or in a flake, add `paned.url = "github:jordandelbar/paned"` to your inputs, and
-`inputs.paned.packages.x86_64-linux.default` to your packages. It's the same binary as in the
+`inputs.paned.packages.${system}.default` to your packages. It's the same binary as in the
 release, so nothing gets compiled.
 
 ### From source
@@ -70,7 +70,7 @@ installs what it needs.
 
 ## Good to know
 
-- I only use it on Linux.
+- I only use it on Linux. The macOS build is only tested in CI.
 - Projects open in restricted mode (no `.zed/settings.json` or language servers) until you run
   `:trust`, pass `--trust` for one session, or set `"session": { "trust_all_worktrees": true }` in
   Zed's `settings.json`.
