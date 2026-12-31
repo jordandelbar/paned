@@ -7,9 +7,12 @@ use std::{
 
 use anyhow::Result;
 use editor::Direction;
-use gpui::{Context, Entity, Task, Window};
+use gpui::{AsyncApp, Context, Entity, Task, Window};
 use language::{Buffer, Point, ToPoint as _};
-use project::search::{SearchQuery, SearchResult};
+use project::{
+    WorktreeId,
+    search::{SearchQuery, SearchResult},
+};
 
 use crate::app::{
     Root,
@@ -41,7 +44,46 @@ pub struct ProjectSearch {
 
 struct Found {
     files: Vec<(Entity<Buffer>, Vec<Range<Point>>)>,
+    left: usize,
     limited: bool,
+}
+
+impl Found {
+    fn new(limit: usize) -> Self {
+        Self {
+            files: Vec::new(),
+            left: limit,
+            limited: false,
+        }
+    }
+
+    fn add(
+        &mut self,
+        buffer: &Entity<Buffer>,
+        matches: impl ExactSizeIterator<Item = Range<Point>>,
+    ) {
+        self.limited |= matches.len() > self.left;
+        let matches = matches.take(self.left).collect::<Vec<_>>();
+        self.left -= matches.len();
+        if !matches.is_empty() {
+            self.files.push((buffer.clone(), matches));
+        }
+    }
+
+    async fn search(&mut self, query: &SearchQuery, buffer: &Entity<Buffer>, cx: &AsyncApp) {
+        let text = buffer.read_with(cx, |buffer, _| buffer.snapshot());
+        let matches = query.search_with_limit(&text, None, self.left + 1).await;
+        let point = |at| text.offset_to_point(at);
+        let matches = matches.into_iter();
+        self.add(buffer, matches.map(|at| point(at.start)..point(at.end)));
+    }
+}
+
+fn is_in(worktree: WorktreeId, buffer: &Entity<Buffer>, cx: &AsyncApp) -> bool {
+    buffer.read_with(cx, |buffer, cx| {
+        let file = buffer.file();
+        file.is_some_and(|file| file.worktree_id(cx) == worktree)
+    })
 }
 
 impl Root {
@@ -125,21 +167,14 @@ impl Root {
             let root_id = root_worktree.read_with(cx, |worktree, _| worktree.id());
             let local_query = query.clone();
             let results = project.update(cx, |project, cx| project.search(query, cx));
-            let mut found = Found {
-                files: Vec::new(),
-                limited: false,
-            };
+            let mut found = Found::new(limit);
             let mut seen = HashSet::new();
-            let mut left = limit;
-            while let Ok(result) = results.rx.recv().await {
+            while !found.limited
+                && let Ok(result) = results.rx.recv().await
+            {
                 match result {
                     SearchResult::Buffer { buffer, ranges } => {
-                        let in_root = buffer.read_with(cx, |buffer, cx| {
-                            buffer
-                                .file()
-                                .is_some_and(|file| file.worktree_id(cx) == root_id)
-                        });
-                        if !in_root {
+                        if !is_in(root_id, &buffer, cx) {
                             continue;
                         }
                         let path = cx.update(|cx| path_of(&buffer, cx));
@@ -149,84 +184,29 @@ impl Root {
                         {
                             continue;
                         }
-                        if let Some(path) = &path
-                            && let Some(open) = open_tabs.get(path)
-                            && *open != buffer
-                        {
-                            let snapshot = open.read_with(cx, |text, _| text.snapshot());
-                            let offsets = local_query
-                                .search_with_limit(&snapshot, None, left + 1)
-                                .await;
-                            found.limited |= offsets.len() > left;
-                            let points = offsets
-                                .into_iter()
-                                .take(left)
-                                .map(|range| {
-                                    snapshot.offset_to_point(range.start)
-                                        ..snapshot.offset_to_point(range.end)
-                                })
-                                .collect::<Vec<_>>();
-                            left -= points.len();
-                            if !points.is_empty() {
-                                found.files.push((open.clone(), points));
-                            }
-                        } else {
-                            found.limited |= ranges.len() > left;
-                            let points = buffer.read_with(cx, |text, _| {
-                                let ranges = ranges.iter().take(left);
-                                let points = ranges.map(|range| {
-                                    range.start.to_point(text)..range.end.to_point(text)
-                                });
-                                points.collect::<Vec<_>>()
-                            });
-                            left -= points.len();
-                            if !points.is_empty() {
-                                found.files.push((buffer, points));
-                            }
+                        let open = path.and_then(|path| open_tabs.get(&path));
+                        match open.filter(|open| **open != buffer) {
+                            Some(open) => found.search(&local_query, open, cx).await,
+                            None => buffer.read_with(cx, |text, _| {
+                                let point = |at: &language::Anchor| at.to_point(text);
+                                let ranges = ranges.iter();
+                                found.add(
+                                    &buffer,
+                                    ranges.map(|at| point(&at.start)..point(&at.end)),
+                                );
+                            }),
                         }
                     }
                     SearchResult::LimitReached => found.limited = true,
                     SearchResult::WaitingForScan | SearchResult::Searching => {}
                 }
+            }
+            for (path, open) in open_tabs {
                 if found.limited {
                     break;
                 }
-            }
-            if !found.limited {
-                for (path, open) in open_tabs {
-                    if !path.starts_with(&root) || seen.contains(&path) {
-                        continue;
-                    }
-                    // Buffers already in the root worktree were searched (or intentionally
-                    // skipped, e.g. gitignored files) by `project.search`.
-                    let in_root_worktree = open.read_with(cx, |buffer, cx| {
-                        buffer
-                            .file()
-                            .is_some_and(|file| file.worktree_id(cx) == root_id)
-                    });
-                    if in_root_worktree {
-                        continue;
-                    }
-                    let snapshot = open.read_with(cx, |text, _| text.snapshot());
-                    let offsets = local_query
-                        .search_with_limit(&snapshot, None, left + 1)
-                        .await;
-                    found.limited |= offsets.len() > left;
-                    let points = offsets
-                        .into_iter()
-                        .take(left)
-                        .map(|range| {
-                            snapshot.offset_to_point(range.start)
-                                ..snapshot.offset_to_point(range.end)
-                        })
-                        .collect::<Vec<_>>();
-                    left -= points.len();
-                    if !points.is_empty() {
-                        found.files.push((open, points));
-                    }
-                    if found.limited {
-                        break;
-                    }
+                if path.starts_with(&root) && !seen.contains(&path) && !is_in(root_id, &open, cx) {
+                    found.search(&local_query, &open, cx).await;
                 }
             }
             Ok(found)
