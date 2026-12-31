@@ -55,6 +55,9 @@ pub enum Page {
         limited: bool,
     },
     References,
+    Discussions {
+        archived: bool,
+    },
     Diff {
         title: Option<String>,
     },
@@ -66,8 +69,8 @@ pub struct Listed {
     pub diff: Option<Entity<BufferDiff>>,
 }
 
-/// Parts of several files on one page: the changes since a commit, what a search found, or
-/// the references to a symbol.
+/// Parts of several files on one page: the changes since a commit, what a search found, the
+/// references to a symbol, or the discussions.
 pub struct Overview {
     pub kind: Page,
     page: Entity<MultiBuffer>,
@@ -275,7 +278,7 @@ impl Root {
         self.start_page(self.tab().id(), window, cx);
     }
 
-    fn page_of(&self, kind: &Page) -> Option<TabId> {
+    pub fn page_of(&self, kind: &Page) -> Option<TabId> {
         self.tabs.with_page(|page| page.kind == *kind).map(Tab::id)
     }
 
@@ -336,7 +339,8 @@ impl Root {
             None => {
                 let page = cx.new(|cx| {
                     let mut page = MultiBuffer::new(Capability::ReadWrite);
-                    if kind.has_changes() {
+                    // A discussion can be about a removed line.
+                    if kind.has_changes() || matches!(kind, Page::Discussions { .. }) {
                         page.set_all_diff_hunks_expanded(cx);
                     }
                     page
@@ -505,7 +509,13 @@ impl Overview {
                 if ranges.is_empty() {
                     continue;
                 }
-                let file = PathKey::for_buffer(&buffer, cx);
+                let mut file = PathKey::for_buffer(&buffer, cx);
+                // An old version from a diff has the same path as the file.
+                let mut last = u64::MAX;
+                while shown.contains(&file) {
+                    file.sort_prefix = Some(last);
+                    last -= 1;
+                }
                 page.set_excerpts_for_path(file.clone(), buffer, ranges, context, cx);
                 if let Some(diff) = diff {
                     page.add_diff(diff, cx);
@@ -557,6 +567,8 @@ impl Overview {
             Page::Since(since) => format!("[since {}]", since.name),
             Page::Results { .. } => "[search results]".into(),
             Page::References => "[references]".into(),
+            Page::Discussions { archived: false } => "[discussions]".into(),
+            Page::Discussions { archived: true } => "[archived discussions]".into(),
             Page::Diff { title: Some(title) } => format!("[diff: {title}]"),
             Page::Diff { title: None } => "[diff]".into(),
         }

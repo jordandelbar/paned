@@ -18,7 +18,7 @@ cat >"$work/config/zed/keymap.json" <<'K'
 [ // Comments are fine.
   { "context": "Editor && (vim_mode == normal || vim_mode == helix_normal)", "bindings": {
       "space f": "editor::Format", "space space": "file_finder::Toggle", "space e": "workspace::ToggleLeftDock",
-      "space q": "pane::CloseActiveItem", "space h": "workspace::ActivateNextPane", "space x": "no_such::Action",
+      "space z": "pane::CloseActiveItem", "space h": "workspace::ActivateNextPane", "space x": "no_such::Action",
       "ctrl-t": "editor::MoveLineDown", "] d": "editor::GoToDiagnostic", "[ d": "editor::GoToPreviousDiagnostic",
       "] y": "editor::MoveLineDown" } } ]
 K
@@ -35,7 +35,7 @@ keys Space f; expect '2 files' 'space f stays the file finder'; keys Escape
 keys Space e; expect 'errors and warnings' 'space e stays the error list'; keys Escape
 keys Space; expect 'close the file' 'hints include the Zed keymap'
 without 'dock' 'but nothing that does not exist here'
-keys q; expect 'Find a file' 'space q closes the file'
+keys z; expect 'Find a file' 'space z closes the file'
 echo '[ { broken' >"$work/config/zed/keymap.json"
 start '{ "helix_mode": true, "enable_language_server": false }' 24
 expect 'Zed keymap ignored' 'a broken keymap is reported'

@@ -30,6 +30,9 @@ use crate::{
 const MIN_DIAGNOSTIC_WIDTH: usize = 24;
 /// Room for a comment's icon and "…" after a long line.
 const MIN_COMMENT_WIDTH: usize = 5;
+// Keep diff markers in the gutter and selections and word highlights above this tint.
+const DISCUSSION_BLUE: Hsla = gpui::hsla(206.0 / 360.0, 0.96, 0.72, 0.25);
+const RESOLVED_SLATE: Hsla = gpui::hsla(220.0 / 360.0, 0.13, 0.53, 0.18);
 const INDENT_GUIDE: char = '▏';
 
 pub struct Marks {
@@ -91,7 +94,7 @@ impl Marks {
 pub struct Drawn {
     pub cursor: Option<Cell>,
     pub line_end: Option<usize>,
-    pub on_deleted: bool,
+    pub cursor_line: Option<(BufferId, u32)>,
     pub cut_comments: Vec<bool>,
     pub showed_problem: bool,
 }
@@ -196,7 +199,13 @@ fn headings(view: &View, cx: &App) -> HashMap<u32, Heading> {
             } => {
                 let file = excerpt.buffer(page).file();
                 let path = file.map_or_else(String::new, |file| {
-                    file.path().display(file.path_style(cx)).into_owned()
+                    let path = file.path().display(file.path_style(cx));
+                    // Outside a repository a file is opened on its own, relative to itself.
+                    if path.is_empty() {
+                        file.file_name(cx).to_string()
+                    } else {
+                        path.into_owned()
+                    }
                 });
                 let last = row + height - 1;
                 headings.extend((row..last).map(|row| (row, Heading::Space)));
@@ -246,7 +255,7 @@ impl Row {
                 .diff_status
                 .or_else(|| info.multibuffer_row.and_then(|row| marks.hunk(row))),
             deleted,
-            ends_line: line.filter(|_| !deleted && !wraps),
+            ends_line: line.filter(|_| !wraps),
             background,
             text_background: info.diff_status.map_or(background, |status| {
                 background.blend(hunk_color(status.kind, &canvas.status).opacity(0.18))
@@ -280,16 +289,34 @@ impl RowPainter<'_> {
         characters: &mut impl Iterator<Item = (char, HighlightStyle)>,
     ) -> io::Result<()> {
         let has_cursor = self.view.cursor().map(|cursor| cursor.row()) == Some(self.row.index);
-        self.drawn.on_deleted |= self.row.deleted && has_cursor;
-        // On a page with several files, others can have a line with the same number.
-        if self.row.ends_line == Some(self.view.position.row)
-            && self.drawn.line_end.is_none()
-            && self
-                .view
-                .cursor()
-                .is_none_or(|cursor| cursor.row() <= self.row.index)
-        {
-            self.drawn.line_end = Some(self.row.on_screen);
+        let line = self
+            .row
+            .info
+            .buffer_row
+            .or(self.row.info.wrapped_buffer_row);
+        let location = line.and_then(|line| self.file().map(|file| (file, line)));
+        if has_cursor {
+            self.drawn.cursor_line = location;
+        }
+        if let Some((file, line)) = location {
+            if self.row.ends_line.is_some() && self.drawn.cursor_line == location {
+                self.drawn.line_end = Some(self.row.on_screen);
+            }
+            let threads = self.marks.comments.iter().filter(|comment| {
+                !comment.discussion.is_empty()
+                    && !comment.archived
+                    && comment.file == file
+                    && comment.rows.contains(&line)
+            });
+            // An open one counts more than a resolved one on the same line.
+            if let Some(resolved) = threads.map(|thread| thread.resolved).min() {
+                let tint = if resolved {
+                    RESOLVED_SLATE
+                } else {
+                    DISCUSSION_BLUE
+                };
+                self.row.text_background = self.row.text_background.blend(tint);
+            }
         }
         self.gutter()?;
         // The cursor's line keeps all of its room, as the box shows the comment there.
@@ -499,8 +526,19 @@ impl RowPainter<'_> {
     fn line_comments(&mut self) -> io::Result<()> {
         let comments = self
             .comments()
+            .filter(|(_, text)| !text.is_empty())
             .map(|(index, text)| (index, format!("  {text}")));
-        for (index, whole) in comments.collect::<Vec<_>>() {
+        let mut comments = comments.collect::<Vec<_>>();
+        // What is still open comes first, as the end can be cut.
+        comments.sort_by_key(|(index, _)| {
+            let comment = &self.marks.comments[*index];
+            (
+                comment.archived,
+                comment.resolved,
+                comment.waiting.is_some(),
+            )
+        });
+        for (index, whole) in comments {
             let room = self.canvas.columns.saturating_sub(self.painted);
             let cut = whole.width() > room;
             self.drawn.cut_comments[index] = cut;
@@ -509,7 +547,13 @@ impl RowPainter<'_> {
             } else {
                 fit(&whole, room)
             };
-            self.canvas.print(self.canvas.colors.text_accent, &shown)?;
+            let comment = &self.marks.comments[index];
+            let color = if comment.resolved || comment.waiting.is_some() {
+                self.canvas.colors.text_muted
+            } else {
+                self.canvas.colors.text_accent
+            };
+            self.canvas.print(color, &shown)?;
             self.painted += shown.width();
         }
         Ok(())

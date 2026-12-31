@@ -2,7 +2,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use editor::Direction;
 use gpui::{Context, Keystroke, Modifiers, Window};
 
-use super::Root;
+use super::{Root, prompt::PromptKind};
 use crate::zed::mode::{Keys, Mode};
 
 impl Root {
@@ -23,7 +23,16 @@ impl Root {
     }
 
     fn key_event(&mut self, key: KeyEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.prompt.is_none() && self.picker.is_none() && self.scroll_key(key, cx) {
+        let question = self
+            .prompt
+            .as_ref()
+            .filter(|p| matches!(p.kind, PromptKind::Question));
+        let asking = question.is_some();
+        let can_scroll = self.prompt.is_none()
+            || question.is_some_and(|p| {
+                p.text.is_empty() || matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
+            });
+        if can_scroll && self.picker.is_none() && self.scroll_key(key, cx) {
             return;
         }
         // Without modes, the key that stops following would end up in the text.
@@ -42,6 +51,9 @@ impl Root {
             self.picker_key(key, window, cx);
         } else if self.prompt.is_some() {
             self.prompt_key(key, window, cx);
+            if asking && self.prompt.is_some() {
+                self.popup.scrolled = usize::MAX;
+            }
         } else if !self.workspace_key(key, window, cx)
             && let Some(keystroke) = keystroke(key)
         {

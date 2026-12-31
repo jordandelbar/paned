@@ -37,6 +37,10 @@ struct InstanceMeta {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Request {
+    Reply {
+        id: String,
+        text: String,
+    },
     ShowDiff {
         #[serde(default)]
         title: Option<String>,
@@ -165,6 +169,31 @@ fn handle_client(mut stream: UnixStream, sender: &mpsc::UnboundedSender<Message>
         return;
     };
     match request {
+        Request::Reply { id, text } => {
+            // Nothing from another process should reach the terminal as control codes.
+            let text = text.replace(|c: char| c.is_control() && c != '\n', " ");
+            let text = text.trim();
+            let (result, accepted) = std::sync::mpsc::channel();
+            let response = if text.is_empty() || text.len() > 8192 {
+                "err: expected 1 to 8192 bytes of reply text"
+            } else if sender
+                .unbounded_send(Message::Reply {
+                    id,
+                    text: text.into(),
+                    result,
+                })
+                .is_err()
+            {
+                "err: paned is closing"
+            } else {
+                match accepted.recv_timeout(IO_TIMEOUT) {
+                    Ok(true) => "ok",
+                    Ok(false) => "err: no such pending question",
+                    Err(_) => "err: no acknowledgement from paned",
+                }
+            };
+            let _ = writeln!(stream, "{response}");
+        }
         Request::ShowDiff { title, diff } => {
             if sender
                 .unbounded_send(Message::ShowDiff(DiffInput { title, raw: diff }))
@@ -234,7 +263,7 @@ pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> 
         }
     }
 
-    let mut stream = match target {
+    let stream = match target {
         Some(stream) => stream,
         None if live_fallback_count == 1 => live_fallback.expect("checked count == 1"),
         None if live_fallback_count > 1 => {
@@ -247,9 +276,24 @@ pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> 
         }
     };
 
+    send(stream, Request::ShowDiff { title, diff })
+}
+
+/// Replies belong to one specific instance, even when several share a project.
+pub fn reply(id: String, text: String) -> Result<()> {
+    let pid = id
+        .split_once('-')
+        .and_then(|(pid, _)| pid.parse::<u32>().ok())
+        .context("invalid question id")?;
+    let stream = UnixStream::connect(runtime_dir()?.join(format!("{pid}.sock")))
+        .context("cannot reach the paned instance that asked this question")?;
+    send(stream, Request::Reply { id, text })
+}
+
+fn send(mut stream: UnixStream, request: Request) -> Result<()> {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let payload = serde_json::to_vec(&Request::ShowDiff { title, diff })?;
+    let payload = serde_json::to_vec(&request)?;
     stream.write_all(&payload)?;
     stream.shutdown(std::net::Shutdown::Write)?;
 
@@ -258,7 +302,7 @@ pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> 
     if reply.trim() == "ok" {
         Ok(())
     } else {
-        bail!("paned rejected diff: {}", reply.trim())
+        bail!("paned rejected request: {}", reply.trim())
     }
 }
 

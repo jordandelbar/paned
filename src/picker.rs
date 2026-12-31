@@ -87,7 +87,7 @@ pub enum Kind {
     Changes,
     Problems,
     Results,
-    Agents,
+    Agents { question: Option<String> },
     Commits,
     Outline(Outline),
     ProjectSymbols,
@@ -167,7 +167,8 @@ impl Picker {
             Kind::Changes => "changed files",
             Kind::Problems => "errors and warnings",
             Kind::Results => "results",
-            Kind::Agents => "agents, choose who gets the comments",
+            Kind::Agents { question: Some(_) } => "agents, choose who gets the question",
+            Kind::Agents { question: None } => "agents, choose who gets the comments",
             Kind::Commits => "commits, show what changed since",
             Kind::Outline(_) | Kind::ProjectSymbols => "symbols",
         };
@@ -201,7 +202,11 @@ impl Root {
                 let files = self.changed_files(cx);
                 self.filter_entries(Some(files), cx);
             }
-            Kind::Problems | Kind::Results | Kind::Agents | Kind::Commits | Kind::Outline(_) => {
+            Kind::Problems
+            | Kind::Results
+            | Kind::Agents { .. }
+            | Kind::Commits
+            | Kind::Outline(_) => {
                 self.filter_entries(None, cx);
             }
         }
@@ -244,6 +249,10 @@ impl Root {
             return;
         };
         let target = chosen.target.clone();
+        let question = match &picker.kind {
+            Kind::Agents { question } => question.clone(),
+            _ => None,
+        };
         let review = matches!(picker.kind, Kind::Changes);
         self.explain = matches!(picker.kind, Kind::Problems);
         self.picker = None;
@@ -251,7 +260,7 @@ impl Root {
             Target::File(path) if review => self.review_file(path, cx),
             Target::File(path) => self.open_file(path, cx),
             Target::Symbol { symbol, path } => self.open_symbol(*symbol, path, cx),
-            Target::Agent(agent) => self.send_comments_to(agent, cx),
+            Target::Agent(agent) => self.send_to(agent, question, cx),
             Target::Since(since) => self.show_since(since, cx),
             // The window is already being updated while a key is handled.
             Target::Tab(tab) => {

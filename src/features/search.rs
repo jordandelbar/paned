@@ -327,6 +327,19 @@ impl Root {
         }
     }
 
+    pub fn go_to_on_page(
+        &mut self,
+        at: language::Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = self.tab().editor.read(cx).buffer().read(cx).snapshot(cx);
+        if let Some(at) = page.anchor_in_buffer(at) {
+            let at = at.to_offset(&page);
+            self.select_match(at..at, window, cx);
+        }
+    }
+
     fn select_match(
         &mut self,
         found: Range<MultiBufferOffset>,

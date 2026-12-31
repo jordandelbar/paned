@@ -35,6 +35,11 @@ pub enum Message {
     Terminal(Event),
     Appearance(gpui::WindowAppearance),
     ShowDiff(DiffInput),
+    Reply {
+        id: String,
+        text: String,
+        result: std::sync::mpsc::Sender<bool>,
+    },
     TerminalClosed,
     Redraw,
 }

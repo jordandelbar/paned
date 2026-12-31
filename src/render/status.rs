@@ -24,6 +24,11 @@ pub fn draw_status_line(
     // Errors and warnings are this file's, `space e` has the project's.
     let mut counts = [
         ("💬", root.comments.len(), canvas.colors.text_accent),
+        (
+            "💭",
+            root.comments.open_discussions(),
+            canvas.colors.text_accent,
+        ),
         ("✘", problems.errors, canvas.status.error),
         ("▲", problems.warnings, canvas.status.warning),
     ]

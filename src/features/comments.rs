@@ -1,3 +1,6 @@
+mod fork;
+mod questions;
+
 use std::{
     ops::Range,
     path::{Path, PathBuf},
@@ -35,6 +38,7 @@ const MAX_LINES: u32 = 12;
 /// Sending normally takes under a second.
 const SLOW: Duration = Duration::from_secs(2);
 
+#[derive(Clone)]
 pub struct Comment {
     buffer: Entity<Buffer>,
     path: FilePath,
@@ -55,7 +59,7 @@ impl Comment {
         start.min(end)..start.max(end) + 1
     }
 
-    fn describe(&self, folder: &Path, cx: &App) -> String {
+    fn describe(&self, folder: &Path, label: &str, cx: &App) -> String {
         let buffer = self.buffer.read(cx).snapshot();
         let rows = self.rows(cx);
         let path = self.path.strip_prefix(folder).unwrap_or(&self.path);
@@ -68,7 +72,7 @@ impl Comment {
         }
         if let Some(removed) = &self.removed {
             let comment = &self.text;
-            return format!("{text}, removed here:\n```\n{removed}\n```\nComment: {comment}");
+            return format!("{text}, removed here:\n```\n{removed}\n```\n{label}: {comment}");
         }
         let last = rows.end - 1;
         let whole = Point::new(rows.start, 0)..Point::new(last, buffer.line_len(last));
@@ -84,14 +88,21 @@ impl Comment {
                 text += &format!("\n{kind}: {}", entry.diagnostic.message);
             }
         }
-        text + "\nComment: " + &self.text
+        format!("{text}\n{label}: {}", self.text)
     }
 }
 
 pub struct ShownComment {
     pub file: BufferId,
     pub rows: Range<u32>,
+    /// Beside the code. Empty if another discussion there already says it.
     pub text: String,
+    /// Empty for an ordinary comment.
+    pub discussion: Vec<questions::Message>,
+    /// Shown where the answer will be.
+    pub waiting: Option<String>,
+    pub resolved: bool,
+    pub archived: bool,
 }
 
 fn line_text(buffer: &Buffer, row: u32) -> String {
@@ -111,6 +122,9 @@ pub struct Agent {
     name: String,
     status: String,
     folder: PathBuf,
+    /// These two are only looked up for a question.
+    session: Option<fork::Session>,
+    chat: Option<String>,
 }
 
 fn hc(arguments: &[&str]) -> Result<Vec<u8>> {
@@ -126,11 +140,17 @@ fn hc(arguments: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn find_agents(own: &str) -> Result<(Vec<Agent>, bool)> {
+/// The ones in the same tab come first. Without `whole_space`, they are the only ones if there are
+/// any. Also returns whether they are nearby, in this tab or space.
+fn find_agents(own: &str, whole_space: bool) -> Result<(Vec<Agent>, bool)> {
     let terminal: Value = serde_json::from_slice(&hc(&["get", own, "--json"])?)?;
     let label = |name: &str| Some(format!("{name}={}", terminal["labels"][name].as_str()?));
     let nearby = ["herdr.tab", "herdr.space"].into_iter().filter_map(label);
+    let mut found = Vec::<Agent>::new();
     for label in nearby.map(Some).chain([None]) {
+        if label.is_none() && !found.is_empty() {
+            break;
+        }
         let mut arguments = vec!["ls", "--json"];
         if let Some(label) = &label {
             arguments.extend(["--label", label]);
@@ -148,46 +168,66 @@ fn find_agents(own: &str) -> Result<(Vec<Agent>, bool)> {
                 name: text(&terminal["agent"]),
                 status: text(&terminal["status"]),
                 folder: text(&terminal["cwd"]).into(),
+                session: None,
+                chat: None,
             })
             .collect::<Vec<_>>();
-        if !agents.is_empty() {
-            return Ok((agents, label.is_some()));
+        for agent in agents {
+            if found.iter().all(|known| known.address != agent.address) {
+                found.push(agent);
+            }
+        }
+        if !found.is_empty() && (label.is_none() || !whole_space) {
+            return Ok((found, label.is_some()));
         }
     }
-    bail!("no agent is running in herdr")
+    if found.is_empty() {
+        bail!("no agent is running in herdr");
+    }
+    Ok((found, true))
 }
 
-/// The ones that no agent has yet.
 #[derive(Default)]
-pub struct Comments(Vec<Comment>);
+pub struct Comments {
+    drafts: Vec<Comment>,
+    threads: Vec<questions::Thread>,
+    to: questions::To,
+}
 
 impl Comments {
     fn on(&self, buffer: &Entity<Buffer>, rows: &Range<u32>, cx: &App) -> Option<usize> {
-        self.0.iter().position(|comment| {
+        self.drafts.iter().position(|comment| {
             let commented = comment.rows(cx);
             comment.buffer == *buffer && commented.start < rows.end && rows.start < commented.end
         })
     }
 
     pub fn buffer_of(&self, file: &FileIdentity) -> Option<&Entity<Buffer>> {
-        let mut comments = self.0.iter();
+        let mut comments = self
+            .drafts
+            .iter()
+            .chain(self.threads.iter().map(|t| &t.question));
         let comment = comments
             .find(|comment| comment.path.identity() == file && !comment.path.leads_elsewhere())?;
         Some(&comment.buffer)
     }
 
     pub fn shown(&self, cx: &App) -> Vec<ShownComment> {
-        let shown = self.0.iter().map(|comment| ShownComment {
+        let shown = self.drafts.iter().map(|comment| ShownComment {
             file: comment.buffer.read(cx).remote_id(),
             rows: comment.rows(cx),
             text: format!("💬 {}", comment.text),
+            discussion: Vec::new(),
+            waiting: None,
+            resolved: false,
+            archived: false,
         });
-        shown.collect()
+        shown.chain(self.shown_threads(cx)).collect()
     }
 
     pub fn saved(&self, cx: &App) -> Vec<SavedComment> {
         let saved = self
-            .0
+            .drafts
             .iter()
             .filter(|comment| comment.context.is_none())
             .map(|comment| {
@@ -215,7 +255,7 @@ impl Comments {
             .min(last_row);
         let end = (row + saved.last_row.saturating_sub(saved.first_row)).min(last_row);
         let range = comment_range(text, row..end + 1);
-        self.0.push(Comment {
+        self.drafts.push(Comment {
             buffer,
             path: saved.path.clone().into(),
             range,
@@ -226,11 +266,11 @@ impl Comments {
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.drafts.len()
     }
 
     pub fn on_diffs(&self) -> usize {
-        self.0
+        self.drafts
             .iter()
             .filter(|comment| comment.context.is_some())
             .count()
@@ -238,9 +278,9 @@ impl Comments {
 
     fn text_for(&self, folder: &Path, cx: &App) -> String {
         let comments = self
-            .0
+            .drafts
             .iter()
-            .map(|comment| comment.describe(folder, cx))
+            .map(|comment| comment.describe(folder, "Comment", cx))
             .collect::<Vec<_>>();
         // Escape codes in a file must not reach the agent's terminal.
         format!("Comments on the code:\n\n{}", comments.join("\n\n"))
@@ -316,8 +356,39 @@ impl Root {
             return;
         };
         let existing = self.comments.on(&buffer, &rows, cx);
-        let text = existing.map_or_else(String::new, |index| self.comments.0[index].text.clone());
+        let text = existing.map_or_else(String::new, |index| {
+            self.comments.drafts[index].text.clone()
+        });
         self.prompt = Some(Prompt::new(PromptKind::Comment, text));
+    }
+
+    fn new_comment(
+        &self,
+        buffer: Entity<Buffer>,
+        rows: Range<u32>,
+        text: String,
+        cx: &App,
+    ) -> Option<Comment> {
+        let path = path_of(&buffer, cx)
+            .or_else(|| self.tab().path().cloned().map(PathBuf::from))
+            .or_else(|| {
+                buffer
+                    .read(cx)
+                    .file()
+                    .map(|file| self.search_root.join(file.full_path(cx)))
+            })?;
+        let context = self
+            .tab()
+            .page()
+            .and_then(|overview| overview.diff_context());
+        Some(Comment {
+            range: comment_range(buffer.read(cx), rows),
+            removed: self.tab().removed_lines(cx),
+            context,
+            buffer,
+            path: path.into(),
+            text,
+        })
     }
 
     pub fn finish_comment(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -327,34 +398,16 @@ impl Root {
         };
         match self.comments.on(&buffer, &rows, cx) {
             Some(index) if text.is_empty() => {
-                self.comments.0.remove(index);
+                self.comments.drafts.remove(index);
             }
-            Some(index) => self.comments.0[index].text = text,
+            Some(index) => self.comments.drafts[index].text = text,
             None if text.is_empty() => return,
             None => {
-                let path = path_of(&buffer, cx)
-                    .or_else(|| self.tab().path().cloned().map(PathBuf::from))
-                    .or_else(|| {
-                        buffer
-                            .read(cx)
-                            .file()
-                            .map(|file| self.search_root.join(file.full_path(cx)))
-                    });
-                let Some(path) = path else {
+                if let Some(comment) = self.new_comment(buffer, rows, text, cx) {
+                    self.comments.drafts.push(comment);
+                } else {
                     return;
-                };
-                let context = self
-                    .tab()
-                    .page()
-                    .and_then(|overview| overview.diff_context());
-                self.comments.0.push(Comment {
-                    range: comment_range(buffer.read(cx), rows),
-                    removed: self.tab().removed_lines(cx),
-                    context,
-                    buffer,
-                    path: path.into(),
-                    text,
-                });
+                }
             }
         }
         self.notice = match self.comments.len() {
@@ -365,7 +418,7 @@ impl Root {
 
     pub fn send_comments(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.comments.0.is_empty() {
+        if self.comments.drafts.is_empty() {
             self.notice = format!(
                 "no comments to send ({} writes one)",
                 Keys::name("space m", cx)
@@ -377,19 +430,52 @@ impl Root {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             let count = counted(self.comments.len());
             self.notice = format!("not in herdr, so {count} copied instead");
-            self.comments.0.clear();
+            self.comments.drafts.clear();
             return;
         };
-        let agents = cx.background_spawn(async move { find_agents(&own) });
+        self.choose_agent(own, None, cx);
+    }
+
+    fn choose_agent(&mut self, own: String, question: Option<String>, cx: &mut Context<Self>) {
+        let asking = question.is_some();
+        let asked = question
+            .as_ref()
+            .map_or_else(Vec::new, |id| self.comments.asked_already(id, cx));
+        let agents = cx.background_spawn(async move {
+            let (mut agents, nearby) = find_agents(&own, asking)?;
+            if asking {
+                for agent in &mut agents {
+                    agent.look_up();
+                }
+                // Another chat in the same terminal is as good as another agent.
+                agents.retain(|agent| {
+                    let same = |other: &Agent| {
+                        other.address == agent.address && other.session == agent.session
+                    };
+                    !asked.iter().any(same)
+                });
+                if agents.is_empty() {
+                    bail!("no other agent is running in herdr");
+                }
+            }
+            anyhow::Ok((agents, nearby))
+        });
         cx.spawn(async move |this, cx| {
             let agents = agents.await;
             this.update(cx, |this, cx| {
                 cx.notify();
                 match agents {
-                    Ok((agents, true)) if agents.len() == 1 => {
-                        this.send_comments_to(agents[0].clone(), cx);
+                    // Only a background question can be sent without selecting a visible destination.
+                    Ok((agents, true))
+                        if agents.len() == 1
+                            && (question.is_none() || agents[0].in_background()) =>
+                    {
+                        this.send_to(agents[0].clone(), question, cx);
                     }
-                    Ok((agents, _)) => this.pick_agent(agents),
+                    Ok((agents, _)) => this.pick_agent(agents, question),
+                    Err(error) if question.is_some() => {
+                        this.notice = format!("question not sent: {error:#}")
+                    }
                     Err(error) => this.notice = format!("comments not sent: {error:#}"),
                 }
             })
@@ -398,19 +484,64 @@ impl Root {
         .detach();
     }
 
-    fn pick_agent(&mut self, agents: Vec<Agent>) {
-        let choices = agents.into_iter().map(|agent| {
-            let name = format!("{} {}, {}", agent.name, agent.address, agent.status);
-            let folder = popup::text(&agent.folder.display().to_string(), Look::default());
-            Match::new(name, Target::Agent(agent)).with_details(folder)
-        });
-        self.picker = Some(Picker::new(Kind::Agents, choices.collect()));
+    fn pick_agent(&mut self, mut agents: Vec<Agent>, question: Option<String>) {
+        if question.is_some() {
+            // The ones that know why the code is there come first, then a new Codex chat, which is
+            // the same whatever terminal it is for.
+            let new_chat = |agent: &Agent| agent.session.is_none() && agent.in_background();
+            agents.sort_by_key(|agent| (agent.session.is_none(), !agent.in_background()));
+            agents.dedup_by(|a, b| new_chat(a) && new_chat(b));
+        }
+        let chat = |agent: &Agent| {
+            let chat = agent.chat.as_ref();
+            chat.map_or_else(String::new, |chat| format!(", {chat}"))
+        };
+        let choices = agents
+            .into_iter()
+            .map(|agent| {
+                let (name, folder) = match (question.is_some(), agent.in_background()) {
+                    (true, true) if agent.session.is_some() => (
+                        format!(
+                            "{} {}{} (copy of its chat, read-only)",
+                            agent.title(),
+                            agent.address,
+                            chat(&agent)
+                        ),
+                        &agent.folder,
+                    ),
+                    (true, true) => (
+                        "Codex (new chat without history, read-only)".into(),
+                        &self.search_root,
+                    ),
+                    (true, false) => (
+                        format!(
+                            "{} {}{} (visible in terminal)",
+                            agent.title(),
+                            agent.address,
+                            chat(&agent)
+                        ),
+                        &agent.folder,
+                    ),
+                    (false, _) => (
+                        format!("{} {}, {}", agent.name, agent.address, agent.status),
+                        &agent.folder,
+                    ),
+                };
+                let folder = popup::text(&folder.display().to_string(), Look::default());
+                Match::new(name, Target::Agent(agent)).with_details(folder)
+            })
+            .collect();
+        self.picker = Some(Picker::new(Kind::Agents { question }, choices));
     }
 
-    pub fn send_comments_to(&mut self, agent: Agent, cx: &mut Context<Self>) {
+    pub fn send_to(&mut self, agent: Agent, question: Option<String>, cx: &mut Context<Self>) {
+        if let Some(id) = question {
+            self.send_question(id, Some(agent), cx);
+            return;
+        }
         let text = self.comments.text_for(&agent.folder, cx);
         // Out of the way, so that they cannot be sent twice.
-        let comments = std::mem::take(&mut self.comments.0);
+        let comments = std::mem::take(&mut self.comments.drafts);
         if comments.is_empty() {
             return;
         }
@@ -437,7 +568,7 @@ impl Root {
                 this.notice = match sent {
                     Ok(_) => format!("sent {count} to {}", agent.name),
                     Err(error) => {
-                        this.comments.0.splice(0..0, comments);
+                        this.comments.drafts.splice(0..0, comments);
                         format!("comments not sent: {error:#}")
                     }
                 };

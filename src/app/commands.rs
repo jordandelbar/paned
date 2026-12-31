@@ -40,6 +40,17 @@ impl Root {
             cx.notify();
             return;
         }
+        let discussions = self.comments.open_discussions();
+        if discussions > 0 {
+            self.notice = format!(
+                "{discussions} open discussion{} would be lost ({} discards, {} shows them)",
+                if discussions == 1 { "" } else { "s" },
+                Keys::name(":q!", cx),
+                Keys::name("space t", cx)
+            );
+            cx.notify();
+            return;
+        }
         self.save_session(cx);
         cx.quit();
     }
@@ -208,6 +219,8 @@ impl Root {
         match Command::parse(command) {
             Err(error) => self.notice = format!("{error:#}"),
             Ok(Command::Nothing) => {}
+            Ok(Command::Archived) => self.show_discussions(true, window, cx),
+            Ok(Command::Resolve) => self.resolve_question(cx),
             Ok(Command::Save(how)) => self.save(how, window, cx),
             Ok(Command::Close { discard: false }) => self.close_buffer(window, cx),
             Ok(Command::Close { discard: true }) => self.discard_buffer(window, cx),

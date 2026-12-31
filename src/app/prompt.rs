@@ -15,6 +15,7 @@ pub enum PromptKind {
     ProjectSearch,
     Rename,
     Comment,
+    Question,
 }
 
 impl PromptKind {
@@ -25,6 +26,7 @@ impl PromptKind {
             Self::Search(Direction::Prev) => "?",
             Self::ProjectSearch => "search project: ",
             Self::Rename => "rename to: ",
+            Self::Question => "💭 ",
             Self::Comment => "💬 ",
         }
     }
@@ -41,6 +43,8 @@ struct Completion {
 pub struct Prompt {
     pub kind: PromptKind,
     pub text: String,
+    /// Instead of the usual one, where it fits.
+    pub label: Option<String>,
     completion: Option<Completion>,
 }
 
@@ -49,6 +53,7 @@ impl Prompt {
         Self {
             kind,
             text,
+            label: None,
             completion: None,
         }
     }
@@ -58,7 +63,10 @@ impl Prompt {
     }
 
     pub fn shown(&self, columns: usize) -> String {
-        let label = self.kind.label();
+        let label = self.label.as_deref();
+        let label = label
+            .filter(|label| label.width() <= columns / 2)
+            .unwrap_or(self.kind.label());
         let room = columns.saturating_sub(label.width() + 1);
         let mut shown = self.text.as_str();
         while shown.width() > room {
@@ -82,6 +90,7 @@ impl Root {
                 };
                 match kind {
                     PromptKind::Command => self.run_command(&text, window, cx),
+                    PromptKind::Question => self.ask(text, cx),
                     PromptKind::Comment => self.finish_comment(&text, cx),
                     PromptKind::Rename => self.rename(text, cx),
                     PromptKind::ProjectSearch => self.confirm_project_search(&text, window, cx),
@@ -94,6 +103,9 @@ impl Root {
                         }
                     }
                 }
+            }
+            KeyCode::Tab if matches!(prompt.kind, PromptKind::Question) => {
+                self.next_destination(cx);
             }
             KeyCode::Tab | KeyCode::BackTab => {
                 if matches!(prompt.kind, PromptKind::Command) {
