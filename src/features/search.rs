@@ -6,7 +6,9 @@ use editor::{
 };
 use gpui::{App, Context, Entity, EntityId, Window};
 use language::{Buffer, Selection};
+use multi_buffer::MultiBuffer;
 use project::search::SearchQuery;
+use regex::{Regex, RegexBuilder};
 use util::paths::PathMatcher;
 
 use crate::{
@@ -19,10 +21,63 @@ use crate::{
 
 use super::project_search::ProjectSearch;
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Case {
+    /// A capital letter in the pattern makes it case sensitive.
     Smart,
-    Exact,
+    Sensitive,
+    Insensitive,
+}
+
+/// What to look for. Searching and replacing both go by this, so that they find the same.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pattern {
+    pub text: String,
+    pub case: Case,
+}
+
+impl Pattern {
+    pub fn smart(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            case: Case::Smart,
+        }
+    }
+
+    fn exact(text: String) -> Self {
+        Self {
+            text,
+            case: Case::Sensitive,
+        }
+    }
+
+    fn is_case_sensitive(&self) -> bool {
+        match self.case {
+            Case::Smart => has_capital(&self.text),
+            Case::Sensitive => true,
+            Case::Insensitive => false,
+        }
+    }
+
+    pub fn query(&self) -> Result<SearchQuery> {
+        SearchQuery::regex(
+            &self.text,
+            false,
+            self.is_case_sensitive(),
+            false,
+            false,
+            PathMatcher::default(),
+            PathMatcher::default(),
+            false,
+            None::<Vec<Entity<Buffer>>>,
+        )
+    }
+
+    pub fn regex(&self) -> Result<Regex, regex::Error> {
+        RegexBuilder::new(&self.text)
+            .case_insensitive(!self.is_case_sensitive())
+            .build()
+    }
 }
 
 /// The parser's message spans several lines and ends with the reason.
@@ -35,7 +90,7 @@ pub fn bad_pattern(error: &dyn std::fmt::Display) -> String {
 type Matches = Rc<Vec<Range<MultiBufferOffset>>>;
 
 pub struct Query {
-    text: String,
+    pattern: Pattern,
     compiled: SearchQuery,
     to: Direction,
     /// Escape hides the highlights, while `n` still repeats the search.
@@ -56,8 +111,8 @@ impl Search {
         self.query.is_some()
     }
 
-    pub fn text(&self) -> Option<&str> {
-        self.query.as_ref().map(|query| query.text.as_str())
+    pub fn pattern(&self) -> Option<&Pattern> {
+        self.query.as_ref().map(|query| &query.pattern)
     }
 
     pub fn is_shown(&self) -> bool {
@@ -71,22 +126,8 @@ impl Search {
     }
 }
 
-pub fn build(pattern: &str, case: Case) -> Result<SearchQuery> {
-    SearchQuery::regex(
-        pattern,
-        false,
-        case == Case::Exact || has_capital(pattern),
-        false,
-        false,
-        PathMatcher::default(),
-        PathMatcher::default(),
-        false,
-        None::<Vec<Entity<Buffer>>>,
-    )
-}
-
-/// Smart case: a capital letter makes the search case sensitive, but not one in an escape (`\S`).
-pub fn has_capital(pattern: &str) -> bool {
+/// Not counting one in an escape (`\S`).
+fn has_capital(pattern: &str) -> bool {
     let mut escaped = false;
     pattern.chars().any(|character| {
         let literal = !escaped;
@@ -112,12 +153,11 @@ fn step<T: Ord>(matches: &[Range<T>], current: &Range<T>, to: Direction) -> Opti
     }
 }
 
-impl Root {
+impl Search {
     // Searches all the text on the main thread after each edit; move it to the
     // background if typing lags in huge files.
-    pub fn matches(&mut self, cx: &App) -> Matches {
-        let page = self.tab().editor.read(cx).buffer().clone();
-        let Some(query) = self.search.query.as_mut() else {
+    fn matches(&mut self, page: &Entity<MultiBuffer>, cx: &App) -> Matches {
+        let Some(query) = self.query.as_mut() else {
             return Rc::default();
         };
         let snapshot = page.read(cx).snapshot(cx);
@@ -149,6 +189,13 @@ impl Root {
         query.cache = Some((shown, matches.clone()));
         matches
     }
+}
+
+impl Root {
+    pub fn matches(&mut self, cx: &App) -> Matches {
+        let page = self.tab().editor.read(cx).buffer().clone();
+        self.search.matches(&page, cx)
+    }
 
     pub fn match_count(&mut self, cx: &App) -> Option<String> {
         if !self.search.is_shown() {
@@ -168,8 +215,8 @@ impl Root {
             }
         };
         let current = matches.iter().position(on_match);
-        let overview = self.tab().overview.as_ref();
-        let more = if overview.is_some_and(|overview| overview.is_cut_off()) {
+        let page = self.tab().page();
+        let more = if page.is_some_and(|page| page.is_cut_off()) {
             "+"
         } else {
             ""
@@ -181,11 +228,11 @@ impl Root {
         })
     }
 
-    pub fn set_search(&mut self, text: &str, to: Direction, case: Case) -> bool {
-        match build(text, case) {
+    pub fn set_search(&mut self, pattern: Pattern, to: Direction) -> bool {
+        match pattern.query() {
             Ok(compiled) => {
                 self.search.query = Some(Query {
-                    text: text.into(),
+                    pattern,
                     compiled,
                     to,
                     highlight: true,
@@ -238,7 +285,7 @@ impl Root {
         self.restore_selections(window, cx);
         self.search.query = None;
         // Half typed patterns are often invalid, which only matters once Enter is pressed.
-        if !text.is_empty() && self.set_search(&text, to, Case::Smart) {
+        if !text.is_empty() && self.set_search(Pattern::smart(text), to) {
             self.find_next(window, cx);
         }
         self.notice.clear();
@@ -273,7 +320,7 @@ impl Root {
         let start = start.to_offset(&page);
         self.select_match(start..start, window, cx);
         if let Some(pattern) = self.word_pattern(cx)
-            && self.set_search(&pattern, Direction::Next, Case::Exact)
+            && self.set_search(pattern, Direction::Next)
             && let Some(found) = self.matches(cx).iter().find(|found| found.start == start)
         {
             self.select_match(found.clone(), window, cx);
@@ -319,7 +366,7 @@ impl Root {
             return;
         };
         query.highlight = true;
-        let text = query.text.clone();
+        let text = query.pattern.text.clone();
         cx.notify();
 
         let editor = self.tab().editor.clone();
@@ -386,41 +433,43 @@ impl Root {
         let page = editor.buffer().read(cx).snapshot(cx);
         let selected = page.text_for_range(selected).collect::<String>();
         let pattern = if selected.chars().nth(1).is_some() {
-            Some(regex::escape(&selected))
+            Some(Pattern::exact(regex::escape(&selected)))
         } else {
             self.word_pattern(cx)
         };
         if let Some(pattern) = pattern {
-            self.set_search(&pattern, Direction::Next, Case::Exact);
+            self.set_search(pattern, Direction::Next);
         }
     }
 
     pub fn search_word(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if let Some(pattern) = self.word_pattern(cx)
-            && self.set_search(&pattern, to, Case::Exact)
+            && self.set_search(pattern, to)
         {
             self.remember_position(cx);
             self.find_next(window, cx);
         }
     }
 
-    fn word_pattern(&mut self, cx: &App) -> Option<String> {
-        let (buffer, point) = self.cursor(cx);
-        let buffer = buffer.read(cx).snapshot();
-        let (word, kind) = buffer.surrounding_word(point, None);
-        if kind != Some(language::CharKind::Word) {
+    fn word_pattern(&mut self, cx: &App) -> Option<Pattern> {
+        let word = self.cursor(cx).and_then(|(buffer, point)| {
+            let buffer = buffer.read(cx).snapshot();
+            let (word, kind) = buffer.surrounding_word(point, None);
+            let word = buffer.text_for_range(word).collect::<String>();
+            (kind == Some(language::CharKind::Word)).then_some(word)
+        });
+        let Some(word) = word else {
             self.notice = "no word under the cursor".into();
             return None;
-        }
-        let word = buffer.text_for_range(word).collect::<String>();
-        Some(format!(r"\b{}\b", regex::escape(&word)))
+        };
+        Some(Pattern::exact(format!(r"\b{}\b", regex::escape(&word))))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Direction, has_capital, step};
+    use super::{Case, Direction, Pattern, has_capital, step};
 
     #[test]
     fn step_wraps_in_both_directions() {
@@ -433,6 +482,23 @@ mod tests {
         assert_eq!(step(&matches, &(2..5), Direction::Prev), Some(2));
         assert_eq!(step(&[], &(0..0), Direction::Next), None);
         assert_eq!(step(&[], &(0..0), Direction::Prev), None);
+    }
+
+    #[test]
+    fn searching_and_replacing_agree_on_case() {
+        for (text, case, sensitive) in [
+            ("word", Case::Smart, false),
+            ("Word", Case::Smart, true),
+            ("word", Case::Sensitive, true),
+            ("Word", Case::Insensitive, false),
+        ] {
+            let pattern = Pattern {
+                text: text.into(),
+                case,
+            };
+            assert_eq!(pattern.query().unwrap().case_sensitive(), sensitive);
+            assert_eq!(!pattern.regex().unwrap().is_match("WORD"), sensitive);
+        }
     }
 
     #[test]

@@ -4,8 +4,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
-use super::{Root, commands::expand_tilde};
-use crate::features::search::Case;
+use super::{Root, command::Edit};
+use crate::features::{files::expand_tilde, search::Pattern};
 use editor::Direction;
 
 #[derive(Clone, Copy)]
@@ -88,7 +88,7 @@ impl Root {
                     PromptKind::Search(to) => {
                         // The preview moved the cursor, so go back to search from where it was.
                         self.restore_origin(window, cx);
-                        if text.is_empty() || self.set_search(&text, to, Case::Smart) {
+                        if text.is_empty() || self.set_search(Pattern::smart(text), to) {
                             self.remember_position(cx);
                             self.find_next(window, cx);
                         }
@@ -146,22 +146,6 @@ impl Root {
     }
 }
 
-fn split_path_command(text: &str) -> Option<(&str, &str)> {
-    let trimmed = text.trim_start();
-    let leading = text.len() - trimmed.len();
-    for command in ["edit!", "open!", "edit", "open", "e!", "o!", "e", "o"] {
-        if let Some(rest) = trimmed.strip_prefix(command)
-            && let Some(first) = rest.chars().next()
-            && first.is_whitespace()
-        {
-            let spaces = rest.len() - rest.trim_start().len();
-            let split = leading + command.len() + spaces;
-            return Some((&text[..split], &text[split..]));
-        }
-    }
-    None
-}
-
 fn complete_command_path(prompt: &mut Prompt, root: &Path, forward: bool) {
     if let Some(completion) = prompt.completion.as_mut() {
         let len = completion.matches.len();
@@ -177,9 +161,11 @@ fn complete_command_path(prompt: &mut Prompt, root: &Path, forward: bool) {
         return;
     }
 
-    let Some((command, typed)) = split_path_command(&prompt.text) else {
+    let edit = Edit::parse(&prompt.text);
+    let Some(edit) = edit.filter(|edit| edit.before.ends_with(char::is_whitespace)) else {
         return;
     };
+    let (command, typed) = (edit.before, edit.path);
     let (dir_text, name_prefix) = match typed.rfind('/') {
         Some(slash) => (&typed[..=slash], &typed[slash + 1..]),
         None => ("", typed),
@@ -187,12 +173,7 @@ fn complete_command_path(prompt: &mut Prompt, root: &Path, forward: bool) {
     let search_dir = if dir_text.is_empty() {
         root.to_path_buf()
     } else {
-        let expanded = expand_tilde(dir_text);
-        if expanded.is_absolute() {
-            expanded
-        } else {
-            root.join(expanded)
-        }
+        root.join(expand_tilde(dir_text))
     };
     let Ok(entries) = std::fs::read_dir(&search_dir) else {
         return;

@@ -16,7 +16,7 @@ use gpui::{Context, Entity, Task, Window};
 use language::{Buffer, Point};
 
 use crate::{
-    app::Root,
+    app::{Root, tabs::TabId},
     features::comments::Agent,
     render::{self, Cell, popup},
 };
@@ -27,6 +27,7 @@ const LIMIT: usize = 100;
 #[derive(Clone)]
 pub enum Target {
     File(PathBuf),
+    Tab(TabId),
     Buffer {
         buffer: Entity<Buffer>,
         path: PathBuf,
@@ -247,12 +248,18 @@ impl Root {
             Target::File(path) => self.open_file(path, cx),
             Target::Symbol { symbol, path } => self.open_symbol(*symbol, path, cx),
             Target::Agent(agent) => self.send_comments_to(agent, cx),
+            // The window is already being updated while a key is handled.
+            Target::Tab(tab) => {
+                self.after(async {}, cx, move |this, (), window, cx| {
+                    this.jump_to_tab(tab, window, cx);
+                })
+                .detach();
+            }
             Target::Buffer {
                 buffer,
                 path,
                 point,
             } => {
-                // The window is already being updated while a key is handled.
                 self.after(async {}, cx, move |this, (), window, cx| {
                     this.jump(buffer, path, point, window, cx);
                 })

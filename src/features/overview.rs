@@ -14,7 +14,10 @@ use multi_buffer::{Event, MultiBuffer, PathKey};
 use project::Location;
 
 use crate::{
-    app::{Root, tabs::Tab},
+    app::{
+        Root,
+        tabs::{Tab, TabId},
+    },
     picker::Target,
 };
 
@@ -112,9 +115,8 @@ impl Root {
         self.start_page(window, cx);
     }
 
-    fn page_of(&self, kind: &Page) -> Option<usize> {
-        let is_kind = |tab: &Tab| tab.overview.as_ref().is_some_and(|page| page.kind == *kind);
-        self.tabs.iter().position(is_kind)
+    fn page_of(&self, kind: &Page) -> Option<TabId> {
+        self.tabs.with_page(|page| page.kind == *kind).map(Tab::id)
     }
 
     pub fn show_references(
@@ -157,14 +159,14 @@ impl Root {
     /// Reuses the page in the tab `open`, or adds a tab.
     pub fn fill_page(
         &mut self,
-        open: Option<usize>,
+        open: Option<TabId>,
         kind: Page,
         files: Vec<Listed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let page = open
-            .and_then(|index| self.tabs.iter().nth(index)?.overview.as_ref())
+            .and_then(|tab| self.tabs.get(tab)?.page())
             .map(|overview| overview.page.clone())
             .unwrap_or_else(|| {
                 cx.new(|cx| {
@@ -197,9 +199,9 @@ impl Root {
             shown
         });
         match open {
-            Some(index) => {
-                self.tabs.activate(index);
-                if let Some(overview) = &mut self.tabs.current_mut().overview {
+            Some(tab) => {
+                self.tabs.activate(tab);
+                if let Some(overview) = self.tabs.current_mut().page_mut() {
                     let gone = overview.files.difference(&shown).cloned();
                     let gone = gone.collect::<Vec<_>>();
                     page.update(cx, |page, cx| page.remove_excerpts_for_paths(gone, cx));
@@ -223,8 +225,7 @@ impl Root {
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
                 // A search can still be cancelled, which goes back to a blank tab too.
                 if is_results {
-                    self.tabs.add(tab);
-                    self.tabs.activate(usize::MAX);
+                    self.tabs.open_beside(tab);
                 } else {
                     self.tabs.open(tab, cx);
                 }
@@ -234,7 +235,7 @@ impl Root {
     }
 
     pub fn start_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(overview) = &self.tab().overview else {
+        let Some(overview) = self.tab().page() else {
             return;
         };
         for buffer in overview.page.read(cx).all_buffers() {
@@ -246,47 +247,22 @@ impl Root {
             }
         }
         self.open_edited(window, cx);
-        self.settle_hidden(cx);
+        self.tabs.settle_hidden(cx);
     }
 
     /// Files edited on the page get a hidden tab, which is what saves them, warns before quitting and
     /// brings unsaved edits back.
     fn open_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let overviews = self.tabs.iter().filter_map(|tab| tab.overview.as_ref());
-        let buffers = overviews.flat_map(|overview| overview.page.read(cx).all_buffers_iter());
-        let edited = buffers
-            .filter(|buffer| buffer.read(cx).is_dirty() && self.tabs.position(buffer).is_none());
         // Both pages can show the same file.
+        let edited = self.tabs.edited_on_pages(cx).into_iter();
         let edited = edited.map(|buffer| (path_of(&buffer, cx), buffer));
         for (path, buffer) in edited.collect::<BTreeMap<_, _>>() {
             let project = self.project.clone();
-            let mut tab = Tab::new(project, buffer, path, window, cx);
-            tab.hidden = true;
-            self.tabs.add(tab);
+            let tab = Tab::new(project, buffer, path, window, cx);
+            self.tabs.add_hidden(tab);
             self.unsaved_changed(cx);
         }
         cx.notify();
-    }
-
-    /// Undoing on the page brings a hidden tab back, so it can go once its file is saved. Without
-    /// the page only the tab can undo, save or discard the edits, so then it has to show.
-    pub fn settle_hidden(&mut self, cx: &App) {
-        let hidden = self.tabs.iter().enumerate().filter(|(_, tab)| tab.hidden);
-        let (unsaved, saved) = hidden.partition::<Vec<_>, _>(|(_, tab)| tab.is_dirty(cx));
-        let on_page = |tab: &Tab| {
-            let mut overviews = self.tabs.iter().filter_map(|tab| tab.overview.as_ref());
-            overviews.any(|overview| overview.has(&tab.buffer, cx))
-        };
-        let alone = unsaved.into_iter().filter(|(_, tab)| !on_page(tab));
-        let alone = alone.map(|(index, _)| index).collect::<Vec<_>>();
-        let saved = saved.into_iter().map(|(index, _)| index);
-        let saved = saved.collect::<Vec<_>>();
-        for (index, tab) in self.tabs.iter_mut().enumerate() {
-            tab.hidden &= !alone.contains(&index);
-        }
-        for index in saved.into_iter().rev() {
-            self.tabs.remove(index);
-        }
     }
 
     pub fn open_from_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {

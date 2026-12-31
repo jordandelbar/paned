@@ -1,25 +1,29 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
-    path::PathBuf,
     time::Duration,
 };
 
 use anyhow::Result;
 use editor::Direction;
-use gpui::{Context, Entity, Task, Window};
+use gpui::{AsyncApp, Context, Entity, Task, Window};
 use language::{Buffer, Point, ToPoint as _};
-use project::search::{SearchQuery, SearchResult};
+use project::{
+    WorktreeId,
+    search::{SearchQuery, SearchResult},
+};
 
 use crate::app::{
     Root,
     prompt::{Prompt, PromptKind},
+    tabs::{Tab, TabId},
 };
 
 use super::{
-    navigation::{path_of, real_path},
-    overview::{Listed, Page},
-    search::{Case, Query, bad_pattern, build},
+    files::FileIdentity,
+    navigation::path_of,
+    overview::{Listed, Overview, Page},
+    search::{Pattern, Query, bad_pattern},
 };
 
 /// Every file with a match is loaded, which for 10,000 of them can take gigabytes.
@@ -31,9 +35,9 @@ const PAUSE: Duration = Duration::from_millis(60);
 
 /// Lasts until its results are kept with Enter, or thrown away.
 pub struct ProjectSearch {
-    from: Entity<Buffer>,
+    from: TabId,
     query: Option<Query>,
-    page: Option<Entity<Buffer>>,
+    page: Option<TabId>,
     searching: Option<Task<()>>,
     confirmed: bool,
     limited: bool,
@@ -41,14 +45,53 @@ pub struct ProjectSearch {
 
 struct Found {
     files: Vec<(Entity<Buffer>, Vec<Range<Point>>)>,
+    left: usize,
     limited: bool,
+}
+
+impl Found {
+    fn new(limit: usize) -> Self {
+        Self {
+            files: Vec::new(),
+            left: limit,
+            limited: false,
+        }
+    }
+
+    fn add(
+        &mut self,
+        buffer: &Entity<Buffer>,
+        matches: impl ExactSizeIterator<Item = Range<Point>>,
+    ) {
+        self.limited |= matches.len() > self.left;
+        let matches = matches.take(self.left).collect::<Vec<_>>();
+        self.left -= matches.len();
+        if !matches.is_empty() {
+            self.files.push((buffer.clone(), matches));
+        }
+    }
+
+    async fn search(&mut self, query: &SearchQuery, buffer: &Entity<Buffer>, cx: &AsyncApp) {
+        let text = buffer.read_with(cx, |buffer, _| buffer.snapshot());
+        let matches = query.search_with_limit(&text, None, self.left + 1).await;
+        let point = |at| text.offset_to_point(at);
+        let matches = matches.into_iter();
+        self.add(buffer, matches.map(|at| point(at.start)..point(at.end)));
+    }
+}
+
+fn is_in(worktree: WorktreeId, buffer: &Entity<Buffer>, cx: &AsyncApp) -> bool {
+    buffer.read_with(cx, |buffer, cx| {
+        let file = buffer.file();
+        file.is_some_and(|file| file.worktree_id(cx) == worktree)
+    })
 }
 
 impl Root {
     pub fn start_project_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_project_search(window, cx);
         self.search.project = Some(ProjectSearch {
-            from: self.tab().buffer.clone(),
+            from: self.tab().id(),
             query: self.search.query.take(),
             page: None,
             searching: None,
@@ -70,7 +113,7 @@ impl Root {
             self.leave_results(window, cx);
             return;
         }
-        let query = build(&text, Case::Smart);
+        let query = Pattern::smart(&*text).query();
         let Some(search) = self.search.project.as_mut() else {
             return;
         };
@@ -110,12 +153,11 @@ impl Root {
         let project = self.project.clone();
         // A file opened outside a repository lives in its own single-file worktree; when search
         // later opens the folder worktree, reuse the already-open buffer so edits cannot diverge.
-        // Real paths, so that a file and the symlinks to it count as one.
         let open_tabs = self
             .tabs
             .iter()
-            .filter_map(|tab| Some((real_path(tab.path.as_deref()?), tab.buffer.clone())))
-            .collect::<HashMap<PathBuf, Entity<Buffer>>>();
+            .filter_map(|tab| Some((tab.path()?.identity().clone(), tab.buffer()?.clone())))
+            .collect::<HashMap<FileIdentity, Entity<Buffer>>>();
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(PAUSE).await;
             let index = project.update(cx, |project, cx| {
@@ -125,108 +167,46 @@ impl Root {
             let root_id = root_worktree.read_with(cx, |worktree, _| worktree.id());
             let local_query = query.clone();
             let results = project.update(cx, |project, cx| project.search(query, cx));
-            let mut found = Found {
-                files: Vec::new(),
-                limited: false,
-            };
+            let mut found = Found::new(limit);
             let mut seen = HashSet::new();
-            let mut left = limit;
-            while let Ok(result) = results.rx.recv().await {
+            while !found.limited
+                && let Ok(result) = results.rx.recv().await
+            {
                 match result {
                     SearchResult::Buffer { buffer, ranges } => {
-                        let in_root = buffer.read_with(cx, |buffer, cx| {
-                            buffer
-                                .file()
-                                .is_some_and(|file| file.worktree_id(cx) == root_id)
-                        });
-                        if !in_root {
+                        if !is_in(root_id, &buffer, cx) {
                             continue;
                         }
                         let path = cx.update(|cx| path_of(&buffer, cx));
-                        let path = path.map(|path| real_path(&path));
-                        if let Some(path) = &path
-                            && !seen.insert(path.clone())
+                        let file = path.map(|path| FileIdentity::of(&path));
+                        if let Some(file) = &file
+                            && !seen.insert(file.clone())
                         {
                             continue;
                         }
-                        if let Some(path) = &path
-                            && let Some(open) = open_tabs.get(path)
-                            && *open != buffer
-                        {
-                            let snapshot = open.read_with(cx, |text, _| text.snapshot());
-                            let offsets = local_query
-                                .search_with_limit(&snapshot, None, left + 1)
-                                .await;
-                            found.limited |= offsets.len() > left;
-                            let points = offsets
-                                .into_iter()
-                                .take(left)
-                                .map(|range| {
-                                    snapshot.offset_to_point(range.start)
-                                        ..snapshot.offset_to_point(range.end)
-                                })
-                                .collect::<Vec<_>>();
-                            left -= points.len();
-                            if !points.is_empty() {
-                                found.files.push((open.clone(), points));
-                            }
-                        } else {
-                            found.limited |= ranges.len() > left;
-                            let points = buffer.read_with(cx, |text, _| {
-                                let ranges = ranges.iter().take(left);
-                                let points = ranges.map(|range| {
-                                    range.start.to_point(text)..range.end.to_point(text)
-                                });
-                                points.collect::<Vec<_>>()
-                            });
-                            left -= points.len();
-                            if !points.is_empty() {
-                                found.files.push((buffer, points));
-                            }
+                        let open = file.and_then(|file| open_tabs.get(&file));
+                        match open.filter(|open| **open != buffer) {
+                            Some(open) => found.search(&local_query, open, cx).await,
+                            None => buffer.read_with(cx, |text, _| {
+                                let point = |at: &language::Anchor| at.to_point(text);
+                                let ranges = ranges.iter();
+                                found.add(
+                                    &buffer,
+                                    ranges.map(|at| point(&at.start)..point(&at.end)),
+                                );
+                            }),
                         }
                     }
                     SearchResult::LimitReached => found.limited = true,
                     SearchResult::WaitingForScan | SearchResult::Searching => {}
                 }
+            }
+            for (file, open) in open_tabs {
                 if found.limited {
                     break;
                 }
-            }
-            if !found.limited {
-                for (path, open) in open_tabs {
-                    if !path.starts_with(&root) || seen.contains(&path) {
-                        continue;
-                    }
-                    // Buffers already in the root worktree were searched (or intentionally
-                    // skipped, e.g. gitignored files) by `project.search`.
-                    let in_root_worktree = open.read_with(cx, |buffer, cx| {
-                        buffer
-                            .file()
-                            .is_some_and(|file| file.worktree_id(cx) == root_id)
-                    });
-                    if in_root_worktree {
-                        continue;
-                    }
-                    let snapshot = open.read_with(cx, |text, _| text.snapshot());
-                    let offsets = local_query
-                        .search_with_limit(&snapshot, None, left + 1)
-                        .await;
-                    found.limited |= offsets.len() > left;
-                    let points = offsets
-                        .into_iter()
-                        .take(left)
-                        .map(|range| {
-                            snapshot.offset_to_point(range.start)
-                                ..snapshot.offset_to_point(range.end)
-                        })
-                        .collect::<Vec<_>>();
-                    left -= points.len();
-                    if !points.is_empty() {
-                        found.files.push((open, points));
-                    }
-                    if found.limited {
-                        break;
-                    }
+                if file.is_inside(&root) && !seen.contains(&file) && !is_in(root_id, &open, cx) {
+                    found.search(&local_query, &open, cx).await;
                 }
             }
             Ok(found)
@@ -246,8 +226,7 @@ impl Root {
         search.searching = None;
         search.limited = found.limited;
         let confirmed = search.confirmed;
-        let page = search.page.clone();
-        let index = page.and_then(|page| self.tabs.position(&page));
+        let page = search.page;
         let files = found.files.into_iter();
         let files = files.map(|(buffer, ranges)| Listed {
             buffer,
@@ -257,12 +236,12 @@ impl Root {
         let kind = Page::Results {
             limited: found.limited,
         };
-        self.fill_page(index, kind, files.collect(), window, cx);
-        let page = self.tab().buffer.clone();
+        self.fill_page(page, kind, files.collect(), window, cx);
+        let page = self.tab().id();
         if let Some(search) = self.search.project.as_mut() {
             search.page = Some(page);
         }
-        self.set_search(text, Direction::Next, Case::Smart);
+        self.set_search(Pattern::smart(text), Direction::Next);
         self.first_match(window, cx);
         if confirmed {
             self.keep_results(text, window, cx);
@@ -275,7 +254,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let invalid = build(text, Case::Smart).err();
+        let invalid = Pattern::smart(text).query().err();
         if text.is_empty() || invalid.is_some() {
             self.cancel_project_search(window, cx);
             if let Some(error) = invalid {
@@ -307,23 +286,19 @@ impl Root {
         else {
             return;
         };
-        if let Some(index) = self.tabs.position(&from) {
-            self.tabs.activate(index);
-            self.remember_position(cx);
-            if self.tab().is_blank(cx) {
-                self.tabs.remove(index);
-            }
+        self.tabs.activate(from);
+        self.remember_position(cx);
+        self.tabs.activate(page);
+        if self.tabs.get(from).is_some_and(|tab| tab.is_blank(cx)) {
+            self.tabs.remove(from);
         }
-        let results = self.tabs.iter().filter(|tab| {
-            let overview = tab.overview.as_ref();
-            tab.buffer != page
-                && overview.is_some_and(|page| matches!(page.kind, Page::Results { .. }))
-        });
-        for old in results.map(|tab| tab.buffer.clone()).collect::<Vec<_>>() {
-            self.remove_page(&old);
-        }
-        if let Some(index) = self.tabs.position(&page) {
-            self.tabs.activate(index);
+        let old = |tab: &Tab| {
+            let is_results = |page: &Overview| matches!(page.kind, Page::Results { .. });
+            tab.id() != page && tab.page().is_some_and(is_results)
+        };
+        let old = self.tabs.iter().filter(|tab| old(tab)).map(Tab::id);
+        for old in old.collect::<Vec<_>>() {
+            self.remove_page(old);
         }
         self.focus_active(window, cx);
         self.start_page(window, cx);
@@ -341,22 +316,20 @@ impl Root {
             return;
         };
         search.searching = None;
-        let from = search.from.clone();
+        let from = search.from;
         let Some(page) = search.page.take() else {
             return;
         };
         self.search.query = None;
-        self.remove_page(&page);
-        if let Some(index) = self.tabs.position(&from) {
-            self.tabs.activate(index);
-        }
+        self.tabs.activate(from);
+        self.remove_page(page);
         self.focus_active(window, cx);
     }
 
-    fn remove_page(&mut self, page: &Entity<Buffer>) {
-        if let Some(index) = self.tabs.position(page) {
-            self.tabs.remove(index);
+    fn remove_page(&mut self, page: TabId) {
+        if let Some(tab) = self.tabs.get(page) {
+            self.jumps.retain(|jump| !jump.is_to(tab));
         }
-        self.jumps.retain(|(buffer, _)| buffer != page);
+        self.tabs.remove(page);
     }
 }

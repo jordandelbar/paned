@@ -1,7 +1,5 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    io::Write as _,
-    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
 };
 
@@ -15,45 +13,16 @@ use project::{
 };
 use settings::Settings as _;
 
+use super::state;
 use crate::app::Root;
 
-fn file() -> Option<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| Some(std::env::home_dir()?.join(".local/state")))?;
-    Some(state.join("paned").join("trusted.json"))
-}
-
-fn load_from(path: &Path) -> Result<BTreeSet<PathBuf>> {
-    match std::fs::read(path) {
-        Ok(text) => {
-            serde_json::from_slice(&text).with_context(|| format!("reading {}", path.display()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
-}
-
-fn store_to(path: &Path, trusted: &BTreeSet<PathBuf>) -> Result<()> {
-    std::fs::create_dir_all(path.parent().unwrap_or(path))?;
-    let half = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&half)?;
-    file.write_all(&serde_json::to_vec_pretty(trusted)?)?;
-    std::fs::rename(&half, path)?;
-    Ok(())
-}
+const FILE: &str = "trusted.json";
 
 fn update_stored(mutate: impl FnOnce(&mut BTreeSet<PathBuf>)) -> Result<()> {
-    let path = file().context("no folder to save trusted projects in")?;
-    let mut trusted = load_from(&path)?;
+    let path = state::path(FILE).context("no folder to save trusted projects in")?;
+    let mut trusted = state::load(&path)?;
     mutate(&mut trusted);
-    store_to(&path, &trusted)
+    state::store(&path, &trusted)
 }
 
 /// Loads persisted trusted paths relevant to `target`.
@@ -62,8 +31,8 @@ fn update_stored(mutate: impl FnOnce(&mut BTreeSet<PathBuf>)) -> Result<()> {
 /// does not auto-trust loose files (such as an unpacked tarball) outside that repository.
 pub fn init(target: &Path, cx: &mut App) -> Option<String> {
     let mut notice = None;
-    let paths = match file() {
-        Some(path) => match load_from(&path) {
+    let paths = match state::path(FILE) {
+        Some(path) => match state::load(&path) {
             Ok(paths) => paths,
             Err(error) => {
                 notice = Some(format!("trusted projects ignored: {error:#}"));
@@ -194,30 +163,5 @@ impl Root {
             Err(error) => format!("could not update trusted projects: {error:#}"),
         };
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round_trips_trusted_paths() {
-        let dir = std::env::temp_dir().join(format!("paned-trust-test-{}", std::process::id()));
-        let path = dir.join("trusted.json");
-        let _ = std::fs::remove_dir_all(&dir);
-
-        assert!(load_from(&path).unwrap().is_empty());
-
-        let mut paths = BTreeSet::new();
-        paths.insert(PathBuf::from("/tmp/project-a"));
-        paths.insert(PathBuf::from("/tmp/project-b"));
-        store_to(&path, &paths).unwrap();
-        assert_eq!(load_from(&path).unwrap(), paths);
-
-        std::fs::write(&path, "{ invalid").unwrap();
-        assert!(load_from(&path).is_err());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

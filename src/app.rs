@@ -1,8 +1,10 @@
+pub mod command;
 mod commands;
 mod input;
 mod keys;
 pub mod mouse;
 pub mod prompt;
+pub mod shortcuts;
 pub mod start;
 pub mod tabs;
 
@@ -10,13 +12,12 @@ use std::path::PathBuf;
 
 use crossterm::event::Event;
 use gpui::{Context, Entity, Subscription, Task, Window};
-use language::Buffer;
 use project::Project;
 
 use crate::{
     features::{
-        changes::Changes, comments::Comment, diff_view::DiffInput, follow::Follow, hints::Hints,
-        search::Search, session::Session,
+        changes::Changes, comments::Comments, diff_view::DiffInput, follow::Follow, hints::Hints,
+        navigation::Jump, search::Search, session::Session,
     },
     picker::Picker,
     render::PopupArea,
@@ -27,7 +28,7 @@ use prompt::Prompt;
 use tabs::Tabs;
 
 /// gpui's no-op text system advances every glyph by 0.6em, so a 10px font gives a 6x10 cell.
-const CELL_WIDTH: f32 = 6.;
+pub const CELL_WIDTH: f32 = 6.;
 const CELL_HEIGHT: f32 = 10.;
 
 pub enum Message {
@@ -48,8 +49,8 @@ pub struct Root {
     pub diff_generation: u64,
     pub follow: Option<Follow>,
     pub mouse: Mouse,
-    pub comments: Vec<Comment>,
-    pub jumps: Vec<(Entity<Buffer>, language::Anchor)>,
+    pub comments: Comments,
+    pub jumps: Vec<Jump>,
     pub prompt: Option<Prompt>,
     pub search: Search,
     pub extensions: Option<Extensions>,

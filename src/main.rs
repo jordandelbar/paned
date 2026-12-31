@@ -7,6 +7,7 @@ mod features {
     pub mod comments;
     pub mod diff_view;
     pub mod edits;
+    pub mod files;
     pub mod follow;
     pub mod hints;
     pub mod ipc;
@@ -16,6 +17,7 @@ mod features {
     pub mod project_search;
     pub mod search;
     pub mod session;
+    pub mod state;
     pub mod substitute;
     pub mod trust;
 }
@@ -48,7 +50,7 @@ use futures::{StreamExt as _, channel::mpsc};
 use gpui::AsyncApp;
 
 use app::{Message, mouse, start};
-use features::{diff_view::DiffInput, ipc};
+use features::{diff_view::DiffInput, files, ipc};
 use zed::clipboard;
 
 const USAGE: &str = "usage: paned [--trust] [file | directory]
@@ -249,19 +251,6 @@ fn read_diff_source(file: Option<&OsString>) -> Result<String> {
     }
 }
 
-/// Compilers report errors under a file's real path, so `..` and symlinks must not hide them.
-fn resolve(path: &Path) -> io::Result<PathBuf> {
-    let path = std::path::absolute(path)?;
-    if let Ok(real) = path.canonicalize() {
-        return Ok(real);
-    }
-    // A new file: only its folder exists.
-    match (path.parent().map(Path::canonicalize), path.file_name()) {
-        (Some(Ok(parent)), Some(name)) => Ok(parent.join(name)),
-        _ => Ok(path),
-    }
-}
-
 fn main() -> Result<()> {
     let mut file: Option<OsString> = None;
     let mut trust = false;
@@ -308,7 +297,7 @@ fn main() -> Result<()> {
     } else {
         None
     };
-    let path = resolve(Path::new(&file.unwrap_or_else(|| ".".into())))?;
+    let path = files::resolve(Path::new(&file.unwrap_or_else(|| ".".into())))?;
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

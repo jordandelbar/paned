@@ -23,7 +23,7 @@ use crate::{
     features::{
         diff_view::DiffInput,
         problems,
-        session::{Saved, Session},
+        session::{Saved, Scope, Session},
         trust,
     },
     picker::{Kind, Picker},
@@ -290,13 +290,19 @@ pub async fn open(
         (buffer, Some(path))
     };
 
-    let saved = if initial_diff.is_some() {
-        None
+    let session = if initial_diff.is_some() {
+        Session::new(Saved::default(), Scope::Nothing)
     } else {
-        Some(Saved::load(&search_root).unwrap_or_else(|error| {
+        let saved = Saved::load(&search_root).unwrap_or_else(|error| {
             notice = format!("saved session ignored: {error:#}");
             Default::default()
-        }))
+        });
+        let scope = if is_directory {
+            Scope::Project
+        } else {
+            Scope::SingleFile
+        };
+        Session::new(saved, scope)
     };
 
     let (columns, rows) = terminal::size()?;
@@ -314,10 +320,6 @@ pub async fn open(
             let focus_handle = gpui::Focusable::focus_handle(&tab.editor, cx);
             window.focus(&focus_handle, cx);
             let subscriptions = subscriptions(&project, redraw, window, cx);
-            let session = match saved {
-                Some(saved) => Session::new(saved, is_directory),
-                None => Session::ephemeral(),
-            };
             let mut root = Root {
                 project,
                 tabs: Tabs::new(tab),
@@ -328,7 +330,7 @@ pub async fn open(
                 diff_generation: 0,
                 follow: None,
                 mouse: Default::default(),
-                comments: Vec::new(),
+                comments: Default::default(),
                 jumps: Vec::new(),
                 prompt: None,
                 search: Default::default(),

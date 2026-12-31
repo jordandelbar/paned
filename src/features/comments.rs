@@ -18,6 +18,7 @@ use crate::{
     app::{
         Root,
         prompt::{Prompt, PromptKind},
+        tabs::Tab,
     },
     picker::{Kind, Match, Picker, Target},
     render::popup::{self, Look},
@@ -151,10 +152,98 @@ fn find_agents(own: &str) -> Result<(Vec<Agent>, bool)> {
     bail!("no agent is running in herdr")
 }
 
-impl Root {
+/// The ones that no agent has yet.
+#[derive(Default)]
+pub struct Comments(Vec<Comment>);
+
+impl Comments {
+    fn on(&self, buffer: &Entity<Buffer>, rows: &Range<u32>, cx: &App) -> Option<usize> {
+        self.0.iter().position(|comment| {
+            let commented = comment.rows(cx);
+            comment.buffer == *buffer && commented.start < rows.end && rows.start < commented.end
+        })
+    }
+
+    pub fn shown(&self, cx: &App) -> Vec<ShownComment> {
+        let shown = self.0.iter().map(|comment| ShownComment {
+            file: comment.buffer.read(cx).remote_id(),
+            rows: comment.rows(cx),
+            text: format!("💬 {}", comment.text),
+        });
+        shown.collect()
+    }
+
+    pub fn saved(&self, cx: &App) -> Vec<SavedComment> {
+        let saved = self
+            .0
+            .iter()
+            .filter(|comment| comment.context.is_none())
+            .map(|comment| {
+                let rows = comment.rows(cx);
+                SavedComment {
+                    path: comment.path.clone(),
+                    first_row: rows.start,
+                    last_row: rows.end - 1,
+                    line: line_text(comment.buffer.read(cx), rows.start),
+                    removed: comment.removed.clone(),
+                    text: comment.text.clone(),
+                }
+            });
+        saved.collect()
+    }
+
+    pub fn restore(&mut self, saved: &SavedComment, buffer: Entity<Buffer>, cx: &App) {
+        let text = buffer.read(cx);
+        let last_row = text.max_point().row;
+        // The file may have changed since, so follow the line if it has moved.
+        let row = (0..=last_row)
+            .filter(|row| line_text(text, *row) == saved.line)
+            .min_by_key(|row| row.abs_diff(saved.first_row))
+            .unwrap_or(saved.first_row)
+            .min(last_row);
+        let end = (row + saved.last_row.saturating_sub(saved.first_row)).min(last_row);
+        let range = comment_range(text, row..end + 1);
+        self.0.push(Comment {
+            buffer,
+            path: saved.path.clone(),
+            range,
+            removed: saved.removed.clone(),
+            context: None,
+            text: saved.text.clone(),
+        });
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn on_diffs(&self) -> usize {
+        self.0
+            .iter()
+            .filter(|comment| comment.context.is_some())
+            .count()
+    }
+
+    fn text_for(&self, folder: &Path, cx: &App) -> String {
+        let comments = self
+            .0
+            .iter()
+            .map(|comment| comment.describe(folder, cx))
+            .collect::<Vec<_>>();
+        // Escape codes in a file must not reach the agent's terminal.
+        format!("Comments on the code:\n\n{}", comments.join("\n\n"))
+            .chars()
+            .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+            .collect()
+    }
+}
+
+impl Tab {
     /// The selected lines, unless they are from different files.
+    ///
+    /// Counted in the file, unlike `selected_rows`.
     pub fn selected_lines(&self, cx: &App) -> Option<(Entity<Buffer>, Range<u32>)> {
-        let editor = self.tab().editor.read(cx);
+        let editor = self.editor.read(cx);
         let page = editor.buffer().read(cx);
         let snapshot = page.snapshot(cx);
         let Range { start, mut end } = editor.selections.newest_anchor().range();
@@ -175,8 +264,8 @@ impl Root {
     }
 
     /// Counted on the page, which can have removed lines and parts of several files.
-    pub fn selected_rows(&self, cx: &App) -> Range<u32> {
-        let editor = self.tab().editor.read(cx);
+    pub fn selected_rows(&self, cx: &App) -> Range<MultiBufferRow> {
+        let editor = self.editor.read(cx);
         let snapshot = editor.buffer().read(cx).snapshot(cx);
         let selected = editor.selections.newest_anchor().range();
         let (first, last) = (
@@ -184,62 +273,55 @@ impl Root {
             selected.end.to_point(&snapshot),
         );
         let whole_lines = last.column == 0 && last.row > first.row;
-        first.row..last.row + u32::from(!whole_lines)
+        MultiBufferRow(first.row)..MultiBufferRow(last.row + u32::from(!whole_lines))
     }
 
     /// The selected lines if all of them are old ones.
     fn removed_lines(&self, cx: &App) -> Option<String> {
-        let editor = self.tab().editor.read(cx);
+        let editor = self.editor.read(cx);
         let snapshot = editor.buffer().read(cx).snapshot(cx);
-        let rows = self.selected_rows(cx);
-        let mut infos = snapshot
-            .row_infos(MultiBufferRow(rows.start))
-            .take(rows.len());
+        let Range { start, end } = self.selected_rows(cx);
+        let mut infos = snapshot.row_infos(start).take((end.0 - start.0) as usize);
         if !infos.all(|info| info.diff_status.is_some_and(|status| status.is_deleted())) {
             return None;
         }
-        let last = rows.end - 1;
+        let last = end.0 - 1;
         let end = Point::new(last, snapshot.line_len(MultiBufferRow(last)));
-        let text = snapshot.text_for_range(Point::new(rows.start, 0)..end);
+        let text = snapshot.text_for_range(Point::new(start.0, 0)..end);
         Some(text.collect())
     }
+}
 
-    fn comment_on(&self, buffer: &Entity<Buffer>, rows: &Range<u32>, cx: &App) -> Option<usize> {
-        self.comments.iter().position(|comment| {
-            let commented = comment.rows(cx);
-            comment.buffer == *buffer && commented.start < rows.end && rows.start < commented.end
-        })
-    }
-
+impl Root {
     pub fn start_comment(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.tab().overview.is_none() && self.tab().path.is_none() {
+        if self.tab().page().is_none() && self.tab().path().is_none() {
             self.notice = "no file to comment on".into();
             return;
         }
-        let Some((buffer, rows)) = self.selected_lines(cx) else {
+        let Some((buffer, rows)) = self.tab().selected_lines(cx) else {
             self.notice = "select lines of one file to comment on".into();
             return;
         };
-        let existing = self.comment_on(&buffer, &rows, cx);
-        let text = existing.map_or_else(String::new, |index| self.comments[index].text.clone());
+        let existing = self.comments.on(&buffer, &rows, cx);
+        let text = existing.map_or_else(String::new, |index| self.comments.0[index].text.clone());
         self.prompt = Some(Prompt::new(PromptKind::Comment, text));
     }
 
     pub fn finish_comment(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim().to_string();
-        let Some((buffer, rows)) = self.selected_lines(cx) else {
+        let Some((buffer, rows)) = self.tab().selected_lines(cx) else {
             return;
         };
-        match self.comment_on(&buffer, &rows, cx) {
+        match self.comments.on(&buffer, &rows, cx) {
             Some(index) if text.is_empty() => {
-                self.comments.remove(index);
+                self.comments.0.remove(index);
             }
-            Some(index) => self.comments[index].text = text,
+            Some(index) => self.comments.0[index].text = text,
             None if text.is_empty() => return,
             None => {
                 let path = path_of(&buffer, cx)
-                    .or_else(|| self.tab().path.clone())
+                    .or_else(|| self.tab().path().cloned().map(PathBuf::from))
                     .or_else(|| {
                         buffer
                             .read(cx)
@@ -251,12 +333,11 @@ impl Root {
                 };
                 let context = self
                     .tab()
-                    .overview
-                    .as_ref()
+                    .page()
                     .and_then(|overview| overview.diff_context());
-                self.comments.push(Comment {
+                self.comments.0.push(Comment {
                     range: comment_range(buffer.read(cx), rows),
-                    removed: self.removed_lines(cx),
+                    removed: self.tab().removed_lines(cx),
                     context,
                     buffer,
                     path,
@@ -270,69 +351,9 @@ impl Root {
         };
     }
 
-    pub fn shown_comments(&self, cx: &App) -> Vec<ShownComment> {
-        let shown = self.comments.iter().map(|comment| ShownComment {
-            file: comment.buffer.read(cx).remote_id(),
-            rows: comment.rows(cx),
-            text: format!("💬 {}", comment.text),
-        });
-        shown.collect()
-    }
-
-    pub fn saved_comments(&self, cx: &App) -> Vec<SavedComment> {
-        let saved = self
-            .comments
-            .iter()
-            .filter(|comment| comment.context.is_none())
-            .map(|comment| {
-                let rows = comment.rows(cx);
-                SavedComment {
-                    path: comment.path.clone(),
-                    first_row: rows.start,
-                    last_row: rows.end - 1,
-                    line: line_text(comment.buffer.read(cx), rows.start),
-                    removed: comment.removed.clone(),
-                    text: comment.text.clone(),
-                }
-            });
-        saved.collect()
-    }
-
-    pub fn restore_comment(&mut self, saved: &SavedComment, buffer: Entity<Buffer>, cx: &App) {
-        let text = buffer.read(cx);
-        let last_row = text.max_point().row;
-        // The file may have changed since, so follow the line if it has moved.
-        let row = (0..=last_row)
-            .filter(|row| line_text(text, *row) == saved.line)
-            .min_by_key(|row| row.abs_diff(saved.first_row))
-            .unwrap_or(saved.first_row)
-            .min(last_row);
-        let end = (row + saved.last_row.saturating_sub(saved.first_row)).min(last_row);
-        let range = comment_range(text, row..end + 1);
-        self.comments.push(Comment {
-            buffer,
-            path: saved.path.clone(),
-            range,
-            removed: saved.removed.clone(),
-            context: None,
-            text: saved.text.clone(),
-        });
-    }
-
-    pub fn unsent_comments(&self) -> usize {
-        self.comments.len()
-    }
-
-    pub fn unsent_diff_comments(&self) -> usize {
-        self.comments
-            .iter()
-            .filter(|comment| comment.context.is_some())
-            .count()
-    }
-
     pub fn send_comments(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.comments.is_empty() {
+        if self.comments.0.is_empty() {
             self.notice = format!(
                 "no comments to send ({} writes one)",
                 Keys::name("space m", cx)
@@ -340,11 +361,11 @@ impl Root {
             return;
         }
         let Ok(own) = std::env::var("HC_TERMINAL_ID") else {
-            let text = self.comments_text(Path::new(""), cx);
+            let text = self.comments.text_for(Path::new(""), cx);
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             let count = counted(self.comments.len());
             self.notice = format!("not in herdr, so {count} copied instead");
-            self.comments.clear();
+            self.comments.0.clear();
             return;
         };
         let agents = cx.background_spawn(async move { find_agents(&own) });
@@ -374,23 +395,10 @@ impl Root {
         self.picker = Some(Picker::new(Kind::Agents, choices.collect()));
     }
 
-    fn comments_text(&self, folder: &Path, cx: &App) -> String {
-        let comments = self
-            .comments
-            .iter()
-            .map(|comment| comment.describe(folder, cx))
-            .collect::<Vec<_>>();
-        // Escape codes in a file must not reach the agent's terminal.
-        format!("Comments on the code:\n\n{}", comments.join("\n\n"))
-            .chars()
-            .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
-            .collect()
-    }
-
     pub fn send_comments_to(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        let text = self.comments_text(&agent.folder, cx);
+        let text = self.comments.text_for(&agent.folder, cx);
         // Out of the way, so that they cannot be sent twice.
-        let comments = std::mem::take(&mut self.comments);
+        let comments = std::mem::take(&mut self.comments.0);
         if comments.is_empty() {
             return;
         }
@@ -417,7 +425,7 @@ impl Root {
                 this.notice = match sent {
                     Ok(_) => format!("sent {count} to {}", agent.name),
                     Err(error) => {
-                        this.comments.splice(0..0, comments);
+                        this.comments.0.splice(0..0, comments);
                         format!("comments not sent: {error:#}")
                     }
                 };

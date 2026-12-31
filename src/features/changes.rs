@@ -4,7 +4,7 @@ use buffer_diff::DiffHunkStatus;
 use editor::{
     Anchor, Direction, SelectionEffects, actions::ExpandAllDiffHunks, scroll::Autoscroll,
 };
-use gpui::{Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 use language::{Buffer, Point, ToPoint as _};
 use multi_buffer::{MultiBuffer, MultiBufferRow};
 
@@ -25,6 +25,16 @@ impl Changes {
     pub fn forget_opened(&mut self) {
         self.opened = None;
     }
+
+    pub fn close(&mut self, cx: &mut App) {
+        if let Some((buffer, range)) = self.opened.take() {
+            buffer.update(cx, |buffer, cx| {
+                if buffer.single_hunk_is_expanded(range.clone(), cx) {
+                    buffer.toggle_single_diff_hunk(range, cx);
+                }
+            });
+        }
+    }
 }
 
 impl Root {
@@ -36,14 +46,17 @@ impl Root {
     /// Diffs load after their file does, so this runs again whenever the editor changes.
     pub fn show_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.tab();
-        if self.changes.review.as_ref() != Some(&tab.buffer) {
+        let Some(buffer) = tab
+            .buffer()
+            .filter(|buffer| self.changes.review.as_ref() == Some(buffer))
+        else {
             return;
-        }
+        };
         let snapshot = tab.editor.read(cx).buffer().read(cx).snapshot(cx);
         let Some(hunk) = snapshot.diff_hunks().next() else {
             return;
         };
-        let start = hunk.buffer_range.start.to_point(tab.buffer.read(cx));
+        let start = hunk.buffer_range.start.to_point(buffer.read(cx));
         let editor = tab.editor.clone();
         self.changes.review = None;
         editor.update(cx, |editor, cx| {
@@ -53,7 +66,7 @@ impl Root {
     }
 
     pub fn go_to_change(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_change(cx);
+        self.changes.close(cx);
         let editor = self.tab().editor.clone();
         self.changes.opened = editor.update(cx, |editor, cx| {
             let snapshot = editor.snapshot(window, cx);
@@ -95,15 +108,5 @@ impl Root {
             })?;
             Some((buffer, range))
         });
-    }
-
-    pub fn close_change(&mut self, cx: &mut Context<Self>) {
-        if let Some((buffer, range)) = self.changes.opened.take() {
-            buffer.update(cx, |buffer, cx| {
-                if buffer.single_hunk_is_expanded(range.clone(), cx) {
-                    buffer.toggle_single_diff_hunk(range, cx);
-                }
-            });
-        }
     }
 }

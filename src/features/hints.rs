@@ -5,7 +5,7 @@ use theme::ActiveTheme as _;
 use unicode_width::UnicodeWidthStr as _;
 
 use crate::{
-    app::Root,
+    app::{Root, shortcuts::SHORTCUTS},
     render::popup::{self, Line, Look, Popup, Text},
     zed::mode::Mode,
 };
@@ -170,20 +170,10 @@ fn key_name(key: &KeybindingKeystroke) -> String {
 }
 
 fn describe(action: &str) -> String {
+    if let Some(shortcut) = SHORTCUTS.iter().find(|it| it.is_for(action)) {
+        return shortcut.hint.into();
+    }
     match action {
-        "file_finder::Toggle" => "find a file".into(),
-        "pane::DeploySearch" => "search the project".into(),
-        "paned::PickBuffer" => "switch file".into(),
-        "paned::PickChange" => "changed files".into(),
-        "paned::ShowOverview" => "all changes on one page".into(),
-        "paned::PickProblem" => "errors and warnings".into(),
-        "paned::PickSymbol" => "symbols in the file".into(),
-        "paned::PickProjectSymbol" => "symbols in the project".into(),
-        "paned::ShowProblem" => "the full error".into(),
-        "paned::Comment" => "comment for the agent".into(),
-        "paned::SendComments" => "send the comments".into(),
-        "paned::Follow" => "follow changes on disk".into(),
-        "editor::ToggleAllDiffHunks" => "show or hide changes".into(),
         "editor::GoToHunk" => "next change".into(),
         "editor::GoToPreviousHunk" => "previous change".into(),
         "editor::GoToDiagnostic" => "next error".into(),
@@ -230,5 +220,7 @@ mod tests {
     fn unknown_actions_are_described_by_their_name() {
         assert_eq!(describe("editor::GoToDefinition"), "go to definition");
         assert_eq!(describe("vim::HelixMatch"), "match");
+        assert_eq!(describe("paned::PickBuffer"), "switch file");
+        assert_eq!(describe("pane::DeploySearch"), "search the project");
     }
 }

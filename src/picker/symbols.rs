@@ -41,8 +41,12 @@ impl Root {
         cx.notify();
         let row = self.tab().cursor(cx).row;
         let tab = self.tab();
-        let buffer = tab.buffer.read(cx).snapshot();
-        let path = tab.path.clone().unwrap_or_default();
+        let Some(file) = tab.file() else {
+            self.notice = "no symbols in this file".into();
+            return;
+        };
+        let buffer = file.buffer.read(cx).snapshot();
+        let path = file.path.clone().map(PathBuf::from).unwrap_or_default();
         let mut texts = BTreeMap::new();
         let symbols = buffer
             .outline(Some(cx.theme().syntax()))
@@ -65,7 +69,7 @@ impl Root {
                 };
                 texts.insert(point, symbol);
                 let target = Target::Buffer {
-                    buffer: tab.buffer.clone(),
+                    buffer: file.buffer.clone(),
                     path: path.clone(),
                     point: Some(point),
                 };

@@ -4,12 +4,11 @@ use crossterm::{
     event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     terminal,
 };
-use editor::{Editor, display_map::DisplayRow};
+use editor::display_map::DisplayRow;
 use gpui::{
-    Context, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    Window, point, px,
+    Context, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Window, point,
+    px,
 };
-use unicode_width::UnicodeWidthChar as _;
 
 use super::{CELL_HEIGHT, CELL_WIDTH, Root};
 use crate::render::{self, Cell};
@@ -91,9 +90,9 @@ impl Root {
                     let labels = self.tabs.labels(&self.search_root, cx);
                     let clicked =
                         render::label_at(&labels, self.tabs.active_label(), columns, at.x);
-                    let clicked = clicked.and_then(|label| self.tabs.shown().nth(label));
-                    if let Some((index, _)) = clicked {
-                        self.tabs.activate(index);
+                    let clicked = clicked.and_then(|label| self.tabs.at_label(label));
+                    if let Some(tab) = clicked {
+                        self.tabs.activate(tab);
                         self.focus_active(window, cx);
                     }
                 } else if event.row < bar_rows + rows && !self.on_heading(event.row, cx) {
@@ -143,9 +142,25 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let bar_rows = self.bar_rows();
-        let position = self.tab().editor.clone().update(cx, |editor, cx| {
-            pixels(editor, event.column, event.row, bar_rows, cx)
+        let row = f32::from(event.row) - f32::from(self.bar_rows());
+        let editor = self.tab().editor.clone();
+        let columns = render::cells::editor_columns(window);
+        let presses = matches!(event.kind, MouseEventKind::Down(_));
+        let (character, scrolls) = editor.update(cx, |editor, cx| {
+            let snapshot = editor.display_snapshot(cx);
+            let mut scroll = editor.scroll_position(cx);
+            let display_row = DisplayRow((scroll.y as f32 + row).max(0.) as u32);
+            let first = render::cells::first_cell(editor, &snapshot, window, cx);
+            let at = usize::from(event.column).saturating_sub(render::gutter(&snapshot));
+            let character = render::cells::character_at(&snapshot, display_row, first + at);
+            // The editor ignores a press that it thinks is outside of its window.
+            let seen = render::cells::first_character(editor, cx);
+            let scrolls = presses && !(seen..seen + columns).contains(&character);
+            if scrolls {
+                scroll.x = render::cells::character_at(&snapshot, display_row, first) as f64;
+                editor.set_scroll_position(scroll, window, cx);
+            }
+            (character, scrolls)
         });
         let modifiers = Modifiers {
             alt: event.modifiers.contains(KeyModifiers::ALT),
@@ -153,28 +168,36 @@ impl Root {
             ..Default::default()
         };
         let button = gpui::MouseButton::Left;
-        let input = match event.kind {
-            MouseEventKind::Down(_) => PlatformInput::MouseDown(MouseDownEvent {
-                button,
-                position,
-                modifiers,
-                click_count,
-                first_mouse: false,
-            }),
-            MouseEventKind::Up(_) => PlatformInput::MouseUp(MouseUpEvent {
-                button,
-                position,
-                modifiers,
-                click_count,
-            }),
-            _ => PlatformInput::MouseMove(MouseMoveEvent {
-                position,
-                pressed_button: Some(button),
-                modifiers,
-            }),
-        };
         // As for keys: dispatching re-enters `Root`.
         window.defer(cx, move |window, cx| {
+            if scrolls {
+                window.draw(cx).clear(cx);
+            }
+            let first = editor.update(cx, |editor, cx| render::cells::first_character(editor, cx));
+            let position = point(
+                px((character as f32 - first as f32) * CELL_WIDTH + 1.),
+                px((row + 0.5) * CELL_HEIGHT),
+            );
+            let input = match event.kind {
+                MouseEventKind::Down(_) => PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                }),
+                MouseEventKind::Up(_) => PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                }),
+                _ => PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: Some(button),
+                    modifiers,
+                }),
+            };
             window.dispatch_event(input, cx);
         });
     }
@@ -182,37 +205,4 @@ impl Root {
 
 pub fn window_rows(window: &Window) -> u16 {
     (window.viewport_size().height / px(CELL_HEIGHT)).round() as u16
-}
-
-/// The editor gives every character the same width, unlike the terminal.
-fn pixels(
-    editor: &mut Editor,
-    column: u16,
-    row: u16,
-    bar_rows: u16,
-    cx: &mut Context<Editor>,
-) -> Point<Pixels> {
-    let snapshot = editor.display_snapshot(cx);
-    let scroll = editor.scroll_position(cx);
-    let row = f32::from(row) - f32::from(bar_rows);
-    let display_row = (scroll.y as f32 + row).max(0.) as u32;
-    let first_column = scroll.x.max(0.) as usize;
-    let cell = usize::from(column).saturating_sub(render::gutter(&snapshot)) + first_column;
-    let mut end = 0;
-    let mut character = 0;
-    if display_row <= snapshot.max_point().row().0 {
-        character = snapshot
-            .text_chunks(DisplayRow(display_row))
-            .flat_map(str::chars)
-            .take_while(|character| *character != '\n')
-            .take_while(|character| {
-                end += character.width().unwrap_or(1);
-                end <= cell
-            })
-            .count();
-    }
-    point(
-        px((character as f32 - first_column as f32) * CELL_WIDTH + 1.),
-        px((row + 0.5) * CELL_HEIGHT),
-    )
 }
