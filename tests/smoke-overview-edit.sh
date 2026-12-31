@@ -27,7 +27,7 @@ expect 'src/auth.rs [+] | 5:' 'and marks the file as unsaved'; expect '| 1 unsav
 [[ $(written src/auth.rs) != *here* ]] || fail 'not on disk yet'; echo 'ok: not on disk yet'
 expect 'auth 5' 'the old line stays'
 keys ':' q Enter; expect 'unsaved changes in src/auth.rs' 'quitting warns'
-until [[ $(cat "$work"/state/paned/*.json) == *'here changed five'* ]]; do sleep 0.1; done; echo 'ok: a crash would not lose it'
+eventually "grep -q 'here changed five' '$work'/state/paned/*.json" 'a crash would not lose it'
 keys Escape g e k; expect 'src/' 'moves to the last file'
 expect 'zlate.rs | 1:' 'which is another one'; keys I; type_ 'two '; keys Escape; expect 'two late' 'edits that too'
 keys ':' w Enter; expect 'saved' 'one :w'

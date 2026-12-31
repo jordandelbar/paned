@@ -1,5 +1,7 @@
 # Leaves the real clipboard, herdr and terminal color hint alone.
 unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID COLORFGBG
+# Colors are part of what is checked.
+unset NO_COLOR
 # tmux runs commands in this shell, and fish expands $PATH in its own way.
 export SHELL=/bin/sh
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -26,6 +28,11 @@ expect() {
     sleep 0.1
   done
   fail "$2 (no '$1')"
+}
+# eventually <command that has to succeed within 10 seconds> <what it shows>
+eventually() {
+  for _ in $(seq 100); do eval "$1" && { echo "ok: $2"; return; }; sleep 0.1; done
+  fail "$2"
 }
 without() { sleep 0.4; [[ $(screen) != *"$1"* ]] || fail "$2"; echo "ok: $2"; }
 # Cells count from 0 here: mouse <button> <column> <row> <M for down, m for up>
