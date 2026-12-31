@@ -5,7 +5,7 @@ use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::Root;
-use crate::features::{files::expand_tilde, search::Case};
+use crate::features::{files::expand_tilde, search::Pattern};
 use editor::Direction;
 
 #[derive(Clone, Copy)]
@@ -88,7 +88,7 @@ impl Root {
                     PromptKind::Search(to) => {
                         // The preview moved the cursor, so go back to search from where it was.
                         self.restore_origin(window, cx);
-                        if text.is_empty() || self.set_search(&text, to, Case::Smart) {
+                        if text.is_empty() || self.set_search(Pattern::smart(text), to) {
                             self.remember_position(cx);
                             self.find_next(window, cx);
                         }

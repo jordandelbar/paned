@@ -4,9 +4,9 @@ use anyhow::{Result, bail};
 use gpui::Context;
 use language::Point;
 use multi_buffer::MultiBufferRow;
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 
-use super::search::{bad_pattern, has_capital};
+use super::search::{Case, Pattern, bad_pattern};
 use crate::app::Root;
 
 #[derive(Debug, PartialEq)]
@@ -28,7 +28,8 @@ pub struct Substitute {
     pattern: String,
     replacement: Vec<Piece>,
     every_match: bool,
-    case_sensitive: Option<bool>,
+    /// Asked for with a flag. Otherwise it is up to the pattern.
+    case: Option<Case>,
 }
 
 pub fn parse(command: &str) -> Option<Result<Substitute>> {
@@ -84,13 +85,13 @@ fn parse_parts(lines: Lines, text: &str, delimiter: char) -> Result<Substitute> 
         pattern,
         replacement: pieces(&replacement),
         every_match: false,
-        case_sensitive: None,
+        case: None,
     };
     for flag in parts.next().unwrap_or_default().trim().chars() {
         match flag {
             'g' => substitute.every_match = true,
-            'i' => substitute.case_sensitive = Some(false),
-            'I' => substitute.case_sensitive = Some(true),
+            'i' => substitute.case = Some(Case::Insensitive),
+            'I' => substitute.case = Some(Case::Sensitive),
             _ => bail!("unknown flag {flag}, use g, i or I"),
         }
     }
@@ -157,21 +158,15 @@ impl Root {
         if self.tab().is_read_only() {
             bail!("buffer is read-only");
         }
-        let mut pattern = substitute.pattern.clone();
-        if pattern.is_empty()
-            && let Some(text) = self.search.text()
-        {
-            pattern = text.to_string();
-        }
-        if pattern.is_empty() {
+        let earlier = self.search.pattern().cloned();
+        let earlier = earlier.filter(|_| substitute.pattern.is_empty());
+        let mut pattern = earlier.unwrap_or_else(|| Pattern::smart(&*substitute.pattern));
+        if pattern.text.is_empty() {
             bail!("nothing to replace: no pattern and no earlier search");
         }
-        let case_sensitive = substitute
-            .case_sensitive
-            .unwrap_or_else(|| has_capital(&pattern));
-        let regex = RegexBuilder::new(&pattern)
-            .case_insensitive(!case_sensitive)
-            .build()
+        pattern.case = substitute.case.unwrap_or(pattern.case);
+        let regex = pattern
+            .regex()
             .map_err(|error| anyhow::anyhow!(bad_pattern(&error)))?;
         let page = self.tab().editor.read(cx).buffer().clone();
         let snapshot = page.read(cx).snapshot(cx);
@@ -213,7 +208,7 @@ impl Root {
             edits.extend(found.map(|(at, text)| (start + at.start..start + at.end, text)));
         }
         if edits.is_empty() {
-            bail!("not found: {pattern}");
+            bail!("not found: {}", pattern.text);
         }
         let count = edits.len();
         page.update(cx, |page, cx| {

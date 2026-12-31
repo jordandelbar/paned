@@ -22,7 +22,7 @@ use super::{
     files::FileIdentity,
     navigation::path_of,
     overview::{Listed, Page},
-    search::{Case, Query, bad_pattern, build},
+    search::{Pattern, Query, bad_pattern},
 };
 
 /// Every file with a match is loaded, which for 10,000 of them can take gigabytes.
@@ -112,7 +112,7 @@ impl Root {
             self.leave_results(window, cx);
             return;
         }
-        let query = build(&text, Case::Smart);
+        let query = Pattern::smart(&*text).query();
         let Some(search) = self.search.project.as_mut() else {
             return;
         };
@@ -241,7 +241,7 @@ impl Root {
         if let Some(search) = self.search.project.as_mut() {
             search.page = Some(page);
         }
-        self.set_search(text, Direction::Next, Case::Smart);
+        self.set_search(Pattern::smart(text), Direction::Next);
         self.first_match(window, cx);
         if confirmed {
             self.keep_results(text, window, cx);
@@ -254,7 +254,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let invalid = build(text, Case::Smart).err();
+        let invalid = Pattern::smart(text).query().err();
         if text.is_empty() || invalid.is_some() {
             self.cancel_project_search(window, cx);
             if let Some(error) = invalid {
