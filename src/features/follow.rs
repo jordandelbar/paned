@@ -211,9 +211,7 @@ impl Root {
     }
 
     fn follow_into(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let open = self
-            .project
-            .update(cx, |project, cx| project.open_local_buffer(&path, cx));
+        let open = self.open_buffer(path.clone(), cx);
         self.after(open, cx, |this, opened, window, cx| {
             // Images and other files that are not text cannot be shown. A key may have been pressed
             // while the file was loading.

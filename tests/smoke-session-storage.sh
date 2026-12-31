@@ -32,4 +32,25 @@ keys l h; expect 'note.txt | 1:1' 'once, not after every key'
 chmod 700 "$work/state/paned"
 command_ q; expect QUIT 'quits'
 [[ $(saved) == *'not lost'* ]] || fail 'and saves it then'; echo 'ok: and saves it then'
+
+# Until 0557a3c1 both projects had this one file.
+shared="$work/state/paned/$(tr / % <<<"$work/a/b").json"
+old() { # old <project> <text>
+  echo "{\"path\":\"$1/note.txt\",\"row\":0,\"column\":0,\"unsaved\":{\"text\":\"$2\\n\",\"written\":null}}"
+}
+for order in 'a/b a%b' 'a%b a/b'; do
+  stop; rm -rf "$work/state"; mkdir -p "$work/state/paned"
+  echo "{\"files\":[$(old "$work/a%b" 'percent draft'),$(old "$work/a/b" 'slash draft')],\"active\":null,\"comments\":[]}" >"$shared"
+  for project in $order; do
+    start "$work/$project" note.txt; expect 'draft' "an old session comes back in $project"
+    [[ $project == 'a/b' ]] && own=slash || own=percent
+    expect "1 $own draft" 'with its own edit'; sleep 1
+  done
+done
+stop; rm -rf "$work/state"; mkdir -p "$work/state/paned"
+echo "{\"files\":[$(old "$work/a%b" 'percent draft')]}" >"$shared"
+echo '{}' >"$work/state/paned/=$(sed 's/%/%25/g; s|/|%2F|g' <<<"$work/a%b").json"
+start "$work/a%b" ''; expect 'percent draft' 'also next to a newer session'
+command_ 'q!'; expect QUIT 'quits'
+start "$work/a/b" ''; expect 'Find a file' 'and it is gone from the old one'; without 'percent' 'for good'
 echo 'all good'

@@ -24,6 +24,7 @@ use super::{
     navigation::path_of,
     overview::{Listed, Overview, Page},
     search::{Pattern, Query, bad_pattern},
+    trust,
 };
 
 /// Every file with a match is loaded, which for 10,000 of them can take gigabytes.
@@ -178,15 +179,22 @@ impl Root {
                             continue;
                         }
                         let path = cx.update(|cx| path_of(&buffer, cx));
-                        let file = path.map(|path| FileIdentity::of(&path));
+                        let file = path.as_deref().map(FileIdentity::of);
                         if let Some(file) = &file
                             && !seen.insert(file.clone())
                         {
                             continue;
                         }
-                        let open = file.and_then(|file| open_tabs.get(&file));
-                        match open.filter(|open| **open != buffer) {
-                            Some(open) => found.search(&local_query, open, cx).await,
+                        let mut open = file.as_ref().and_then(|file| open_tabs.get(file)).cloned();
+                        if open.is_none()
+                            && let Some((path, file)) = path.zip(file)
+                            && !file.is_at(&path)
+                        {
+                            let real = cx.update(|cx| trust::open_local_buffer(&project, path, cx));
+                            open = real.await.ok();
+                        }
+                        match open.filter(|open| *open != buffer) {
+                            Some(open) => found.search(&local_query, &open, cx).await,
                             None => buffer.read_with(cx, |text, _| {
                                 let point = |at: &language::Anchor| at.to_point(text);
                                 let ranges = ranges.iter();

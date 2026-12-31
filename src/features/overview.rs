@@ -61,7 +61,7 @@ impl Root {
         }
         let files = paths.into_iter().map(|path| {
             let project = self.project.clone();
-            let open = project.update(cx, |project, cx| project.open_local_buffer(&path, cx));
+            let open = self.open_buffer(path, cx);
             cx.spawn(async move |_, cx| {
                 let buffer = open.await?;
                 let diff = project.update(cx, |project, cx| {
@@ -104,6 +104,11 @@ impl Root {
             }
         });
         let files = files.collect::<Vec<_>>();
+        // A new symlink has none, as it opens the file that it leads to.
+        if files.iter().all(|file| file.ranges.is_empty()) {
+            self.notice = "no changed lines since the last commit".into();
+            return;
+        }
         self.remember_position(cx);
         self.fill_page(
             self.page_of(&Page::Changes),

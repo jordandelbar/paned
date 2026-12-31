@@ -24,12 +24,13 @@ const DELAY: Duration = Duration::from_millis(500);
 #[serde(default)]
 pub struct Saved {
     files: Vec<File>,
-    active: Option<FilePath>,
+    active: Option<PathBuf>,
     pub comments: Vec<SavedComment>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct File {
+    #[serde(flatten)]
     path: FilePath,
     row: u32,
     column: u32,
@@ -68,20 +69,84 @@ pub struct SavedComment {
     pub text: String,
 }
 
+impl File {
+    fn remember_in(self, files: &mut Vec<Self>) {
+        match files
+            .iter_mut()
+            .find(|saved| saved.path.is_same_file(&self.path))
+        {
+            Some(saved) if saved.unsaved.is_some() && self.unsaved.is_none() => {}
+            Some(saved) => *saved = self,
+            None => files.push(self),
+        }
+    }
+}
+
 /// Every folder has a file of its own. A `%` stands for a slash, unless the name starts with `=`.
 fn file_for(folder: &Path) -> Option<PathBuf> {
     let folder = folder.to_str()?;
     let name = if folder.contains('%') {
         format!("={}", folder.replace('%', "%25").replace('/', "%2F"))
     } else {
-        folder.replace('/', "%")
+        old_name(folder)
     };
     state::path(&(name + ".json"))
 }
 
+/// Folders with a `%` shared this with the one that has a slash there, until they got their own.
+fn old_name(folder: &str) -> String {
+    folder.replace('/', "%")
+}
+
 impl Saved {
     pub fn load(folder: &Path) -> Result<Self> {
-        file_for(folder).map_or_else(|| Ok(Self::default()), |path| state::load(&path))
+        let Some(path) = file_for(folder) else {
+            return Ok(Self::default());
+        };
+        let mut session: Self = state::load(&path)?;
+        if let Some(name) = folder.to_str().filter(|name| name.contains('%'))
+            && let Some(old_path) = state::path(&(old_name(name) + ".json"))
+            && let Ok(mut old) = state::load::<Self>(&old_path)
+            && session.take_from(&mut old, folder, !path.exists())
+        {
+            // In this order, a failure leaves the edits in both files, not in neither.
+            state::store(&path, &session)
+                .and_then(|()| state::store(&old_path, &old))
+                .context("moving the session to its own file")?;
+        }
+        Ok(session)
+    }
+
+    /// Moves what is from this folder out of a session that several folders shared. Files outside
+    /// of all of them go to the first one that asks. Returns whether there was anything.
+    fn take_from(&mut self, old: &mut Self, folder: &Path, first: bool) -> bool {
+        let name = folder.to_str().map(old_name);
+        let is_ours = |path: &Path| {
+            let same_name = |folder: &Path| folder.to_str().map(old_name) == name;
+            path.starts_with(folder) || first && !path.ancestors().any(same_name)
+        };
+        // What was typed since stays, and so does the older version.
+        let has_newer = |file: &File| {
+            let mut known = self.files.iter();
+            known.any(|known| known.unsaved.is_some() && known.path.is_same_file(&file.path))
+        };
+        let files = old
+            .files
+            .extract_if(.., |file| is_ours(&file.path) && !has_newer(file));
+        let files = files.collect::<Vec<_>>();
+        let comments = old
+            .comments
+            .extract_if(.., |comment| is_ours(&comment.path));
+        let comments = comments.collect::<Vec<_>>();
+        let found = !files.is_empty() || !comments.is_empty();
+        for file in files {
+            file.remember_in(&mut self.files);
+        }
+        self.comments.extend(comments);
+        if self.active.is_none() {
+            self.active = old.active.take_if(|path| is_ours(path));
+        }
+        found
     }
 
     fn store(&self, folder: &Path) -> Result<()> {
@@ -167,18 +232,14 @@ impl Session {
                 column: point.column,
                 unsaved,
             };
-            match files
-                .iter_mut()
-                .find(|saved| saved.path.is_same_file(&file.path))
-            {
-                Some(saved) => *saved = file,
-                None => files.push(file),
-            }
+            file.remember_in(&mut files);
         }
         let active = tabs.current().path().cloned();
         let active = active.filter(|path| files.iter().any(|file| file.path.is_same_file(path)));
         Saved {
-            active: active.or_else(|| self.saved.active.clone()),
+            active: active
+                .map(PathBuf::from)
+                .or_else(|| self.saved.active.clone()),
             files,
             comments,
         }
@@ -279,11 +340,10 @@ impl Root {
     pub fn restore_session(&mut self, cx: &mut Context<Self>) {
         let session = self.session.saved.clone();
         self.session.phase = Phase::Restoring;
-        let open = |path: &Path, may_be_gone: bool, cx: &mut Context<Self>| {
-            let path = path.to_path_buf();
+        let open = |path: Option<&Path>, may_be_gone: bool, cx: &mut Context<Self>| {
             // Opening a missing file would create it on the next save.
-            let buffer = (path.is_file() || may_be_gone)
-                .then(|| trust::open_local_buffer(&self.project, path, cx));
+            let path = path.filter(|path| path.is_file() || may_be_gone);
+            let buffer = path.map(|path| trust::open_local_buffer(&self.project, path.into(), cx));
             async move { buffer?.await.ok() }
         };
         let mut files = Vec::new();
@@ -292,11 +352,12 @@ impl Root {
             .iter()
             .filter(|_| self.session.scope == Scope::Project)
         {
-            files.push(open(&file.path, file.unsaved.is_some(), cx));
+            let path = (!file.path.leads_elsewhere()).then_some(&*file.path);
+            files.push(open(path, file.unsaved.is_some(), cx));
         }
         let mut commented = Vec::new();
         for comment in &session.comments {
-            commented.push(open(&comment.path, comment.removed.is_some(), cx));
+            commented.push(open(Some(&comment.path), comment.removed.is_some(), cx));
         }
         let buffers = async move {
             let files = futures::future::join_all(files).await;
@@ -359,11 +420,23 @@ impl Root {
                 tab.go_to(point, window, cx);
             }
         }
-        let shown = started_on.or(saved.active.clone());
+        let shown = started_on.or(saved.active.clone().map(FilePath::from));
         if let Some(tab) = shown.and_then(|path| self.tabs.with_file(path.identity())) {
             self.tabs.activate(tab.id());
         }
         self.focus_active(window, cx);
+        let mut files = saved.files.iter();
+        if self.session.scope == Scope::Project
+            && let Some(file) =
+                files.find(|file| file.unsaved.is_some() && file.path.leads_elsewhere())
+        {
+            let path = &file.path;
+            let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
+            self.notice = format!(
+                "{} leads to another file now, its unsaved edits are kept",
+                shown.display()
+            );
+        }
     }
 }
 
@@ -379,5 +452,63 @@ mod tests {
             assert!(!files[..index].contains(file), "{}", folders[index]);
         }
         assert!(files[0].ends_with("paned/%a%b.json"));
+    }
+
+    fn file(path: &str, unsaved: Option<&str>) -> File {
+        File {
+            path: PathBuf::from(path).into(),
+            row: 0,
+            column: 0,
+            unsaved: unsaved.map(|text| Unsaved {
+                text: text.into(),
+                written: None,
+            }),
+        }
+    }
+
+    fn texts(session: &Saved) -> Vec<(&str, Option<&str>)> {
+        let files = session.files.iter();
+        let texts = files.map(|file| {
+            let text = file.unsaved.as_ref().map(|unsaved| unsaved.text.as_str());
+            (file.path.to_str().unwrap(), text)
+        });
+        texts.collect()
+    }
+
+    #[test]
+    fn unsaved_edits_are_not_replaced_by_none() {
+        let mut session = Saved::default();
+        for text in [None, Some("old"), Some("new"), None] {
+            file("/none/a", text).remember_in(&mut session.files);
+        }
+        assert_eq!(texts(&session), [("/none/a", Some("new"))]);
+    }
+
+    #[test]
+    fn takes_only_its_own_from_a_shared_session() {
+        let shared = || Saved {
+            files: vec![
+                file("/none/a%b/x", Some("ours")),
+                file("/none/a/b/x", Some("theirs")),
+                file("/none/x", Some("outside")),
+            ],
+            ..Default::default()
+        };
+        let folder = Path::new("/none/a%b");
+        let (mut new, mut old) = (Saved::default(), shared());
+        assert!(new.take_from(&mut old, folder, true));
+        let ours = ("/none/a%b/x", Some("ours"));
+        assert_eq!(texts(&new), [ours, ("/none/x", Some("outside"))]);
+        assert_eq!(texts(&old), [("/none/a/b/x", Some("theirs"))]);
+        assert!(!new.take_from(&mut old, folder, false));
+
+        let mut new = Saved {
+            files: vec![file("/none/a%b/x", Some("newer"))],
+            ..Default::default()
+        };
+        let mut old = shared();
+        assert!(!new.take_from(&mut old, folder, false));
+        assert_eq!(texts(&new), [("/none/a%b/x", Some("newer"))]);
+        assert_eq!(texts(&old), texts(&shared()));
     }
 }

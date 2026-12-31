@@ -15,14 +15,18 @@ impl FileIdentity {
         Self(resolve(path).unwrap_or_else(|_| path.into()))
     }
 
+    pub fn is_at(&self, path: &Path) -> bool {
+        self.0 == path
+    }
+
     pub fn is_inside(&self, folder: &Path) -> bool {
         self.0.starts_with(folder)
     }
 }
 
-/// The path that a file was opened with, which is the one to show, and which file that is.
+/// The path that a file was opened with, which is the one to show, and which file that was.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(from = "PathBuf", into = "PathBuf")]
+#[serde(from = "StoredPath", into = "StoredPath")]
 pub struct FilePath {
     path: PathBuf,
     identity: FileIdentity,
@@ -35,6 +39,38 @@ impl FilePath {
 
     pub fn is_same_file(&self, other: &Self) -> bool {
         self.identity == other.identity
+    }
+
+    pub fn leads_elsewhere(&self) -> bool {
+        FileIdentity::of(&self.path) != self.identity
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredPath {
+    path: PathBuf,
+    real: Option<PathBuf>,
+}
+
+impl From<StoredPath> for FilePath {
+    fn from(StoredPath { path, real }: StoredPath) -> Self {
+        let file = Self::from(path);
+        match real.map(FileIdentity) {
+            Some(identity) if identity != file.identity => Self {
+                path: identity.0.clone(),
+                identity,
+            },
+            _ => file,
+        }
+    }
+}
+
+impl From<FilePath> for StoredPath {
+    fn from(file: FilePath) -> Self {
+        Self {
+            path: file.path,
+            real: Some(file.identity.0),
+        }
     }
 }
 
@@ -124,6 +160,22 @@ mod tests {
         let link = FilePath::from(dir.join("link.rs"));
         assert!(link.is_same_file(&FilePath::from(dir.join("nested/real.rs"))));
         assert!(link.ends_with("link.rs"));
+
+        let stored = serde_json::to_string(&link).unwrap();
+        let load = |text: &str| serde_json::from_str::<FilePath>(text).unwrap();
+        assert_eq!(load(&stored), link);
+        std::fs::write(dir.join("other.rs"), "").unwrap();
+        std::fs::remove_file(dir.join("link.rs")).unwrap();
+        std::os::unix::fs::symlink("other.rs", dir.join("link.rs")).unwrap();
+        let moved = load(&stored);
+        assert!(moved.is_same_file(&link) && !moved.leads_elsewhere());
+        assert!(moved.ends_with("nested/real.rs"));
+        std::fs::remove_file(dir.join("nested/real.rs")).unwrap();
+        std::os::unix::fs::symlink("../other.rs", dir.join("nested/real.rs")).unwrap();
+        let replaced = load(&stored);
+        assert!(replaced.is_same_file(&link) && replaced.leads_elsewhere());
+        let old = serde_json::json!({ "path": dir.join("other.rs") }).to_string();
+        assert!(!load(&old).leads_elsewhere());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
