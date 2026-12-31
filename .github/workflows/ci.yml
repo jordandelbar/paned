@@ -1,0 +1,103 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect changes outside documentation
+        id: changes
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v4
+        with:
+          base: ${{ github.ref_name }}
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '!**/*.md'
+              - '!LICENSE'
+
+  lint:
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+      - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.code != 'false'
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run local checks
+        env:
+          LEFTHOOK_EXCLUDE: ${{ needs.changes.outputs.code == 'false' && 'fmt,clippy' || '' }}
+        run: nix develop --no-update-lock-file -c lefthook run pre-push --force
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Build
+        id: build
+        run: cargo build --locked
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Smoke tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          LANG: C.UTF-8
+        shell: nix develop --no-update-lock-file -c bash -euo pipefail {0}
+        run: |
+          rustup component add rust-analyzer rust-src
+          # The tests work outside this folder, where rust-toolchain.toml does not apply.
+          RUSTUP_TOOLCHAIN=$(rustc --version | cut -d' ' -f2)
+          export RUSTUP_TOOLCHAIN
+          failed=0
+          for suite in tests/smoke.sh tests/smoke-*.sh; do
+            [[ $suite == */smoke-lib.sh ]] && continue
+            echo "::group::$suite"
+            code=0
+            "$suite" || code=$?
+            echo "::endgroup::"
+            if [[ $code != 0 ]]; then
+              echo "::error::$suite failed"
+              failed=1
+            fi
+          done
+          exit "$failed"
