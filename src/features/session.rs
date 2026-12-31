@@ -392,7 +392,7 @@ impl Root {
             let replaced = FilePath::from(path.to_path_buf()).without_target();
             unsaved = self.session.unsaved.remove(replaced.identity());
             if let Some(unsaved) = &mut unsaved {
-                unsaved.written = Some((0, 0));
+                unsaved.written = None;
             }
         }
         let Some(unsaved) = unsaved else {

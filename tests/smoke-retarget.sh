@@ -15,7 +15,7 @@ start() {
 kept() { eventually "grep -q '$1' '$work'/state/paned/*.json" "$2"; }
 fresh() { # fresh <folder of the files>
   stop; rm -rf "$work/state"; echo other >"$1/other.txt"; echo one >"$1/real.txt"
-  touch -r "$1/other.txt" "$1/real.txt"
+  touch -d @0 "$1/other.txt" "$1/real.txt"
   ln -sfn "$1/real.txt" "$project/link.txt"
 }
 pick() { keys Space f; type_ 'link.txt'; expect '> link.txt' 'lists the symlink'; keys Enter; expect 'link.txt' 'opens it'; }
