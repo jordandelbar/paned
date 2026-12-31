@@ -38,6 +38,12 @@ jobs:
               - '!**/*.md'
               - '!LICENSE'
       - uses: cachix/install-nix-action@v32
+      # Nearly all of the time goes to checking Zed's crates, which only change with Cargo.lock.
+      - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.code != 'false'
+        with:
+          # Pull requests can read main's cache, and their own would push it out of the 10 GB limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run local checks
         env:
           LEFTHOOK_EXCLUDE: ${{ steps.changes.outputs.code == 'false' && 'fmt,clippy' || '' }}
