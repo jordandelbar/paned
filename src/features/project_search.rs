@@ -1,7 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
-    path::PathBuf,
     time::Duration,
 };
 
@@ -20,7 +19,8 @@ use crate::app::{
 };
 
 use super::{
-    navigation::{path_of, real_path},
+    files::FileIdentity,
+    navigation::path_of,
     overview::{Listed, Page},
     search::{Case, Query, bad_pattern, build},
 };
@@ -152,12 +152,11 @@ impl Root {
         let project = self.project.clone();
         // A file opened outside a repository lives in its own single-file worktree; when search
         // later opens the folder worktree, reuse the already-open buffer so edits cannot diverge.
-        // Real paths, so that a file and the symlinks to it count as one.
         let open_tabs = self
             .tabs
             .iter()
-            .filter_map(|tab| Some((real_path(tab.path.as_deref()?), tab.buffer.clone())))
-            .collect::<HashMap<PathBuf, Entity<Buffer>>>();
+            .filter_map(|tab| Some((tab.path.as_ref()?.identity().clone(), tab.buffer.clone())))
+            .collect::<HashMap<FileIdentity, Entity<Buffer>>>();
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(PAUSE).await;
             let index = project.update(cx, |project, cx| {
@@ -178,13 +177,13 @@ impl Root {
                             continue;
                         }
                         let path = cx.update(|cx| path_of(&buffer, cx));
-                        let path = path.map(|path| real_path(&path));
-                        if let Some(path) = &path
-                            && !seen.insert(path.clone())
+                        let file = path.map(|path| FileIdentity::of(&path));
+                        if let Some(file) = &file
+                            && !seen.insert(file.clone())
                         {
                             continue;
                         }
-                        let open = path.and_then(|path| open_tabs.get(&path));
+                        let open = file.and_then(|file| open_tabs.get(&file));
                         match open.filter(|open| **open != buffer) {
                             Some(open) => found.search(&local_query, open, cx).await,
                             None => buffer.read_with(cx, |text, _| {
@@ -201,11 +200,11 @@ impl Root {
                     SearchResult::WaitingForScan | SearchResult::Searching => {}
                 }
             }
-            for (path, open) in open_tabs {
+            for (file, open) in open_tabs {
                 if found.limited {
                     break;
                 }
-                if path.starts_with(&root) && !seen.contains(&path) && !is_in(root_id, &open, cx) {
+                if file.is_inside(&root) && !seen.contains(&file) && !is_in(root_id, &open, cx) {
                     found.search(&local_query, &open, cx).await;
                 }
             }

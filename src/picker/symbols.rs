@@ -42,7 +42,7 @@ impl Root {
         let row = self.tab().cursor(cx).row;
         let tab = self.tab();
         let buffer = tab.buffer.read(cx).snapshot();
-        let path = tab.path.clone().unwrap_or_default();
+        let path = tab.path.clone().map(PathBuf::from).unwrap_or_default();
         let mut texts = BTreeMap::new();
         let symbols = buffer
             .outline(Some(cx.theme().syntax()))

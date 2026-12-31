@@ -8,7 +8,12 @@ use project::Project;
 
 use super::Root;
 use crate::{
-    features::{follow::News, navigation::path_of, overview::Overview},
+    features::{
+        files::{FileIdentity, FilePath},
+        follow::News,
+        navigation::path_of,
+        overview::Overview,
+    },
     picker::{Kind, Match, Picker, Target},
     render,
     zed::mode::Keys,
@@ -22,7 +27,7 @@ pub fn dirty_mark(buffer: &Buffer) -> &'static str {
 pub struct Tab {
     pub editor: Entity<Editor>,
     pub buffer: Entity<Buffer>,
-    pub path: Option<PathBuf>,
+    pub path: Option<FilePath>,
     /// Set for a page with parts of several files. Its `buffer` stays empty and only identifies the tab.
     pub overview: Option<Overview>,
     /// Opened by an edit on such a page, to keep that safe, and not looked at since.
@@ -106,7 +111,7 @@ impl Tab {
             editor,
             news: News::new(buffer.read(cx)),
             buffer,
-            path,
+            path: path.map(FilePath::from),
             overview: None,
             hidden: false,
         }
@@ -219,6 +224,11 @@ impl Tabs {
 
     pub fn position(&self, buffer: &Entity<Buffer>) -> Option<usize> {
         self.all.iter().position(|tab| tab.buffer == *buffer)
+    }
+
+    pub fn with_file(&self, file: &FileIdentity) -> Option<(usize, &Tab)> {
+        let mut tabs = self.all.iter().enumerate();
+        tabs.find(|(_, tab)| tab.path.as_ref().map(FilePath::identity) == Some(file))
     }
 
     /// Only for a tab that is not the last one left.
@@ -338,7 +348,7 @@ impl Root {
         let entry = |tab: &Tab| {
             let target = Target::Buffer {
                 buffer: tab.buffer.clone(),
-                path: tab.path.clone().unwrap_or_default(),
+                path: tab.path.clone().map(PathBuf::from).unwrap_or_default(),
                 point: None,
             };
             Match::new(tab.label(&self.search_root, cx), target)

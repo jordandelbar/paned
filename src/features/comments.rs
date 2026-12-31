@@ -239,7 +239,7 @@ impl Root {
             None if text.is_empty() => return,
             None => {
                 let path = path_of(&buffer, cx)
-                    .or_else(|| self.tab().path.clone())
+                    .or_else(|| self.tab().path.clone().map(PathBuf::from))
                     .or_else(|| {
                         buffer
                             .read(cx)

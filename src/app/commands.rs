@@ -1,13 +1,16 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
 use gpui::{Context, Entity, Task, TaskExt as _, Window};
 use language::Buffer;
 use workspace::item::{Item as _, SaveOptions};
 
 use super::{Root, tabs::Tab};
 use crate::{
-    features::{comments::counted, navigation::real_path, substitute, trust},
+    features::{
+        comments::counted,
+        files::{FileIdentity, resolve_typed},
+        substitute, trust,
+    },
     zed::mode::Keys,
 };
 
@@ -66,14 +69,8 @@ impl Root {
         // Reuse an already-open tab for the same file (e.g. a loose file whose folder worktree
         // was opened later by `space f` or `space /`, or a symlink to it) instead of creating a
         // duplicate buffer.
-        let real = real_path(&path);
-        let existing = self
-            .tabs
-            .iter()
-            .find(|tab| tab.path.as_deref().map(real_path).as_ref() == Some(&real))
-            .map(|tab| tab.buffer.clone());
-        let open = match existing {
-            Some(buffer) => Task::ready(Ok(buffer)),
+        let open = match self.tabs.with_file(&FileIdentity::of(&path)) {
+            Some((_, tab)) => Task::ready(Ok(tab.buffer.clone())),
             None => trust::open_local_buffer(&self.project, path.clone(), cx),
         };
         self.after(open, cx, move |this, opened, window, cx| {
@@ -262,7 +259,7 @@ impl Root {
     }
 
     fn edit_path(&mut self, raw: &str, cx: &mut Context<Self>) {
-        match resolve_path(&self.search_root, raw) {
+        match resolve_typed(&self.search_root, raw) {
             Ok(path) if path.is_dir() => {
                 let shown = path.strip_prefix(&self.search_root).unwrap_or(&path);
                 self.notice = format!("{} is a directory", shown.display());
@@ -298,89 +295,5 @@ impl Root {
             cx.notify();
         })
         .detach();
-    }
-}
-
-pub fn expand_tilde(raw: &str) -> PathBuf {
-    if raw == "~" {
-        return std::env::home_dir().unwrap_or_else(|| PathBuf::from(raw));
-    }
-    if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = std::env::home_dir()
-    {
-        return home.join(rest);
-    }
-    PathBuf::from(raw)
-}
-
-pub fn resolve_path(root: &Path, raw: &str) -> Result<PathBuf> {
-    let expanded = expand_tilde(raw);
-    let combined = if expanded.is_absolute() {
-        expanded
-    } else {
-        root.join(expanded)
-    };
-    let clean = normalize_lexical(&std::path::absolute(&combined)?);
-    if let Ok(real) = clean.canonicalize() {
-        return Ok(real);
-    }
-    // Canonicalize the deepest existing ancestor so symlinks and `..` match compiler paths
-    // even when creating a file inside directories that do not exist yet.
-    let mut missing = Vec::new();
-    let mut current = clean.as_path();
-    while !current.exists() {
-        let Some(name) = current.file_name() else {
-            return Ok(clean);
-        };
-        missing.push(name.to_os_string());
-        let Some(parent) = current.parent() else {
-            return Ok(clean);
-        };
-        current = parent;
-    }
-    let mut resolved = current
-        .canonicalize()
-        .unwrap_or_else(|_| current.to_path_buf());
-    for part in missing.into_iter().rev() {
-        resolved.push(part);
-    }
-    Ok(resolved)
-}
-
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolves_relative_and_nested_new_paths() {
-        let dir = std::env::temp_dir().join(format!("paned-resolve-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("src")).unwrap();
-        let real_dir = dir.canonicalize().unwrap();
-
-        assert_eq!(
-            resolve_path(&dir, "src/new.rs").unwrap(),
-            real_dir.join("src/new.rs")
-        );
-        assert_eq!(
-            resolve_path(&dir, "src/../brand/new/file.rs").unwrap(),
-            real_dir.join("brand/new/file.rs")
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

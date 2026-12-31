@@ -12,7 +12,13 @@ use gpui::{App, Context, Entity, Task, Window};
 use language::{Bias, Buffer, Point};
 use serde::{Deserialize, Serialize};
 
-use crate::{app::Root, features::trust};
+use crate::{
+    app::Root,
+    features::{
+        files::{FileIdentity, FilePath},
+        trust,
+    },
+};
 
 /// The most typing that a crash or a closed terminal can lose.
 // Writes the whole text of each unsaved file; save only the edits if huge files lag.
@@ -22,13 +28,13 @@ const DELAY: Duration = Duration::from_millis(500);
 #[serde(default)]
 pub struct Saved {
     files: Vec<File>,
-    active: Option<PathBuf>,
+    active: Option<FilePath>,
     pub comments: Vec<SavedComment>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct File {
-    path: PathBuf,
+    path: FilePath,
     row: u32,
     column: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,7 +116,7 @@ pub struct Session {
     whole: bool,
     ephemeral: bool,
     restoring: bool,
-    unsaved: HashMap<PathBuf, Unsaved>,
+    unsaved: HashMap<FileIdentity, Unsaved>,
     discard: bool,
     timer: Option<Task<()>>,
 }
@@ -118,7 +124,8 @@ pub struct Session {
 impl Session {
     pub fn new(saved: Saved, whole: bool) -> Self {
         let files = saved.files.iter();
-        let unsaved = files.filter_map(|file| Some((file.path.clone(), file.unsaved.clone()?)));
+        let unsaved =
+            files.filter_map(|file| Some((file.path.identity().clone(), file.unsaved.clone()?)));
         Self {
             unsaved: unsaved.collect(),
             saved,
@@ -153,7 +160,7 @@ impl Root {
         // Opening a single file, as git does for a commit message, leaves the other files saved.
         let mut files = self.session.saved.files.clone();
         for file in &mut files {
-            file.unsaved = self.session.unsaved.get(&file.path).cloned();
+            file.unsaved = self.session.unsaved.get(file.path.identity()).cloned();
         }
         files.retain(|file| !self.session.whole || file.unsaved.is_some());
         for tab in self.tabs.iter() {
@@ -164,7 +171,7 @@ impl Root {
                 Err(_) => unsaved.is_some(),
             };
             if !remember {
-                files.retain(|file| file.path != *path);
+                files.retain(|file| !file.path.is_same_file(path));
                 continue;
             }
             let point = tab.cursor(cx);
@@ -174,13 +181,16 @@ impl Root {
                 column: point.column,
                 unsaved,
             };
-            match files.iter_mut().find(|saved| saved.path == file.path) {
+            match files
+                .iter_mut()
+                .find(|saved| saved.path.is_same_file(&file.path))
+            {
                 Some(saved) => *saved = file,
                 None => files.push(file),
             }
         }
         let active = self.tab().path.clone();
-        let active = active.filter(|path| files.iter().any(|file| file.path == *path));
+        let active = active.filter(|path| files.iter().any(|file| file.path.is_same_file(path)));
         Saved {
             active: active.or_else(|| self.session.saved.active.clone()),
             files,
@@ -225,7 +235,7 @@ impl Root {
         path: &Path,
         cx: &mut Context<Self>,
     ) {
-        let Some(unsaved) = self.session.unsaved.remove(path) else {
+        let Some(unsaved) = self.session.unsaved.remove(&FileIdentity::of(path)) else {
             return;
         };
         if buffer.read(cx).text() == unsaved.text {
@@ -270,8 +280,8 @@ impl Root {
     pub fn restore_session(&mut self, cx: &mut Context<Self>) {
         let session = self.session.saved.clone();
         self.session.restoring = true;
-        let open = |path: &PathBuf, may_be_gone: bool, cx: &mut Context<Self>| {
-            let path = path.clone();
+        let open = |path: &Path, may_be_gone: bool, cx: &mut Context<Self>| {
+            let path = path.to_path_buf();
             // Opening a missing file would create it on the next save.
             let buffer = (path.is_file() || may_be_gone)
                 .then(|| trust::open_local_buffer(&self.project, path, cx));
@@ -322,24 +332,31 @@ impl Root {
             }
         }
         for (file, buffer) in saved.files.iter().zip(buffers) {
-            if let Some(buffer) = buffer {
-                self.show(buffer, Some(file.path.clone()), window, cx);
+            // Someone may have been faster, also through a symlink.
+            if let Some(buffer) = buffer
+                && self.tabs.with_file(file.path.identity()).is_none()
+            {
+                self.show(buffer, Some(file.path.to_path_buf()), window, cx);
             }
         }
         for tab in self.tabs.iter() {
             let mut files = saved.files.iter();
-            let Some(file) = files.find(|file| tab.path.as_ref() == Some(&file.path)) else {
+            let Some(file) = files.find(|file| {
+                let path = tab.path.as_ref();
+                path.is_some_and(|path| path.is_same_file(&file.path))
+            }) else {
                 continue;
             };
             let point = Point::new(file.row, file.column);
             let point = tab.buffer.read(cx).clip_point(point, Bias::Left);
-            // Someone may have been faster.
             if tab.cursor(cx) == Point::zero() {
                 tab.go_to(point, window, cx);
             }
         }
         let shown = started_on.or(saved.active.clone());
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path == shown) {
+        if let Some(index) = self.tabs.iter().position(|tab| {
+            tab.path.as_ref().map(FilePath::identity) == shown.as_ref().map(FilePath::identity)
+        }) {
             self.tabs.activate(index);
         }
         self.focus_active(window, cx);

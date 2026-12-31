@@ -1,10 +1,11 @@
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use editor::actions::ExpandAllDiffHunks;
-use gpui::{App, Context, Entity, Task, Window};
+use gpui::{App, Context, Entity, Task, TaskExt as _, Window};
 use language::{Buffer, ToOffset as _, ToPoint as _};
 use project::{PathChange, UpdatedEntriesSet, WorktreeId};
 
+use super::files::FileIdentity;
 use crate::{app::Root, zed::mode::Keys};
 
 /// Changes are collected for this long, so that quick edits do not make the screen flicker.
@@ -119,7 +120,7 @@ impl Root {
         };
         tab.news.reloaded(buffer.read(cx));
         let path = tab.path.clone();
-        self.files_changed(path.into_iter().collect(), cx);
+        self.files_changed(path.into_iter().map(PathBuf::from).collect(), cx);
     }
 
     pub fn files_changed(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
@@ -167,19 +168,29 @@ impl Root {
             return;
         };
 
-        let mut tabs = self.tabs.iter_mut().enumerate();
-        let Some((index, tab)) = tabs.find(|(_, tab)| tab.path.as_ref() == Some(&path)) else {
+        let Some((index, _)) = self.tabs.with_file(&FileIdentity::of(&path)) else {
             self.follow_into(path, cx);
             return;
         };
+        let Some(tab) = self.tabs.iter_mut().nth(index) else {
+            return;
+        };
+        // Zed only watches the symlink itself, not the file it leads to.
+        let through_symlink = tab.path.as_deref() != Some(&path);
         let buffer = tab.buffer.read(cx);
-        if buffer.has_conflict() {
+        if buffer.has_conflict() || through_symlink && buffer.is_dirty() {
             let name = tab.name(&self.search_root);
             self.notice = format!("{name} has unsaved edits here, and changed on disk");
             return;
         }
         // Without news the file is still being reloaded, which reports a change again.
         if !std::mem::take(&mut tab.news.unread) {
+            if through_symlink {
+                let buffers = [tab.buffer.clone()].into_iter().collect();
+                self.project
+                    .update(cx, |project, cx| project.reload_buffers(buffers, false, cx))
+                    .detach_and_log_err(cx);
+            }
             return;
         }
         let Some(first) = tab.news.added.first() else {

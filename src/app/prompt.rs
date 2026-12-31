@@ -4,8 +4,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
-use super::{Root, commands::expand_tilde};
-use crate::features::search::Case;
+use super::Root;
+use crate::features::{files::expand_tilde, search::Case};
 use editor::Direction;
 
 #[derive(Clone, Copy)]
@@ -187,12 +187,7 @@ fn complete_command_path(prompt: &mut Prompt, root: &Path, forward: bool) {
     let search_dir = if dir_text.is_empty() {
         root.to_path_buf()
     } else {
-        let expanded = expand_tilde(dir_text);
-        if expanded.is_absolute() {
-            expanded
-        } else {
-            root.join(expanded)
-        }
+        root.join(expand_tilde(dir_text))
     };
     let Ok(entries) = std::fs::read_dir(&search_dir) else {
         return;
