@@ -14,7 +14,8 @@ start() {
 }
 kept() { eventually "grep -q '$1' '$work'/state/paned/*.json" "$2"; }
 fresh() { # fresh <folder of the files>
-  stop; rm -rf "$work/state"; echo other >"$1/other.txt"; sleep 0.02; echo one >"$1/real.txt"
+  stop; rm -rf "$work/state"; echo other >"$1/other.txt"; echo one >"$1/real.txt"
+  touch -r "$1/other.txt" "$1/real.txt"
   ln -sfn "$1/real.txt" "$project/link.txt"
 }
 pick() { keys Space f; type_ 'link.txt'; expect '> link.txt' 'lists the symlink'; keys Enter; expect 'link.txt' 'opens it'; }
@@ -26,11 +27,13 @@ old_session() {
 }
 
 fresh "$project"; old_session
-start ''; expect 'draft one' 'an old session has the edit to a symlink'; command_ 'q!'; expect QUIT 'quits'
+start ''; expect 'link.txt may lead to another file now' 'an old session cannot tell where a symlink led'
+pick; expect 'draft one' 'opening it brings the edit back'; command_ w; expect 'changed on disk' 'saving asks first'
+command_ 'w!'; expect saved 'and saves'; has "$project/real.txt" 'draft one' 'to its file'; command_ 'q!'; expect QUIT 'quits'
 fresh "$project"; old_session; ln -sfn other.txt "$project/link.txt"
 start other.txt; expect '1 other' 'but not for the file that it leads to since'
 command_ w; expect saved 'saves'; command_ q; expect QUIT 'quits'; has "$project/other.txt" other 'which keeps its text'
-start ''; expect 'link.txt leads to another file now' 'and says so'
+start ''; expect 'link.txt may lead to another file now' 'and says so'
 pick; expect 'draft one' 'opening the symlink brings the edit back'
 command_ w; expect 'changed on disk' 'saving asks first'; has "$project/other.txt" other 'and leaves the file alone'
 sleep 1; start ''; expect 'draft one' 'also after closing the terminal'

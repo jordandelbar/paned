@@ -39,10 +39,6 @@ impl FilePath {
         &self.identity
     }
 
-    pub fn is_symlink(&self) -> bool {
-        !self.identity.is_at(&self.path)
-    }
-
     pub fn without_target(self) -> Self {
         Self {
             identity: FileIdentity(self.path.clone()),

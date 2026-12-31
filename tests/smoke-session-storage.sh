@@ -64,4 +64,18 @@ for order in 'a/b a%b' 'a%b a/b'; do
     command_ 'q!'; expect QUIT 'discards it'
   done
 done
+
+percent="$work/state/paned/=$(sed 's/%/%25/g; s|/|%2F|g' <<<"$work/a%b").json"
+both() { stop; rm -rf "$work/state"; mkdir -p "$work/state/paned"; echo "{\"files\":[$(old "$work/a%b" 'older draft')]}" >"$shared"; echo "$1" >"$percent"; }
+slash_is_clean() {
+  start "$work/a/b" ''; expect 'Find a file' 'the other project starts blank'; without 'older' 'without the edit'
+  command_ 'e note.txt'; expect '1 text' 'opens its own file'; command_ 'q!'; expect QUIT 'and quits'
+  grep -q 'older draft' "$shared" || fail 'the edit is kept'; echo 'ok: the edit is kept'
+}
+both "{\"files\":[$(old "$work/a%b" 'newer draft')]}"; slash_is_clean
+start "$work/a%b" ''; expect 'newer draft' 'its own project has the newer edit'; command_ 'q!'; expect QUIT 'discards it'
+start "$work/a%b" ''; expect 'older draft' 'and then the older one'; command_ 'q!'; expect QUIT 'quits'
+both '{ malformed'; slash_is_clean; rm "$percent"
+start "$work/a%b" ''; expect 'older draft' 'the edit is back once the session can be read'; command_ 'q!'; expect QUIT 'quits'
+[[ $(cat "$work/a%b/note.txt") == text ]] || fail 'the file is untouched'; echo 'ok: the file is untouched'
 echo 'all good'

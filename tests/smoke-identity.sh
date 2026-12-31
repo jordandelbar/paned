@@ -71,7 +71,7 @@ command_ 'q!'; expect QUIT 'quits'
 fresh; start real.txt; expect '1 one' 'opens a file'; keys i; type_ 'draft '; keys Escape; kept 'draft one' 'an edit is kept'; stop
 ln -sfn other.txt "$project/real.txt"
 start other.txt; expect '1 other' 'a symlink in its place does not pass it on'; command_ q; expect QUIT 'quits'
-start ''; expect 'real.txt leads to another file now' 'which is said'; command_ q; expect QUIT 'quits'
+start ''; expect 'real.txt may lead to another file now' 'which is said'; command_ q; expect QUIT 'quits'
 kept 'draft one' 'and the edit is kept'
 rm "$project/real.txt"; printf 'one\ntwo\n' >"$project/real.txt"
 start ''; expect 'unsaved edits are back in real.txt' 'until the file is back'; command_ 'q!'; expect QUIT 'quits'

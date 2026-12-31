@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result};
@@ -29,7 +29,14 @@ pub struct Saved {
     files: Vec<File>,
     active: Option<PathBuf>,
     pub comments: Vec<SavedComment>,
-    separate: bool,
+    others: Option<Others>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Others {
+    files: Vec<File>,
+    comments: Vec<SavedComment>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -56,11 +63,7 @@ impl From<StoredFile> for File {
     fn from(file: StoredFile) -> Self {
         let is_old = file.path.real.is_none();
         let mut path = FilePath::from(file.path);
-        if is_old
-            && path.is_symlink()
-            && let Some(unsaved) = &file.unsaved
-            && unsaved.written != written(&path)
-        {
+        if is_old && file.unsaved.is_some() {
             path = path.without_target();
         }
         Self {
@@ -70,12 +73,6 @@ impl From<StoredFile> for File {
             unsaved: file.unsaved,
         }
     }
-}
-
-fn written(path: &Path) -> Option<(u64, u32)> {
-    let time = path.metadata().ok()?.modified().ok()?;
-    let time = time.duration_since(UNIX_EPOCH).ok()?;
-    Some((time.as_secs(), time.subsec_nanos()))
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -138,6 +135,12 @@ fn old_name(folder: &str) -> String {
     folder.replace('/', "%")
 }
 
+fn owner<'a>(path: &'a Path, folder: &Path) -> Option<&'a Path> {
+    let name = folder.to_str().map(old_name);
+    let mut folders = path.ancestors();
+    folders.find(|folder| folder.to_str().map(old_name) == name)
+}
+
 impl Saved {
     pub fn load(folder: &Path) -> Result<Self> {
         let Some(path) = file_for(folder) else {
@@ -148,11 +151,17 @@ impl Saved {
             return Ok(session);
         };
         if !name.contains('%') {
-            session.give_away(folder, &path);
-        } else if let Some(old_path) = state::path(&(old_name(name) + ".json"))
+            let before = session.clone();
+            session.give_away(folder);
+            if path.exists() && session != before {
+                state::store(&path, &session).ok();
+            }
+            return Ok(session);
+        }
+        let old_folder = PathBuf::from(name.replace('%', "/"));
+        if let Some(old_path) = file_for(&old_folder)
             && let Ok(mut old) = state::load::<Self>(&old_path)
-            && !old.separate
-            && session.take_from(&mut old, folder, !path.exists())
+            && session.take_from(old.set_aside(&old_folder, !path.exists()), folder)
         {
             // In this order, a failure leaves the edits in both files, not in neither.
             state::store(&path, &session)
@@ -162,59 +171,53 @@ impl Saved {
         Ok(session)
     }
 
-    fn give_away(&mut self, folder: &Path, path: &Path) {
-        if self.separate {
-            return;
-        }
-        let name = folder.to_str().map(old_name);
-        let files = self.files.iter().map(|file| &*file.path);
-        let paths = files.chain(self.comments.iter().map(|comment| &*comment.path));
-        let owner = |path: &Path| {
-            let mut folders = path.ancestors();
-            let owner = folders.find(|folder| folder.to_str().map(old_name) == name)?;
-            (owner != folder).then(|| owner.to_path_buf())
-        };
-        let owners = paths.filter_map(owner).collect::<BTreeSet<_>>();
-        self.separate = true;
-        for owner in &owners {
-            let mut left = self.clone();
-            let given = file_for(owner).is_some_and(|path| {
-                state::load::<Self>(&path).is_ok_and(|mut own| {
-                    !own.take_from(&mut left, owner, false) || state::store(&path, &own).is_ok()
-                })
-            });
-            if given {
-                *self = Self {
-                    separate: self.separate,
-                    ..left
-                };
-            } else {
-                self.separate = false;
+    fn set_aside(&mut self, folder: &Path, with_outside: bool) -> &mut Others {
+        self.others.get_or_insert_with(|| {
+            let is_other = |path: &Path| match owner(path, folder) {
+                Some(owner) => owner != folder,
+                None => with_outside,
+            };
+            let files = self.files.extract_if(.., |file| is_other(&file.path));
+            let comments = &mut self.comments;
+            let comments = comments.extract_if(.., |comment| is_other(&comment.path));
+            Others {
+                files: files.collect(),
+                comments: comments.collect(),
             }
-        }
-        if !owners.is_empty() {
-            state::store(path, self).ok();
+        })
+    }
+
+    fn give_away(&mut self, folder: &Path) {
+        let others = self.set_aside(folder, false);
+        let files = others.files.iter().map(|file| &*file.path);
+        let paths = files.chain(others.comments.iter().map(|comment| &*comment.path));
+        let owners = paths.filter_map(|path| Some(owner(path, folder)?.to_path_buf()));
+        for owner in owners.collect::<BTreeSet<_>>() {
+            let Some(path) = file_for(&owner) else {
+                continue;
+            };
+            let mut left = others.clone();
+            if let Ok(mut own) = state::load::<Self>(&path)
+                && own.take_from(&mut left, &owner)
+                && state::store(&path, &own).is_ok()
+            {
+                *others = left;
+            }
         }
     }
 
-    /// Moves what is from this folder out of a session that several folders shared. Files outside
-    /// of all of them go to the first one that asks. Returns whether there was anything.
-    fn take_from(&mut self, old: &mut Self, folder: &Path, first: bool) -> bool {
-        let name = folder.to_str().map(old_name);
-        let is_ours = |path: &Path| {
-            let same_name = |folder: &Path| folder.to_str().map(old_name) == name;
-            path.starts_with(folder) || first && !path.ancestors().any(same_name)
-        };
+    fn take_from(&mut self, others: &mut Others, folder: &Path) -> bool {
+        let is_ours = |path: &Path| owner(path, folder).is_none_or(|owner| owner == folder);
         // What was typed since stays, and so does the older version.
         let has_newer = |file: &File| {
             let mut known = self.files.iter();
             known.any(|known| known.unsaved.is_some() && known.path.is_same_file(&file.path))
         };
-        let files = old
+        let files = others
             .files
             .extract_if(.., |file| is_ours(&file.path) && !has_newer(file));
         let files = files.collect::<Vec<_>>();
-        let comments = old
+        let comments = others
             .comments
             .extract_if(.., |comment| is_ours(&comment.path));
         let mut comments = comments.collect::<Vec<_>>();
@@ -224,9 +227,6 @@ impl Saved {
         }
         comments.retain(|comment| !self.comments.contains(comment));
         self.comments.extend(comments);
-        if self.active.is_none() {
-            self.active = old.active.take_if(|path| is_ours(path));
-        }
         found
     }
 
@@ -323,7 +323,7 @@ impl Session {
                 .or_else(|| self.saved.active.clone()),
             files,
             comments,
-            separate: self.saved.separate,
+            others: self.saved.others.clone(),
         }
     }
 
@@ -527,7 +527,7 @@ impl Root {
             let path = &file.path;
             let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
             self.notice = format!(
-                "{} leads to another file now, open it for its unsaved edits",
+                "{} may lead to another file now, open it for its unsaved edits",
                 shown.display()
             );
         }
@@ -560,9 +560,8 @@ mod tests {
         }
     }
 
-    fn texts(session: &Saved) -> Vec<(&str, Option<&str>)> {
-        let files = session.files.iter();
-        let texts = files.map(|file| {
+    fn texts(files: &[File]) -> Vec<(&str, Option<&str>)> {
+        let texts = files.iter().map(|file| {
             let text = file.unsaved.as_ref().map(|unsaved| unsaved.text.as_str());
             (file.path.to_str().unwrap(), text)
         });
@@ -575,7 +574,7 @@ mod tests {
         for text in [None, Some("old"), Some("new"), None] {
             file("/none/a", text).remember_in(&mut session.files);
         }
-        assert_eq!(texts(&session), [("/none/a", Some("new"))]);
+        assert_eq!(texts(&session.files), [("/none/a", Some("new"))]);
     }
 
     #[test]
@@ -588,21 +587,25 @@ mod tests {
             ],
             ..Default::default()
         };
-        let folder = Path::new("/none/a%b");
-        let (mut new, mut old) = (Saved::default(), shared());
-        assert!(new.take_from(&mut old, folder, true));
+        let (folder, old_folder) = (Path::new("/none/a%b"), Path::new("/none/a/b"));
         let ours = ("/none/a%b/x", Some("ours"));
-        assert_eq!(texts(&new), [ours, ("/none/x", Some("outside"))]);
-        assert_eq!(texts(&old), [("/none/a/b/x", Some("theirs"))]);
-        assert!(!new.take_from(&mut old, folder, false));
+        let theirs = ("/none/a/b/x", Some("theirs"));
+        let outside = ("/none/x", Some("outside"));
+
+        let (mut new, mut old) = (Saved::default(), shared());
+        assert!(new.take_from(old.set_aside(old_folder, true), folder));
+        assert_eq!(texts(&new.files), [ours, outside]);
+        assert_eq!(texts(&old.files), [theirs]);
+        assert!(!new.take_from(old.set_aside(old_folder, false), folder));
 
         let mut new = Saved {
             files: vec![file("/none/a%b/x", Some("newer"))],
             ..Default::default()
         };
         let mut old = shared();
-        assert!(!new.take_from(&mut old, folder, false));
-        assert_eq!(texts(&new), [("/none/a%b/x", Some("newer"))]);
-        assert_eq!(texts(&old), texts(&shared()));
+        assert!(!new.take_from(old.set_aside(old_folder, false), folder));
+        assert_eq!(texts(&new.files), [("/none/a%b/x", Some("newer"))]);
+        assert_eq!(texts(&old.files), [theirs, outside]);
+        assert_eq!(texts(&old.others.unwrap().files), [ours]);
     }
 }
