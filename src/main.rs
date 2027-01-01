@@ -306,6 +306,7 @@ async fn run(
         })?;
         window.update(cx, |root, window, cx| {
             root.preview_symbol(window, cx);
+            root.find_deleted_lines(cx);
             let frame = render::frame(root, window, cx)?;
             let mut stdout = io::stdout().lock();
             stdout.write_all(&frame)?;
@@ -342,7 +343,6 @@ async fn run(
             next = messages.try_recv().ok();
         }
         window.update(cx, |root, _, cx| {
-            root.find_deleted_lines(cx);
             root.autosave_session(cx);
         })?;
     }

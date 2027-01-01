@@ -142,8 +142,8 @@ impl Comment {
         }
     }
 
-    /// Where the removed lines are in the old text of this page. None if that has something else
-    /// there, as after a commit or in a diff with another one.
+    /// Where the removed lines are in the old text of this page. None if they are not shown, as in the
+    /// file itself, or if that has something else there, as after a commit or in a diff with another one.
     fn removed_on(&self, page: &MultiBufferSnapshot, cx: &App) -> Option<(BufferId, Range<u32>)> {
         let (removed, (_, rows)) = (self.removed.as_ref()?, self.deleted.as_ref()?);
         let file = self.buffer.read(cx).remote_id();
@@ -154,7 +154,13 @@ impl Comment {
         }
         let lines = Point::new(rows.start, 0)..Point::new(last, old.line_len(last));
         let same = old.text_for_range(lines).collect::<String>() == *removed;
-        same.then(|| (old.remote_id(), rows.clone()))
+        // ponytail: goes through the whole page on each frame while there is a comment on a removed
+        // line. Look only around its hunk if that gets slow in large files.
+        let is_shown = || {
+            let mut infos = page.row_infos(MultiBufferRow(0));
+            infos.any(|i| i.buffer_id == Some(old.remote_id()) && i.buffer_row == Some(last))
+        };
+        (same && is_shown()).then(|| (old.remote_id(), rows.clone()))
     }
 
     /// How many lines it is about, if those are around all of the selected ones. A removed line and its
@@ -338,16 +344,9 @@ impl Comments {
     }
 
     pub fn shown(&self, page: &MultiBufferSnapshot, cx: &App) -> Vec<ShownComment> {
-        // ponytail: goes through the whole page on each frame while there is a comment on a removed
-        // line. Look only around its hunk if that gets slow in large files.
-        let on_page = |file: BufferId, row: u32| {
-            let mut rows = page.row_infos(MultiBufferRow(0));
-            rows.any(|info| info.buffer_id == Some(file) && info.buffer_row == Some(row))
-        };
         let shown = self.drafts.iter().map(|comment| {
             // Beside what replaced them where the removed lines are not shown.
             let removed = comment.removed_on(page, cx);
-            let removed = removed.filter(|(file, rows)| on_page(*file, rows.end - 1));
             let live = || (comment.buffer.read(cx).remote_id(), comment.rows(cx));
             let (file, rows) = removed.unwrap_or_else(live);
             ShownComment {
