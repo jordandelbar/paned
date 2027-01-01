@@ -216,7 +216,7 @@ lists-*)
   type_ 'ma'; shot symbols-filtered 'symbols'
   keys C-u Escape; shot symbols-closed 'NORMAL'
   keys Space s; expect 'symbols' 'opens again'
-  row=$(screen | grep -n '│.*struct Counter' | head -1 | cut -d: -f1)
+  row=$(screen | grep -n '│.*struct Counter' | sed -n 1p | cut -d: -f1)
   column=$(screen | sed -n "${row}p" | sed 's/struct Counter.*//' | wc -m)
   click "$column" $((row - 1)); shot symbols-clicked 'NORMAL';;
 boxes-*)

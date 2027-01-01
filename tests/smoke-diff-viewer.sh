@@ -58,8 +58,8 @@ expect 'read-only' 'piped --diff shows read-only status'
 expect 'feat: rename alpha' 'piped --diff infers commit title'
 
 # Word-level highlights work inside the read-only diff view.
-deleted_row=$(screen -e | grep 'old_name' | head -1)
-added_row=$(screen -e | grep 'new_name' | head -1)
+deleted_row=$(screen -e | grep 'old_name' | sed -n 1p)
+added_row=$(screen -e | grep 'new_name' | sed -n 1p)
 [[ $deleted_row == *'48;2;255;0;0m'*'old'* ]] || fail "diff viewer highlights deleted word (got: $deleted_row)"
 [[ $added_row == *'48;2;0;255;0m'*'new'* ]] || fail "diff viewer highlights added word (got: $added_row)"
 echo 'ok: read-only diff viewer highlights changed words'
@@ -106,7 +106,7 @@ expect 'read-only' '--send-diff tab is read-only'
 expect '[diff: second commit]' '--send-diff updates tab title in place'
 expect 'let y = 42;' '--send-diff shows commit 2 content'
 without 'old_name' 'commit 1 content replaced in place'
-tab_bar=$(screen | head -1)
+tab_bar=$(screen | sed -n 1p)
 [[ $tab_bar == *'alpha.rs'* && $tab_bar == *'[diff: second commit]'* ]] || fail "tab bar keeps alpha.rs and one diff tab (got: $tab_bar)"
 echo 'ok: tab bar preserves open file and single replaced diff tab'
 

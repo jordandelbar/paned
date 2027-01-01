@@ -6,7 +6,7 @@ config=$work/config/zed
 mkdir -p "$config" "$work/project"; git init -q "$work/project"
 printf 'fn main() {}\nstruct Two;\nstruct Three;\n' >"$work/project/main.rs"
 settings() { echo "$1" >"$config/settings.json"; }
-color_of() { screen -e | grep -oE "38;2;[0-9;]+m$1" | head -1; }
+color_of() { screen -e | grep -oE "38;2;[0-9;]+m$1" | sed -n 1p; }
 used="Zed's new settings are in use"
 
 settings '{ "helix_mode": true, "theme": "One Dark", "enable_language_server": false }'

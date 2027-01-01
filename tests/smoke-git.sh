@@ -29,7 +29,7 @@ expect 'Find a file' 'opens the project'
 keys Space g
 expect '3 changed files' 'space g lists the changed files'
 expect 'a.rs  modified +2 -3' 'with what changed in them'
-row=$(screen -e | grep 'a.rs' | head -1)
+row=$(screen -e | grep 'a.rs' | sed -n 1p)
 [[ $row =~ 38\;2\;([0-9;]+)m\+2 ]] && added=${BASH_REMATCH[1]}
 [[ $row =~ 38\;2\;([0-9;]+)m-3 && ${BASH_REMATCH[1]} != "${added:?+2 has no color}" ]] || { echo 'FAILED: colors'; echo "$row" | cat -v; exit 1; }
 echo 'ok: with added and removed counts in their own colors'

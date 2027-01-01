@@ -22,7 +22,7 @@ start
 expect 'NORMAL | a.rs' 'helix mode comes from Zed settings'
 keys w d
 expect 'value_1 = "changed";' 'helix w d deletes the selected word'
-if screen | grep -qF 'let value_1 '; then echo 'FAILED: helix w d'; screen; exit 1; fi
+if screen | grep -F 'let value_1 ' >/dev/null; then echo 'FAILED: helix w d'; screen; exit 1; fi
 keys Space f
 expect 'files' 'space f opens the picker in helix mode'
 keys Escape Space f; type_ 'needle'; expect '> src/deep/needle_file.rs' 'finds needle'; keys Enter
