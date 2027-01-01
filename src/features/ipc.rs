@@ -185,6 +185,20 @@ fn handle_client(mut stream: UnixStream, sender: &mpsc::UnboundedSender<Message>
     }
 }
 
+/// Removes the socket if the process that listened on it was killed, as nothing else does.
+fn connect(socket: &Path) -> Option<UnixStream> {
+    match UnixStream::connect(socket) {
+        Ok(stream) => Some(stream),
+        Err(error) => {
+            if error.kind() == std::io::ErrorKind::ConnectionRefused {
+                let _ = fs::remove_file(socket);
+                let _ = fs::remove_file(socket.with_extension("json"));
+            }
+            None
+        }
+    }
+}
+
 /// Sends a unified diff to the best matching running `paned` instance.
 pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> {
     let dir = runtime_dir()?;
@@ -193,7 +207,7 @@ pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> 
         .unwrap_or_default();
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
 
-    let mut candidates: Vec<(u8, PathBuf, PathBuf)> = Vec::new();
+    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
     let entries = fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))?;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -209,33 +223,27 @@ pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> 
             continue;
         }
         let score = score_candidate(&meta, own.tab.as_deref(), own.space.as_deref(), &cwd);
-        candidates.push((score, path, meta_path));
+        candidates.push((score, path));
     }
 
-    candidates.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
+    candidates.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
 
     // If nothing matched tab, space, or cwd, only fall back when a single paned is running.
     let mut live_fallback: Option<UnixStream> = None;
     let mut live_fallback_count = 0usize;
     let mut target: Option<UnixStream> = None;
 
-    for (score, sock_path, meta_path) in candidates {
-        match UnixStream::connect(&sock_path) {
-            Ok(stream) => {
-                if score > 0 {
-                    target = Some(stream);
-                    break;
-                }
-                live_fallback_count += 1;
-                if live_fallback.is_none() {
-                    live_fallback = Some(stream);
-                }
-            }
-            Err(_) => {
-                // Stale socket left by a killed process.
-                let _ = fs::remove_file(&sock_path);
-                let _ = fs::remove_file(&meta_path);
-            }
+    for (score, sock_path) in candidates {
+        let Some(stream) = connect(&sock_path) else {
+            continue;
+        };
+        if score > 0 {
+            target = Some(stream);
+            break;
+        }
+        live_fallback_count += 1;
+        if live_fallback.is_none() {
+            live_fallback = Some(stream);
         }
     }
 
@@ -309,6 +317,20 @@ fn score_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_removes_sockets_of_killed_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let [live, dead] = ["1.sock", "2.sock"].map(|name| dir.path().join(name));
+        let _listener = UnixListener::bind(&live).unwrap();
+        drop(UnixListener::bind(&dead).unwrap());
+        for socket in [&live, &dead] {
+            fs::write(socket.with_extension("json"), "{}").unwrap();
+        }
+        assert!(connect(&live).is_some() && connect(&dead).is_none());
+        assert!(live.exists() && live.with_extension("json").exists());
+        assert!(!dead.exists() && !dead.with_extension("json").exists());
+    }
 
     #[test]
     fn prefers_same_tab_then_space_then_cwd() {
