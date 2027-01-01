@@ -29,7 +29,7 @@
               };
             in
             pkgs.fetchurl {
-              url = "https://github.com/jordandelbar/paned/releases/download/v${finalAttrs.version}/paned-v${finalAttrs.version}-${system}.tar.xz";
+              url = "https://github.com/jordandelbar/paned/releases/download/v${finalAttrs.version}/paned-v${finalAttrs.version}-${system}.tar.gz";
               hash = hashes.${system};
             };
           nativeBuildInputs = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.autoPatchelfHook;

@@ -56,13 +56,13 @@ jobs:
           mkdir "$NAME"
           cp target/release/paned README.md LICENSE "$NAME"
           strip "$NAME/paned"
-          tar -cJf "$NAME.tar.xz" "$NAME"
-          shasum -a 256 "$NAME.tar.xz" >"$NAME.tar.xz.sha256"
+          tar -czf "$NAME.tar.gz" "$NAME"
+          shasum -a 256 "$NAME.tar.gz" >"$NAME.tar.gz.sha256"
       # Before the tests, so that a build that fails them can be looked at.
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.NAME }}
-          path: ${{ env.NAME }}.tar.xz*
+          path: ${{ env.NAME }}.tar.gz*
       - uses: cachix/install-nix-action@v32
       # Not screens.sh: its screens hold messages that change with the version of rust-analyzer.
       - name: Test the packaged binary
@@ -105,7 +105,7 @@ jobs:
           gh repo clone "$GITHUB_REPOSITORY" main -- --branch main --depth 1
           sed -i "s|^\( *version = \)\".*\";|\1\"${TAG#v}\";|" main/flake.nix
           for platform in x86_64-linux aarch64-linux aarch64-darwin; do
-            hash=sha256-$(openssl dgst -sha256 -binary "archives/paned-$TAG-$platform.tar.xz" | base64)
+            hash=sha256-$(openssl dgst -sha256 -binary "archives/paned-$TAG-$platform.tar.gz" | base64)
             sed -i "s|^\( *$platform = \)\".*\";|\1\"$hash\";|" main/flake.nix
           done
           cd main
@@ -116,3 +116,9 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -am "chore: update the nix package to $TAG"
           git push origin main
+
+  install:
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/install.yml
