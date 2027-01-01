@@ -30,7 +30,6 @@ use crate::{
         session::{Saved, Scope, Session},
         trust,
     },
-    picker::{Kind, Picker},
     zed::{
         config,
         extensions::{self, Extensions},
@@ -207,13 +206,7 @@ fn subscriptions(
                 ) {
                     this.refresh_overview(cx);
                 }
-                if let Some(Picker {
-                    kind: Kind::Changes,
-                    ..
-                }) = this.picker
-                {
-                    this.refresh_picker(cx);
-                }
+                this.refresh_changes_picker(cx);
             },
         ),
         cx.subscribe(project, |this: &mut Root, _, event, cx| {

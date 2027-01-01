@@ -49,7 +49,7 @@ impl OpenFile {
 enum Content {
     File(OpenFile),
     /// Parts of several files.
-    Page(Overview),
+    Page(Box<Overview>),
 }
 
 /// Tabs stay open so that undo history and unsaved changes survive switching.
@@ -112,7 +112,7 @@ impl Tab {
         cx: &mut Context<Root>,
     ) -> Self {
         let page = overview.page();
-        Self::showing(page, Content::Page(overview), project, window, cx)
+        Self::showing(page, Content::Page(Box::new(overview)), project, window, cx)
     }
 
     fn showing(

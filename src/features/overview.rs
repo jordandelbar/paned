@@ -28,12 +28,16 @@ use crate::{
     zed::mode::Keys,
 };
 
-use super::navigation::path_of;
+use super::{navigation::path_of, only::Only};
 
 /// Switching to another commit changes many files, one after the other.
 const PAUSE: Duration = Duration::from_millis(200);
 
-type Changed = Vec<Result<(Entity<Buffer>, Entity<BufferDiff>)>>;
+struct Changed {
+    files: Vec<Result<(Entity<Buffer>, Entity<BufferDiff>)>>,
+    /// Also those that the filter of the page leaves out.
+    all: BTreeSet<PathBuf>,
+}
 
 /// Where the changes on a page start, which can be many commits ago.
 #[derive(Clone, PartialEq, Eq)]
@@ -75,14 +79,92 @@ pub struct Overview {
     pub kind: Page,
     page: Entity<MultiBuffer>,
     files: BTreeSet<PathKey>,
+    only: Only,
+    /// How many changed files there are, also those that it does not show.
+    total: usize,
+    /// The filter was changed, and files that it shows may not be here yet.
+    loading: bool,
+    /// Also those of files without changes. Opening one again updates the others of the same file,
+    /// which would refresh all pages again, and so on.
+    diffs: Vec<Entity<BufferDiff>>,
     _edits: Option<Subscription>,
     refresh: Option<Task<()>>,
+    /// The pause before a refresh is over, and now the files are being opened.
+    opening: bool,
+    /// Something changed in the meantime.
+    outdated: bool,
 }
 
 impl Root {
+    pub fn show_only(&mut self, only: &str, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let tab = self.tab().id();
+        let page = self.tabs.current_mut().page_mut();
+        let Some(page) = page.filter(|page| page.kind.has_changes()) else {
+            self.notice = format!(
+                "no page with changes here ({} or {} opens one)",
+                Keys::name("space G", cx),
+                Keys::name("space L", cx)
+            );
+            return;
+        };
+        match Only::parse(only) {
+            Ok(only) => {
+                // Without an earlier filter everything is here already.
+                page.loading |= !page.only.text.is_empty();
+                page.only = only;
+                let kind = page.kind.clone();
+                // The next command must not reach the others, so this cannot wait.
+                self.leave_out(tab, window, cx);
+                self.refresh_page(tab, kind, cx);
+            }
+            Err(error) => self.notice = format!("{error:#}"),
+        }
+    }
+
+    /// The filter of a page that is open already.
+    fn only_on(&self, kind: &Page) -> Only {
+        let page = self.tabs.with_page(|page| page.kind == *kind);
+        let page = page.and_then(Tab::page);
+        page.map_or_else(Only::default, |page| page.only.clone())
+    }
+
+    /// Removes the files from a page that its filter does not show.
+    fn leave_out(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(overview) = self.tabs.get(tab).and_then(Tab::page) else {
+            return;
+        };
+        let buffers = overview.page.read(cx).all_buffers().into_iter();
+        let files = buffers
+            .filter_map(|buffer| Some((path_of(&buffer, cx)?, PathKey::for_buffer(&buffer, cx))));
+        let mut files = files.collect::<BTreeMap<_, _>>();
+        for path in self.filter_changed(files.keys().cloned().collect(), &overview.only, cx) {
+            files.remove(&path);
+        }
+        if let Some(overview) = self.tabs.get_mut(tab).and_then(Tab::page_mut) {
+            overview.remove(files.into_values(), cx);
+        }
+        if let Some(tab) = self.tabs.get(tab) {
+            tab.editor
+                .update(cx, |editor, cx| leave_gone_line(editor, window, cx));
+        }
+    }
+
+    /// Leaves out what the filter does not show, except for files with unsaved edits.
+    fn filter_changed(&self, mut paths: Vec<PathBuf>, only: &Only, cx: &App) -> Vec<PathBuf> {
+        let unsaved = self.tabs.iter().filter(|tab| tab.is_dirty(cx));
+        let unsaved = unsaved.filter_map(|tab| tab.path().map(|path| path.to_path_buf()));
+        let unsaved = unsaved.collect::<BTreeSet<_>>();
+        paths.retain(|path| {
+            let local = path.strip_prefix(&self.search_root).unwrap_or(path);
+            only.shows(local) || unsaved.contains(path)
+        });
+        paths
+    }
+
     pub fn show_overview(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        let Some(files) = self.open_changed(cx) else {
+        let Some(files) = self.open_changed(&self.only_on(&Page::Changes), cx) else {
             let since = Keys::name("space L", cx);
             self.notice = format!("no changes since the last commit ({since}: since another)");
             return;
@@ -95,11 +177,12 @@ impl Root {
     }
 
     pub fn show_since(&mut self, since: Since, cx: &mut Context<Self>) {
-        let files = self.open_since(&since, cx);
+        let only = self.only_on(&Page::Since(since.clone()));
+        let files = self.open_since(&since, &only, cx);
         self.after(files, cx, |this, files, window, cx| {
             cx.notify();
             match files {
-                Ok(files) if files.is_empty() => {
+                Ok(changed) if changed.all.is_empty() => {
                     this.notice = format!("no changes since {}", since.name);
                 }
                 Ok(files) => this.fill_overview(Page::Since(since), files, window, cx),
@@ -112,7 +195,13 @@ impl Root {
     }
 
     /// Also what is not committed yet.
-    fn open_since(&self, since: &Since, cx: &mut Context<Self>) -> Task<Result<Changed>> {
+    fn open_since(
+        &self,
+        since: &Since,
+        only: &Only,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Changed>> {
+        let only = only.clone();
         let repository = since.repository.clone();
         let (base, head) = (since.base.clone(), "HEAD".into());
         let commits = if since.from_fork {
@@ -123,7 +212,7 @@ impl Root {
         let changed = repository.update(cx, |repository, cx| repository.diff_tree(commits, cx));
         cx.spawn(async move |this, cx| {
             let changed = changed.await??;
-            let files = this.update(cx, |this, cx| {
+            let (files, all) = this.update(cx, |this, cx| {
                 let old = changed.entries.into_iter().map(|(path, status)| {
                     let old = match status {
                         TreeDiffStatus::Added => None,
@@ -143,9 +232,13 @@ impl Root {
                 let files = files.into_iter().filter_map(|(path, old)| {
                     let path = repository.read(cx).repo_path_to_abs_path(&path);
                     // A symlink would open the file it leads to, with a diff that is not its own.
-                    if path.is_dir() || path.is_symlink() {
-                        return None;
-                    }
+                    (!path.is_dir() && !path.is_symlink()).then_some((path, old))
+                });
+                let mut files = files.collect::<BTreeMap<_, _>>();
+                let all = files.keys().cloned().collect::<BTreeSet<_>>();
+                let paths = this.filter_changed(all.iter().cloned().collect(), &only, cx);
+                let files = paths.into_iter().filter_map(|path| {
+                    let old = files.remove(&path)?;
                     let store = this.project.read(cx).git_store().clone();
                     let repository = repository.clone();
                     let open = this.open_buffer(path, cx);
@@ -158,14 +251,16 @@ impl Root {
                         anyhow::Ok((buffer, diff.await?))
                     }))
                 });
-                files.collect::<Vec<_>>()
+                (files.collect::<Vec<_>>(), all)
             })?;
-            Ok(join_all(files).await)
+            let files = join_all(files).await;
+            Ok(Changed { files, all })
         })
     }
 
     fn open_changed(
         &self,
+        only: &Only,
         cx: &mut Context<Self>,
     ) -> Option<impl Future<Output = Changed> + use<>> {
         let changed = self.changed_files(cx).into_iter();
@@ -177,6 +272,8 @@ impl Root {
         if paths.is_empty() {
             return None;
         }
+        let all = paths.iter().cloned().collect();
+        let paths = self.filter_changed(paths, only, cx);
         let files = paths.into_iter().map(|path| {
             let project = self.project.clone();
             let open = self.open_buffer(path, cx);
@@ -188,7 +285,11 @@ impl Root {
                 anyhow::Ok((buffer, diff.await?))
             })
         });
-        Some(join_all(files.collect::<Vec<_>>()))
+        let files = join_all(files.collect::<Vec<_>>());
+        Some(async move {
+            let files = files.await;
+            Changed { files, all }
+        })
     }
 
     /// Keeps the pages with changes up to date, also while another tab is shown.
@@ -198,26 +299,50 @@ impl Root {
             kind.has_changes().then(|| (tab.id(), kind.clone()))
         });
         for (tab, kind) in pages.collect::<Vec<_>>() {
-            self.refresh_page(tab, kind, cx);
+            // Starting over each time could go on forever, as opening files can change things too.
+            match self.tabs.get_mut(tab).and_then(Tab::page_mut) {
+                Some(page) if page.opening => page.outdated = true,
+                _ => self.refresh_page(tab, kind, cx),
+            }
         }
     }
 
     fn refresh_page(&mut self, tab: TabId, kind: Page, cx: &mut Context<Self>) {
+        let only = self.tabs.get(tab).and_then(Tab::page);
+        let only = only.map_or_else(Only::default, |page| page.only.clone());
+        let again = kind.clone();
         let files = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
+            this.update(cx, |this, _| {
+                if let Some(page) = this.tabs.get_mut(tab).and_then(Tab::page_mut) {
+                    page.opening = true;
+                }
+            })?;
             if let Page::Since(since) = &kind {
                 return this
-                    .update(cx, |this, cx| this.open_since(since, cx))?
+                    .update(cx, |this, cx| this.open_since(since, &only, cx))?
                     .await;
             }
-            Ok(match this.update(cx, |this, cx| this.open_changed(cx))? {
-                Some(files) => files.await,
-                None => Vec::new(),
-            })
+            Ok(
+                match this.update(cx, |this, cx| this.open_changed(&only, cx))? {
+                    Some(files) => files.await,
+                    None => Changed {
+                        files: Vec::new(),
+                        all: BTreeSet::new(),
+                    },
+                },
+            )
         });
         let refresh = self.after(files, cx, move |this, files, window, cx| {
-            let files = match files {
-                Ok(files) => files,
+            if let Some(overview) = this.tabs.get_mut(tab).and_then(Tab::page_mut) {
+                overview.loading = false;
+                overview.opening = false;
+                if std::mem::take(&mut overview.outdated) {
+                    this.refresh_page(tab, again, cx);
+                }
+            }
+            let Changed { files, all } = match files {
+                Ok(changed) => changed,
                 // What it shows is better than nothing.
                 Err(error) => {
                     this.notice = format!("changes not up to date: {error:#}");
@@ -225,17 +350,8 @@ impl Root {
                     return;
                 }
             };
-            let Some(overview) = this.tabs.get_mut(tab).and_then(Tab::page_mut) else {
-                return;
-            };
-            // Edits stay where they are, whatever happens around them.
-            let edited = overview.page.read(cx).all_buffers().into_iter();
-            let edited = edited.filter(|buffer| buffer.read(cx).is_dirty());
-            let edited = edited.map(|buffer| PathKey::for_buffer(&buffer, cx));
-            let edited = edited.collect::<BTreeSet<_>>();
-            let mut files = list_changed(files.into_iter().flatten(), cx);
-            files.retain(|file| !edited.contains(&PathKey::for_buffer(&file.buffer, cx)));
-            overview.fill(files, edited, cx);
+            this.update_page(tab, list_changed(files.into_iter().flatten(), cx), all, cx);
+            this.refresh_changes_picker(cx);
             if let Some(tab) = this.tabs.get(tab) {
                 tab.editor
                     .update(cx, |editor, cx| leave_gone_line(editor, window, cx));
@@ -244,28 +360,55 @@ impl Root {
         });
         if let Some(overview) = self.tabs.get_mut(tab).and_then(Tab::page_mut) {
             overview.refresh = Some(refresh);
+            overview.opening = false;
+            overview.outdated = false;
         }
+    }
+
+    /// Edits stay where they are, whatever happens around them.
+    fn update_page(
+        &mut self,
+        tab: TabId,
+        mut files: Vec<Listed>,
+        mut all: BTreeSet<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(overview) = self.tabs.get_mut(tab).and_then(Tab::page_mut) else {
+            return;
+        };
+        let edited = overview.page.read(cx).all_buffers().into_iter();
+        let edited = edited.filter(|buffer| buffer.read(cx).is_dirty());
+        let edited = edited.map(|buffer| {
+            // Git does not list one that is back to what it was on disk.
+            all.extend(path_of(&buffer, cx));
+            PathKey::for_buffer(&buffer, cx)
+        });
+        let edited = edited.collect::<BTreeSet<_>>();
+        files.retain(|file| !edited.contains(&PathKey::for_buffer(&file.buffer, cx)));
+        overview.fill(files, edited, cx);
+        overview.total = all.len();
     }
 
     fn fill_overview(
         &mut self,
         kind: Page,
-        files: Changed,
+        Changed { files, all }: Changed,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let all = files.len();
+        let opened = files.len();
+        let is_filtered = opened < all.len();
         let files = files.into_iter().flatten().collect::<Vec<_>>();
-        if files.len() < all {
-            let left_out = all - files.len();
-            self.notice = format!("{left_out} of {all} changed files cannot be shown");
+        if files.len() < opened {
+            let left_out = opened - files.len();
+            self.notice = format!("{left_out} of {opened} changed files cannot be shown");
         }
-        if files.is_empty() {
+        if files.is_empty() && !is_filtered {
             return;
         }
         let files = list_changed(files, cx);
         // A new symlink has none, as it opens the file that it leads to.
-        if files.iter().all(|file| file.ranges.is_empty()) {
+        if !is_filtered && files.iter().all(|file| file.ranges.is_empty()) {
             let since = match &kind {
                 Page::Since(since) => &since.name,
                 _ => "the last commit",
@@ -274,8 +417,20 @@ impl Root {
             return;
         }
         self.remember_position(cx);
-        self.fill_page(self.page_of(&kind), kind, files, window, cx);
-        self.start_page(self.tab().id(), window, cx);
+        if let Some(open) = self.page_of(&kind) {
+            self.tabs.activate(open);
+            self.update_page(open, files, all, cx);
+            self.focus_active(window, cx);
+        } else {
+            self.fill_page(None, kind, files, window, cx);
+            if let Some(page) = self.tabs.current_mut().page_mut() {
+                page.total = all.len();
+            }
+        }
+        let tab = self.tab().id();
+        // The filter can be another one by now.
+        self.leave_out(tab, window, cx);
+        self.start_page(tab, window, cx);
     }
 
     pub fn page_of(&self, kind: &Page) -> Option<TabId> {
@@ -350,7 +505,11 @@ impl Root {
                     if matches!(event, Event::Edited { .. } | Event::DirtyChanged) {
                         this.open_edited(window, cx);
                     }
-                    if matches!(event, Event::BufferDiffChanged) {
+                    // A file can be on the page only because of its unsaved edits.
+                    if matches!(
+                        event,
+                        Event::BufferDiffChanged | Event::DirtyChanged | Event::Saved
+                    ) {
                         this.refresh_overview(cx);
                     }
                 });
@@ -359,8 +518,14 @@ impl Root {
                     kind,
                     page,
                     files: BTreeSet::new(),
+                    only: Only::default(),
+                    total: 0,
+                    loading: false,
+                    diffs: Vec::new(),
                     _edits: Some(edits),
                     refresh: None,
+                    opening: false,
+                    outdated: false,
                 };
                 overview.fill(files, BTreeSet::new(), cx);
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
@@ -479,7 +644,7 @@ fn list_changed(
 }
 
 impl Page {
-    fn has_changes(&self) -> bool {
+    pub fn has_changes(&self) -> bool {
         matches!(self, Self::Changes | Self::Since(_))
     }
 }
@@ -490,14 +655,21 @@ impl Overview {
             kind,
             page,
             files,
+            only: Only::default(),
+            total: 0,
+            loading: false,
+            diffs: Vec::new(),
             _edits: None,
             refresh: None,
+            opening: false,
+            outdated: false,
         }
     }
 
     /// Shows these files, and leaves the ones in `kept` as they are.
     fn fill(&mut self, files: Vec<Listed>, kept: BTreeSet<PathKey>, cx: &mut App) {
         let mut shown = kept;
+        self.diffs = files.iter().filter_map(|file| file.diff.clone()).collect();
         self.page.update(cx, |page, cx| {
             let context = multibuffer_context_lines(cx);
             for Listed {
@@ -526,6 +698,17 @@ impl Overview {
             page.remove_excerpts_for_paths(gone, cx);
         });
         self.files = shown;
+    }
+
+    fn remove(&mut self, files: impl IntoIterator<Item = PathKey>, cx: &mut App) {
+        let gone = files.into_iter().filter(|file| self.files.remove(file));
+        let gone = gone.collect::<Vec<_>>();
+        self.page
+            .update(cx, |page, cx| page.remove_excerpts_for_paths(gone, cx));
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
     }
 
     pub fn page(&self) -> Entity<MultiBuffer> {
@@ -558,7 +741,14 @@ impl Overview {
     }
 
     pub fn name(&self) -> String {
+        let filtered = || {
+            let (only, shown) = (&self.only.text, self.files.len());
+            format!("{only}, {shown} of {} files", self.total)
+        };
+        let is_filtered = !self.only.text.is_empty();
         match &self.kind {
+            Page::Changes if is_filtered => format!("[all changes: {}]", filtered()),
+            Page::Since(since) if is_filtered => format!("[since {}: {}]", since.name, filtered()),
             Page::Changes if self.files.is_empty() => "[no changes]".into(),
             Page::Changes => "[all changes]".into(),
             Page::Since(since) if self.files.is_empty() => {

@@ -2,11 +2,12 @@ use std::ops::Range;
 
 use buffer_diff::DiffHunkStatus;
 use editor::{
-    Anchor, Direction, SelectionEffects, actions::ExpandAllDiffHunks, scroll::Autoscroll,
+    Anchor, Direction, SelectionEffects, ToPoint as _, actions::ExpandAllDiffHunks,
+    scroll::Autoscroll,
 };
 use gpui::{App, Context, Entity, Window};
 use language::{Buffer, Point, ToPoint as _};
-use multi_buffer::{MultiBuffer, MultiBufferRow};
+use multi_buffer::{MultiBuffer, MultiBufferDiffHunk, MultiBufferRow, MultiBufferSnapshot};
 
 use crate::app::Root;
 
@@ -37,6 +38,15 @@ impl Changes {
     }
 }
 
+/// The old lines come first when they are shown, but only the new ones can be edited.
+fn first_new_row(snapshot: &MultiBufferSnapshot, hunk: &MultiBufferDiffHunk) -> Option<u32> {
+    let rows = hunk.row_range.start.0..hunk.row_range.end.0;
+    let mut lines = snapshot.row_infos(hunk.row_range.start).zip(rows);
+    let is_new = |status: Option<DiffHunkStatus>| !status.is_some_and(|s| s.is_deleted());
+    let (_, row) = lines.find(|(info, _)| is_new(info.diff_status))?;
+    Some(row)
+}
+
 impl Root {
     pub fn review(&mut self, buffer: Entity<Buffer>, window: &mut Window, cx: &mut Context<Self>) {
         self.changes.review = Some(buffer);
@@ -65,6 +75,20 @@ impl Root {
         });
     }
 
+    pub fn go_to_change_at(&mut self, at: Anchor, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab().editor.clone().update(cx, |editor, cx| {
+            let snapshot = editor.buffer().read(cx).snapshot(cx);
+            let mut hunks = snapshot.diff_hunks();
+            let hunk = hunks.find(|hunk| hunk.multi_buffer_range.start == at);
+            let row = hunk.and_then(|hunk| first_new_row(&snapshot, &hunk));
+            let start = row.map_or_else(|| at.to_point(&snapshot), |row| Point::new(row, 0));
+            let effects = SelectionEffects::scroll(Autoscroll::center());
+            editor.change_selections(effects, window, cx, |selections| {
+                selections.select_ranges([start..start])
+            });
+        });
+    }
+
     pub fn go_to_change(&mut self, to: Direction, window: &mut Window, cx: &mut Context<Self>) {
         self.changes.close(cx);
         let editor = self.tab().editor.clone();
@@ -87,12 +111,8 @@ impl Root {
             let hunk = snapshot
                 .diff_hunks()
                 .find(|hunk| hunk.row_range.start == row)?;
-            // The old lines come first when they are shown, but only the new ones can be edited.
-            let rows = row.0..hunk.row_range.end.0;
-            let mut lines = snapshot.row_infos(row).zip(rows);
-            let is_new = |status: Option<DiffHunkStatus>| !status.is_some_and(|s| s.is_deleted());
-            let new = lines.find(|(info, _)| is_new(info.diff_status));
-            if let Some((_, new)) = new.filter(|(_, new)| *new != row.0) {
+            let new = first_new_row(&snapshot, &hunk);
+            if let Some(new) = new.filter(|new| *new != row.0) {
                 let start = Point::new(new, 0);
                 let effects = SelectionEffects::scroll(Autoscroll::center());
                 editor.change_selections(effects, window, cx, |selections| {

@@ -13,6 +13,7 @@ mod features {
     pub mod hints;
     pub mod ipc;
     pub mod navigation;
+    pub mod only;
     pub mod overview;
     pub mod preview;
     pub mod problems;
@@ -134,6 +135,8 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   list the changed files                    space g      space g
   all changes on one page, g space opens    space G      space G
   the same since main or any commit         space L      space L
+  on those pages, go to one of the files    space g      space g
+  on those pages, only some of the files    :only src/ *.rs !*.lock (:only for all of them)
   follow changes on disk, any key stops     space F      space F
   clear the highlight on followed text,
   or hide the change shown by ] g           esc          esc
