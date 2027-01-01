@@ -16,8 +16,8 @@ a coding agent, to read what it writes, ask about it and send comments back.
 
 - **See what the agent does**: `space F` jumps to each change as it lands, and `space G` shows all of them
   on one page that you can edit.
-- **Ask about any line**: `space q` gets you an answer next to the code. With Claude Code and Codex, the
-  agent that writes the code is not disturbed.
+- **Ask about any line**: `space q` gets you an answer next to the code. With Claude Code, Codex,
+  pi, Antigravity and Mistral Vibe, the agent that writes the code is not disturbed.
 - **Send comments back**: `space m` comments on the selected lines, and `space M` sends them all to the agent.
   A comment on a question takes the answer along.
 - **Keep your Zed setup**: your theme, keymap and language servers, with vim mode, helix mode or neither.
@@ -37,7 +37,7 @@ Then run `paned` in your project, next to your agent.
 ## Guide
 
 [The guide](https://jordandelbar.github.io/paned/) shows a round of review from the first change to the
-fix. It also has the rest: when Paned is not worth it, other ways to install it, trust and language servers.
+fix. It also has other ways to install it, trust and language servers.
 
 `paned --help` has all the keys.
 

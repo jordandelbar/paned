@@ -15,10 +15,10 @@ It doesn't download language servers. Zed has to have them already, or they are 
 Paned finds the agents next to it through herdr or tmux. I use herdr, and tmux works too, with a few
 differences:
 
-- You need tmux 3.7 or later to send comments. Questions to Claude Code and Codex also work with an older
-  one.
-- It only finds Claude Code, Codex and pi, because tmux doesn't know what an agent is and Paned goes by the
-  name of the program.
+- You need tmux 3.7 or later to send comments. Questions that are answered
+  [next to the code](ask.md) also work with an older one.
+- It only finds Claude Code, Codex, pi, Antigravity and Mistral Vibe, because tmux doesn't know what an agent
+  is and Paned goes by the name of the program.
 - If you run tmux inside herdr, Paned only looks in tmux.
 
 ## Trust

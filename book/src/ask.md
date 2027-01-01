@@ -5,8 +5,8 @@ code, and you can keep reading other things while you wait.
 
 [![Asking about a line next to Claude Code, and the answer appearing below it](ask.gif)](ask.gif)
 
-With Claude Code and Codex, the one who answers can read the project but not change it. So it's safe to ask
-anything, even while the implementer is still working.
+With Claude Code, Codex, pi, Antigravity and Mistral Vibe, the one who answers can read the project but not
+change it. So it's safe to ask anything, even while the implementer is still working.
 
 ## Who answers
 
@@ -26,8 +26,8 @@ along, so it costs more when the chat is long.
 
 Another agent doesn't see the first answer, so you get a real second opinion.
 
-Other agents than Claude Code and Codex get the question in their own terminal. They are asked not to edit
-anything, but Paned can't enforce it, and the question does end up in their chat.
+An agent that is not one of the five above gets the question in its own terminal. It is asked not to edit
+anything, but Paned can't enforce it, and the question does end up in its chat.
 
 ## Until you are done
 
@@ -59,6 +59,12 @@ up on, and `space Q` resolves them all. The box says which chat each answer is f
 **Resolved or archived.** A resolved discussion gets a checkmark, and you can still read it when the cursor is on its
 last line. `space A` archives it: no box opens there any more, and only a small marker is left. Press it
 again to bring it back. `:archived` shows the archived ones on one page.
+
+**Antigravity and Vibe.** They can open files but not search in them, because they only search with commands.
+Antigravity saves every chat, so Paned removes the one that answered from its list again.
+
+**The chat of pi.** Pi doesn't say which chat it has open. So `tab` needs the end of the chat on its screen, or
+a chat that you named with `/name`.
 
 **When it fails.** `space q` opens the question again so you can retry. Empty it to remove it.
 
