@@ -167,8 +167,13 @@ keys Space f; type_ 'fine.rs'; expect '> src/fine.rs' 'a new file is listed'; ke
 sleep 0.3; [[ $(screen | tail -1) != *'✘'* ]] || { echo 'FAILED: the bar only counts this file'; screen; exit 1; }
 echo 'ok: the bar only counts this file'
 keys Space e; expect 'src/other.rs:3  error: ' 'the list still has the others'
-type_ 'other.rs:3'; expect '> src/other.rs:3' 'filters error'; keys Enter
-expect 'src/other.rs' 'enter opens it'
+type_ 'other.rs:3'; expect '> src/other.rs:3' 'filters error'
+# Opening the list runs cargo check again, which can empty it for a moment. Enter does nothing then.
+for _ in $(seq 10); do
+  keys Enter
+  for _ in $(seq 50); do [[ $(screen) != *'errors and warnings'* ]] && break 2; sleep 0.02; done
+done
+expect 'src/other.rs | 3:' 'enter opens it'
 expect 'error: mismatched types' 'and shows the error in full'
 keys ':' 'q' '!' Enter
 server_stopped() {
