@@ -71,7 +71,7 @@ impl Multiplexer for Herdr {
             .map(|terminal| AgentTerminal {
                 address: text(&terminal["address"]),
                 name: text(&terminal["agent"]),
-                status: text(&terminal["status"]),
+                status: Some(text(&terminal["status"])),
                 folder: text(&terminal["cwd"]).into(),
             });
         Ok(agents.collect())

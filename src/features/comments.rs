@@ -119,7 +119,7 @@ fn comment_range(buffer: &Buffer, rows: Range<u32>) -> Range<language::Anchor> {
 pub struct Agent {
     address: String,
     name: String,
-    status: String,
+    status: Option<String>,
     folder: PathBuf,
     /// These two are only looked up for a question.
     session: Option<fork::Session>,
@@ -449,7 +449,7 @@ impl Root {
             let text = self.comments.text_for(Path::new(""), cx);
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             let count = counted(self.comments.len());
-            self.notice = format!("not in herdr, so {count} copied instead");
+            self.notice = format!("not in herdr or tmux, so {count} copied instead");
             self.comments.drafts.clear();
             return;
         };
@@ -548,7 +548,12 @@ impl Root {
                         &agent.folder,
                     ),
                     (false, _) => (
-                        format!("{} {}, {}", agent.name, agent.address, agent.status),
+                        match &agent.status {
+                            Some(status) => {
+                                format!("{} {}, {status}", agent.name, agent.address)
+                            }
+                            None => format!("{} {}", agent.name, agent.address),
+                        },
                         &agent.folder,
                     ),
                 };

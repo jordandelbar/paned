@@ -1,5 +1,5 @@
 # Leaves the real clipboard, herdr and terminal color hint alone.
-unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID COLORFGBG
+unset WAYLAND_DISPLAY DISPLAY HC_TERMINAL_ID TMUX TMUX_PANE COLORFGBG
 # Colors are part of what is checked.
 unset NO_COLOR
 # tmux runs commands in this shell, and fish expands $PATH in its own way.
@@ -13,7 +13,8 @@ if [[ $(uname) == Darwin ]]; then
   export PANED_TEST_BINARY=$paned PANED_TEST_WORK=$work
   paned=$PWD/paned-on-macos.sh
 fi
-binary="$paned --trust"
+# The tmux here is only a screen, and not where paned should look for agents.
+binary="env -u TMUX $paned --trust"
 session=paned-$(basename "$0" .sh)-$$
 tmux_() { tmux -L "$session" "$@"; }
 cleanup() {

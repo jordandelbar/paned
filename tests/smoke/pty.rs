@@ -219,6 +219,7 @@ impl<'a> SpawnBuilder<'a> {
             "WAYLAND_DISPLAY",
             "DISPLAY",
             "HC_TERMINAL_ID",
+            "TMUX",
             "COLORFGBG",
             "NO_COLOR",
         ] {

@@ -244,7 +244,7 @@ pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> 
         None if live_fallback_count == 1 => live_fallback.expect("checked count == 1"),
         None if live_fallback_count > 1 => {
             bail!(
-                "multiple paned instances are running in other folders; run inside the same project or herdr space"
+                "multiple paned instances are running in other folders; run inside the same project, herdr space or tmux session"
             )
         }
         None => {
