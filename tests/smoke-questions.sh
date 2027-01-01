@@ -2,8 +2,8 @@
 # Exercise the real CLI and sockets, with two fake agents and no real terminal sends.
 set -euo pipefail
 # One that only answers in its terminal. With its address, as the picker also searches folders, and the
-# random name of the one here can have "pi" in it.
-agent='pi t2'
+# random name of the one here can have "amp" in it.
+agent='amp t2'
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 export COLORFGBG="0;15" CLAUDE_CONFIG_DIR="$work/claude" CODEX_HOME="$work/codex"
@@ -19,7 +19,7 @@ case "$1" in
          exit 0
        fi
        title='⠋ Fix the cache | demo' app=codex
-       if [ "$2" = t2 ]; then title=Reviewer app=pi; fi
+       if [ "$2" = t2 ]; then title=Reviewer app=amp; fi
        if [ -e "$XDG_RUNTIME_DIR/title" ]; then title=$(cat "$XDG_RUNTIME_DIR/title"); fi
        status="{\"app\":\"$app\"}"
        if [ -e "$XDG_RUNTIME_DIR/quit" ]; then status=null; fi
@@ -32,7 +32,7 @@ case "$1" in
         echo '{"terminals":[{"address":"t3","agent":"codex","cwd":"/x/demo","status":"idle"}]}'
         exit 0
       };; esac
-      echo '{"terminals":[{"address":"t2","agent":"'"$(cat "$XDG_RUNTIME_DIR/agent" 2>/dev/null || echo pi)"'","status":"idle"},{"address":"t3","agent":"codex","cwd":"/x/demo","status":"idle"}]}';;
+      echo '{"terminals":[{"address":"t2","agent":"'"$(cat "$XDG_RUNTIME_DIR/agent" 2>/dev/null || echo amp)"'","status":"idle"},{"address":"t3","agent":"codex","cwd":"/x/demo","status":"idle"}]}';;
   send)
     echo "$2" >> "$XDG_RUNTIME_DIR/sends"
     if [ -e "$XDG_RUNTIME_DIR/blocked" ]; then echo busy >&2; exit 1; fi
@@ -88,7 +88,7 @@ choose() { expect '2 agents, choose who gets the question' 'pick an agent'; type
 # Selecting Codex starts a fresh process. Even a failed turn must never paste into a pane.
 ask 'Failure?'
 expect 'Codex (new chat, read-only)' 'picker says that Codex has no history'
-expect 'Pi t2, Reviewer (visible in terminal)' 'picker warns about visible delivery'
+expect 'Amp t2, Reviewer (visible in terminal)' 'picker warns about visible delivery'
 type_ codex; keys Enter
 expect 'offline' 'background failure is shown'
 keys Space q; expect '💭 Codex (tab: with its chat): Failure?' 'failed question stays editable'
@@ -106,11 +106,11 @@ expect 'space Q resolve' 'reply notice advertises the shortcut'
 keys Space Q
 expect '✓ resolved' 'shortcut resolves the background discussion'
 [[ $(bar) == *'💬 1'* && $(bar) != *'💭'* ]] || fail 'resolved discussion still counted'
-# Codex is in this tab and Pi in another one of the same space.
+# Codex is in this tab and Amp in another one of the same space.
 touch "$work/tabs"
 keys j; ask 'Other tab?'
 expect '2 agents, choose who gets the question' 'agents in other tabs of the space are offered'
-expect 'Pi t2 (visible in terminal)' 'with the one in the other tab'
+expect 'Amp t2 (visible in terminal)' 'with the one in the other tab'
 keys Escape; keys Space q; expect "💭 new chat (tab: the agent's chat): Other tab?" 'not sent yet'; keys C-u Enter
 expect 'unsent question removed' 'and removed again'
 rm "$work/tabs"
@@ -136,8 +136,8 @@ touch "$work/blocked"; choose
 expect 'question failed: busy' 'failed send keeps the draft'
 rm "$work/blocked"
 keys Space q; expect 'chat): Why cache?' 'retry without retyping'; keys Enter; choose
-expect 'asked Pi' 'immediate delivery'
-expect '◷ waiting for Pi' 'pending marker beside the code'
+expect 'asked Amp' 'immediate delivery'
+expect '◷ waiting for Amp' 'pending marker beside the code'
 first=$(id)
 [[ -n $first && $(cat "$work/to") == t2 ]] || fail 'wrong agent or missing id'
 message=$(cat "$work/message")
@@ -146,15 +146,15 @@ reply() { "${PANED_TEST_BINARY:-$paned}" reply "$@"; }
 if reply "$first" '' 2>/dev/null; then fail 'accepted empty reply'; fi
 reply "$first" 'It avoids a read.'
 expect 'It avoids a read.' 'answer at the cursor'
-expect '💭 Pi answered' 'answered marker'
+expect '💭 Amp answered' 'answered marker'
 keys j; without 'It avoids' 'box closes off the line'
 # On One Light the blue overlay blends with the editor's #fafafa background.
 blue='48;2;216;236;251m'
 [[ $(screen -e | sed -n '1p') == *"$blue"* ]] || fail 'discussion line stays blue away from the cursor'
 keys k; ask 'What if stale?'
-expect 'asked Pi' 'follow-up goes directly to the same agent'
+expect 'asked Amp' 'follow-up goes directly to the same agent'
 second=$(id)
-[[ $first != "$second" && $(cat "$work/message") == *'Why cache?'*'Pi (Reviewer): It avoids a read.'*'What if stale?'* ]] || fail 'history or turn id'
+[[ $first != "$second" && $(cat "$work/message") == *'Why cache?'*'Amp (Reviewer): It avoids a read.'*'What if stale?'* ]] || fail 'history or turn id'
 if reply "$first" 'too late' 2>/dev/null; then fail 'accepted stale reply'; fi
 reply "$second" 'Check the version.'
 expect 'Check the version.' 'second answer'
@@ -178,10 +178,10 @@ expect 'Check the version.' 'review includes the last answer'
 keys Escape
 expect '✓ resolved' 'cancelling review keeps it resolved'
 ask 'How often?'
-expect 'asked Pi' 'sending reopens with the same agent'
-expect '◷ waiting for Pi' 'reopened discussion is active'
+expect 'asked Amp' 'sending reopens with the same agent'
+expect '◷ waiting for Amp' 'reopened discussion is active'
 [[ $(bar) == *'💬 1 💭 1'* ]] || fail 'reopened thread missing from bottom bar'
-[[ $(cat "$work/message") == *'Pi (Reviewer): It avoids a read.'*'Pi (Reviewer): Check the version.'*'How often?'* ]] || fail 'lost resolved history'
+[[ $(cat "$work/message") == *'Amp (Reviewer): It avoids a read.'*'Amp (Reviewer): Check the version.'*'How often?'* ]] || fail 'lost resolved history'
 pending=$(id)
 keys ':'; type_ resolve; keys Enter
 expect '✓ resolved' 'can resolve while waiting'
@@ -238,10 +238,10 @@ F
 tmux_ new-window -c "$work" "$binary --diff file.patch 2>'$work/err3'; sleep 60"
 expect 'new version' 'opens a diff'
 keys g g j j; ask 'Why add?'; choose
-expect 'asked Pi' 'question on the replacement'
+expect 'asked Amp' 'question on the replacement'
 new_id=$(id)
 keys g g j; ask 'Why remove?'; choose
-expect 'asked Pi' 'independent question on the deleted line'
+expect 'asked Amp' 'independent question on the deleted line'
 expect '💭 2' 'bottom bar counts both open discussions'
 reply "$(id)" 'The old format expired.'
 expect 'The old format expired.' 'reply on deleted line'
@@ -251,10 +251,10 @@ reply "$new_id" 'The new format is smaller.'
 expect 'The new format is smaller.' 'reply on the replacement'
 keys Space Q
 expect 'new version  ✓ resolved' 'resolved replacement'
-expect 'old version  💭 Pi answered' 'deleted line still has its own open thread'
+expect 'old version  💭 Amp answered' 'deleted line still has its own open thread'
 expect '💭 1' 'only the unresolved discussion is counted'
 keys Space t; expect '[discussions]' 'a page with the discussions of a diff'
-expect 'old version  💭 Pi answered' 'with the one on the removed line'
+expect 'old version  💭 Amp answered' 'with the one on the removed line'
 keys j; expect 'new version  ✓ resolved' 'and the one that replaced it'
 keys ']' q; expect 'The old format expired.' '] q goes to a removed line'
 keys ']' q; expect 'The new format is smaller.' 'and on to the new one'

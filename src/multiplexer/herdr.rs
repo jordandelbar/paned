@@ -86,6 +86,10 @@ impl Multiplexer for Herdr {
         })
     }
 
+    fn screen(&self, address: &str) -> Result<String> {
+        Ok(String::from_utf8_lossy(&hc(&["read", address])?).into_owned())
+    }
+
     fn send(&self, address: &str, _: Option<u64>, text: &str) -> Result<()> {
         hc(&["send", address, text]).map(drop)
     }
