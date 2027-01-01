@@ -7,14 +7,14 @@ export PATH="$work/bin:$PATH" HC_TERMINAL_ID=t1
 mkdir -p "$work/bin" "$work/config/zed"
 echo '{ "vim_mode": true, "enable_language_server": false }' > "$work/config/zed/settings.json"
 seq -f 'line %g' 40 > "$work/a.txt"
-# Pi only answers in its terminal, so the test can answer for it.
+# Amp only answers in its terminal, so the test can answer for it.
 cat > "$work/bin/hc" <<'F'
 #!/bin/sh
 case "$1" in
   get) echo '{"labels":{"herdr.tab":"T"}}';;
   ls) two=
       if [ -e "$XDG_RUNTIME_DIR/two" ]; then two=',{"address":"t3","agent":"mu","status":"idle","cwd":"'"$XDG_RUNTIME_DIR"'"}'; fi
-      echo '{"terminals":[{"address":"t2","agent":"pi","status":"idle","cwd":"'"$XDG_RUNTIME_DIR"'"}'"$two"']}';;
+      echo '{"terminals":[{"address":"t2","agent":"amp","status":"idle","cwd":"'"$XDG_RUNTIME_DIR"'"}'"$two"']}';;
   send)
     if [ -e "$XDG_RUNTIME_DIR/blocked" ]; then echo busy >&2; exit 1; fi
     printf '%s\n' "$3" > "$XDG_RUNTIME_DIR/message";;
@@ -61,7 +61,7 @@ line 4
 ```
 Earlier discussion, for background only:
 You: Why these?
-Pi: To be safe.
+Amp: To be safe.
 Comment: drop them
 M
 echo 'ok: with the lines, the discussion and the comment'
@@ -72,20 +72,20 @@ keys Space m Tab; type_ 'alone'; keys Enter; expect '1 comment to send' 'writes 
 keys Space m; expect '💬 without discussion (tab: with): alone' 'which is remembered'; keys Escape
 keys Space M; sent 'Comment: alone' 'sends it'
 [[ $(cat "$work/message") != *'No idea.'* ]] || fail 'the discussion was sent'
-expect 'line 10  💭 Pi answered' 'and the discussion stays open'
+expect 'line 10  💭 Amp answered' 'and the discussion stays open'
 
 keys Space m; type_ 'later'; keys Enter; expect '1 comment to send' 'a comment'
 ask 'Sure?' 'Yes.' again
 keys Space M; sent 'No idea.' 'has the discussion from when it was written'
 [[ $(cat "$work/message") != *'Sure?'* ]] || fail 'the follow-up was sent'
-[[ $(screen) != *'💭 Pi answered'* ]] && fail 'one with a follow-up was resolved'
+[[ $(screen) != *'💭 Amp answered'* ]] && fail 'one with a follow-up was resolved'
 echo 'ok: one with a follow-up stays open'
 
 keys Space m; type_ 'kept'; keys Enter; expect '1 comment to send' 'another comment'
 keys ':' q '!' Enter; expect QUIT 'quits'
 start; expect '💬 kept' 'it comes back'
 keys Space m; expect '💬 with discussion (tab: without): kept' 'still with the discussion'; keys Enter
-keys Space M; sent $'Pi: Yes.\nComment: kept' 'and sends it'
+keys Space M; sent $'Amp: Yes.\nComment: kept' 'and sends it'
 
 # At the bottom of the screen, where the prompt could cover the line.
 keys g g 2 2 G
@@ -117,7 +117,7 @@ keys Space m; expect '(tab: without): change it' 'opens from inside'
 expect '│ Outer answer.' 'with its own discussion in the box'; without '│ Inner answer.' 'and not the one at the cursor'
 type_ ' now'; keys Enter; keys Space M; sent 'Comment: change it now' 'sends it'
 [[ $(cat "$work/message") == *'Outer answer.'* && $(cat "$work/message") != *'Inner answer.'* ]] || fail 'the wrong discussion was sent'
-keys g g; expect 'line 3  💭 Pi answered' 'the inner one stays open'; expect 'line 4  ✓ resolved' 'and the outer one is resolved'
+keys g g; expect 'line 3  💭 Amp answered' 'the inner one stays open'; expect 'line 4  ✓ resolved' 'and the outer one is resolved'
 
 # The box of a long answer says which keys scroll it, and the label stays in view.
 keys 1 0 G; ask 'Long?' "$(seq -f $'a longer point %g\n' 30)"
@@ -132,7 +132,7 @@ keys Tab; expect '💬 without discussion (tab: with): …' 'also after tab'; ke
 # An archived discussion and an open one on the same line.
 start
 keys 5 G; ask 'Old?' 'Old answer.'; keys Space A; expect 'archived' 'archives it'
-# Pi has answered here, so this has to go to another agent.
+# Amp has answered here, so this has to go to another agent.
 touch "$work/two"; keys Space q Tab; expect 'another agent' 'asks another one'
 rm "$work/message"; type_ 'Open?'; keys Enter
 eventually '[[ -s $work/message ]] || { keys Enter; false; }' 'it arrives'
@@ -184,7 +184,7 @@ open
 expect 'one 5  💬 bring it back' 'the marker is on the removed line after a restart'
 keys k Space m; expect '(tab: without): bring it back' 'which still has the comment'; keys Escape
 keys j Space m; prompt 'rename it' 'and the one on the new line'; keys Enter
-keys Space M; sent $'Pi: It was old.\nComment: bring it back' 'sends the first with its discussion'
+keys Space M; sent $'Amp: It was old.\nComment: bring it back' 'sends the first with its discussion'
 [[ $(cat "$work/message") == *$'new five\n```\nComment: rename it'* ]] || fail 'the second has only its line'
 
 # Two removed lines that are the same.

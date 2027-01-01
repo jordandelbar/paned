@@ -12,9 +12,9 @@ use unicode_width::UnicodeWidthChar as _;
 use super::{AgentTerminal, Foreground, Multiplexer, Place, Scope};
 
 /// Tmux does not know what an agent is, so these go by the name of their program.
-const AGENTS: &[&str] = &["claude", "codex", "pi"];
+const AGENTS: &[&str] = &["claude", "codex", "pi", "agy", "vibe"];
 /// These show as themselves, with the program that they run as their first argument.
-const INTERPRETERS: &[&str] = &["node", "bun", "sh", "bash", "python3"];
+const INTERPRETERS: &[&str] = &["node", "bun", "sh", "bash", "python"];
 /// Enough of the end of a message to recognize it on the screen.
 const TAIL: usize = 20;
 
@@ -71,7 +71,9 @@ fn processes() -> Result<String> {
 fn program(command: &[&str]) -> Option<String> {
     let name = |word: &&str| word.rsplit('/').next().unwrap_or_default().to_string();
     let first = name(command.first()?);
-    if INTERPRETERS.contains(&first.as_str()) {
+    // It can have its version behind it, such as `python3.14`.
+    let plain = first.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if INTERPRETERS.contains(&plain) {
         return command.get(1).map(name);
     }
     Some(first)
@@ -226,6 +228,10 @@ impl Multiplexer for Tmux {
         })
     }
 
+    fn screen(&self, address: &str) -> Result<String> {
+        tmux(&["capture-pane", "-p", "-t", address])
+    }
+
     fn send(&self, address: &str, process: Option<u64>, text: &str) -> Result<()> {
         // Two at once would share the buffer, or submit each other's text.
         static SENDING: Mutex<()> = Mutex::new(());
@@ -305,13 +311,17 @@ mod tests {
   40 40 40 pts/3 /usr/bin/paned
   41 40 40 pts/3 claude --print
   50 50 50 pts/11 claude
-  60 60 60 ttys003 /bin/sh /home/me/pi";
+  60 60 60 ttys003 /bin/sh /home/me/pi
+  70 70 70 pts/4 /opt/vibe/bin/python /home/me/.local/bin/vibe
+  80 80 80 pts/5 python3.14 /usr/bin/vibe --trust";
         let found = |tty| agent_on(tty, processes);
         assert_eq!(found("/dev/pts/1"), Some((20, "codex".into())));
         assert_eq!(found("/dev/pts/2"), None);
         assert_eq!(found("/dev/pts/3"), None);
         assert_eq!(found("/dev/pts/11"), Some((50, "claude".into())));
         assert_eq!(found("/dev/ttys003"), Some((60, "pi".into())));
+        assert_eq!(found("/dev/pts/4"), Some((70, "vibe".into())));
+        assert_eq!(found("/dev/pts/5"), Some((80, "vibe".into())));
         assert_eq!(found(""), None);
     }
 

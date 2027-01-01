@@ -52,12 +52,18 @@ Run `cargo run --locked -- src/features/ipc.rs` next to a local agent. Select so
 `space q` (`alt-q` in plain mode). Try "Why should a matching tab outrank a matching project?"
 Press Enter to ask.
 
-With Claude Code or Codex, a new chat answers. It gets your question and the selected lines, and can
-read the project but not change it. It has not seen why the code was written, so it says when it is
-guessing. To ask about that, press `tab` after `space q`: the answer then comes from a copy of the
-chat that is open in the agent's terminal, which itself stays untouched. This sends the whole chat
-along, so it can use a lot of tokens in a long one. A follow-up gets the earlier answers, and goes to
-a new chat again unless you press `tab`. The box says which chat each answer is from.
+With Claude Code, Codex, pi, Antigravity (`agy`) or Mistral Vibe, a new chat answers. It gets your
+question and the selected lines, and can read the project but not change it. Antigravity and Vibe can
+open files but not search in them, as they only search with commands. It has not seen why the code
+was written, so it says when it is guessing. To ask about that, press `tab` after `space q`: the
+answer then comes from a copy of the chat that is open in the agent's terminal, which itself stays
+untouched. This sends the whole chat along, so it can use a lot of tokens in a long one. A follow-up
+gets the earlier answers, and goes to a new chat again unless you press `tab`. The box says which
+chat each answer is from.
+
+Antigravity saves every chat, so Paned removes the one that answered from its list again. Pi does not
+say which chat it has open, so `tab` needs the end of the chat on its screen, or a chat with a name
+(`/name`).
 
 On failure, `space q` opens the question for retry, and an empty one removes it.
 
