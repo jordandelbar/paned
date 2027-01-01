@@ -84,8 +84,15 @@ pub struct Overview {
     total: usize,
     /// The filter was changed, and files that it shows may not be here yet.
     loading: bool,
+    /// Also those of files without changes. Opening one again updates the others of the same file,
+    /// which would refresh all pages again, and so on.
+    diffs: Vec<Entity<BufferDiff>>,
     _edits: Option<Subscription>,
     refresh: Option<Task<()>>,
+    /// The pause before a refresh is over, and now the files are being opened.
+    opening: bool,
+    /// Something changed in the meantime.
+    outdated: bool,
 }
 
 impl Root {
@@ -292,15 +299,25 @@ impl Root {
             kind.has_changes().then(|| (tab.id(), kind.clone()))
         });
         for (tab, kind) in pages.collect::<Vec<_>>() {
-            self.refresh_page(tab, kind, cx);
+            // Starting over each time could go on forever, as opening files can change things too.
+            match self.tabs.get_mut(tab).and_then(Tab::page_mut) {
+                Some(page) if page.opening => page.outdated = true,
+                _ => self.refresh_page(tab, kind, cx),
+            }
         }
     }
 
     fn refresh_page(&mut self, tab: TabId, kind: Page, cx: &mut Context<Self>) {
         let only = self.tabs.get(tab).and_then(Tab::page);
         let only = only.map_or_else(Only::default, |page| page.only.clone());
+        let again = kind.clone();
         let files = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
+            this.update(cx, |this, _| {
+                if let Some(page) = this.tabs.get_mut(tab).and_then(Tab::page_mut) {
+                    page.opening = true;
+                }
+            })?;
             if let Page::Since(since) = &kind {
                 return this
                     .update(cx, |this, cx| this.open_since(since, &only, cx))?
@@ -319,6 +336,10 @@ impl Root {
         let refresh = self.after(files, cx, move |this, files, window, cx| {
             if let Some(overview) = this.tabs.get_mut(tab).and_then(Tab::page_mut) {
                 overview.loading = false;
+                overview.opening = false;
+                if std::mem::take(&mut overview.outdated) {
+                    this.refresh_page(tab, again, cx);
+                }
             }
             let Changed { files, all } = match files {
                 Ok(changed) => changed,
@@ -339,6 +360,8 @@ impl Root {
         });
         if let Some(overview) = self.tabs.get_mut(tab).and_then(Tab::page_mut) {
             overview.refresh = Some(refresh);
+            overview.opening = false;
+            overview.outdated = false;
         }
     }
 
@@ -498,8 +521,11 @@ impl Root {
                     only: Only::default(),
                     total: 0,
                     loading: false,
+                    diffs: Vec::new(),
                     _edits: Some(edits),
                     refresh: None,
+                    opening: false,
+                    outdated: false,
                 };
                 overview.fill(files, BTreeSet::new(), cx);
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
@@ -632,14 +658,18 @@ impl Overview {
             only: Only::default(),
             total: 0,
             loading: false,
+            diffs: Vec::new(),
             _edits: None,
             refresh: None,
+            opening: false,
+            outdated: false,
         }
     }
 
     /// Shows these files, and leaves the ones in `kept` as they are.
     fn fill(&mut self, files: Vec<Listed>, kept: BTreeSet<PathKey>, cx: &mut App) {
         let mut shown = kept;
+        self.diffs = files.iter().filter_map(|file| file.diff.clone()).collect();
         self.page.update(cx, |page, cx| {
             let context = multibuffer_context_lines(cx);
             for Listed {

@@ -111,7 +111,10 @@ expect '5 changed' 'with what is not committed'; keys ':'; type_ '%s/^changed$/s
 only one.txt; expect '[all changes: one.txt, 2 of 2 files]' 'the unsaved file stays there too'; sleep 1; keys Space G; sleep 1
 expect '[all changes: one.txt, 2 of 2 files]' 'also when it is opened again'; expect '5 same 5' 'with the edit'
 keys ':' w Enter; expect '[all changes: one.txt, 1 of 1 files]' 'until it is saved'
-eventually '[[ $(sed -n 5p "$project/same.txt") == "same 5" ]]' 'which that page does'; keys ':' bc Enter
+eventually '[[ $(sed -n 5p "$project/same.txt") == "same 5" ]]' 'which that page does'
+only ''; expect '[all changes] | ' 'without the filter'; sleep 1
+echo 'line' >>"$project/three.txt"; expect '61 line' 'a file that is on both pages shows up'; git checkout -q three.txt; sleep 1; without '61 line' 'and goes again'
+keys ':' bc Enter
 only two.txt; expect 'two.txt, 1 of 6 files]' 'as before'
 sed -i '5s/.*/mine/' "$project/one.txt"
 tmux_ send-keys ':' 'only' Enter; expect '50 agent again' 'all files are back'
