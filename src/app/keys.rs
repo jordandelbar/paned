@@ -35,6 +35,7 @@ gpui::actions!(
         ShowOverview,
         PickCommit,
         PickProblem,
+        Preview,
         PickSymbol,
         PickProjectSymbol,
         ShowProblem,
@@ -121,6 +122,7 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &ShowProblem, window, cx| {
                 this.show_problem(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &Preview, _, cx| this.preview(cx)))
             .on_action(cx.listener(|this, _: &PickSymbol, _, cx| this.pick_symbol(cx)))
             .on_action(cx.listener(|this, _: &PickProjectSymbol, _, cx| {
                 this.pick_project_symbol(cx);

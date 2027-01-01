@@ -3,7 +3,7 @@ use std::{
     rc::Rc,
 };
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{
     App, KeyBinding, KeyBindingContextPredicate, KeyContext, UpdateGlobal as _, WindowAppearance,
 };
@@ -84,7 +84,10 @@ pub fn apply(mut user: Value, cell_height: f32, cx: &mut App) -> (Keys, String) 
 }
 
 pub fn settings() -> Result<Value> {
-    let path = paths::settings_file();
+    read_settings(paths::settings_file())
+}
+
+fn read_settings(path: &Path) -> Result<Value> {
     if !path.exists() {
         return Ok(json!({}));
     }
@@ -92,6 +95,35 @@ pub fn settings() -> Result<Value> {
     let value: Value = settings::parse_json_with_comments(&text)?;
     anyhow::ensure!(value.is_object(), "not a JSON object");
     Ok(value)
+}
+
+/// The program that shows markdown and its arguments, from `paned.markdown_viewer` in the settings of
+/// the project, if there is one to look at, or else in the user's own.
+pub fn markdown_viewer(project: Option<&Path>) -> Result<(String, Vec<String>)> {
+    let project = project.map(|root| root.join(".zed/settings.json"));
+    for path in project
+        .as_deref()
+        .into_iter()
+        .chain([&**paths::settings_file()])
+    {
+        let settings = read_settings(path).with_context(|| path.display().to_string())?;
+        let viewer = &settings["paned"]["markdown_viewer"];
+        if !viewer.is_null() {
+            return parse_command(viewer).with_context(|| {
+                format!(
+                    r#"paned.markdown_viewer has to be a list such as ["glow", "-p"], not {viewer}"#
+                )
+            });
+        }
+    }
+    Ok(("mdd".into(), Vec::new()))
+}
+
+fn parse_command(value: &Value) -> Option<(String, Vec<String>)> {
+    let words = value.as_array()?.iter();
+    let mut words = words.map(|word| word.as_str().map(String::from));
+    let program = words.next()??;
+    Some((program, words.collect::<Option<_>>()?))
 }
 
 fn defaults() -> Value {
@@ -193,6 +225,15 @@ fn theme_files() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_command() {
+        let parsed = parse_command(&json!(["glow", "-p"]));
+        assert_eq!(parsed, Some(("glow".into(), vec!["-p".into()])));
+        for wrong in [json!("glow -p"), json!([]), json!(["glow", 1])] {
+            assert_eq!(parse_command(&wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn overrides_keep_unrelated_user_settings() {

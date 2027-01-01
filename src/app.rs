@@ -8,7 +8,7 @@ pub mod shortcuts;
 pub mod start;
 pub mod tabs;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, process::Command};
 
 use crossterm::event::Event;
 use gpui::{Context, Entity, Subscription, Task, Window};
@@ -60,6 +60,8 @@ pub struct Root {
     pub search: Search,
     pub extensions: Option<Extensions>,
     pub notice: String,
+    /// Waits for the terminal, to show a file in it.
+    pub viewer: Option<Command>,
     pub explain: bool,
     pub popup: PopupArea,
     pub hints: Hints,

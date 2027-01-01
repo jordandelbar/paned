@@ -6975,6 +6975,7 @@ dependencies = [
  "serde",
  "serde_json",
  "settings",
+ "signal-hook 0.4.4",
  "tempfile",
  "theme",
  "theme_settings",
