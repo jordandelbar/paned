@@ -195,5 +195,18 @@ expect '│ Vibe (Tune the cache) ' 'under its title'; gone 'the copy is removed
 echo "{\"environment\":{\"working_directory\":\"$work/elsewhere\"}}" > "$work/vibe/unified/v1b-1/meta.json"
 echo '{"entry":{"session":{"preview":"Cache it"}}}' > "$work/vibe/unified/v1b-1/listing-summary.json"
 keys j; ask 'Untitled?' with; expect '│ Vibe (Cache it) ' 'or what was asked first, without one'
+# A restart keeps which chat each of them answered from.
+tmux_ kill-server; rm "$work/screen" "$work/refuse"
+tmux_ -f /dev/null new-session -d -x 110 -y 40 -c "$work" \
+  "$binary lines.rs 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
+expect '│ Vibe (Cache it) ' 'the discussions are back after a restart'
+again() { # again <line> <agent> <what it was asked with>
+  rm "$work/asked"; keys g g; for ((line = 1; line < $1; line++)); do keys j; done
+  keys Space q Tab; expect "💭 $2 with its chat" "a follow-up for $2"; type_ 'Still there?'; keys Enter
+  eventually "grep -qsF -- '$3' '$work/asked'" 'goes to the same chat'; expect "$2 replied" 'which answers'
+}
+again 5 Pi "--fork $chats/named.jsonl"
+again 7 Antigravity '--conversation a91-copy'
+again 10 Vibe '--resume v1b-1'
 [[ ! -e $work/sends ]] || fail 'a question reached a terminal'
 echo 'all good'

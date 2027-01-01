@@ -9,6 +9,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 use futures::{AsyncBufReadExt as _, AsyncWriteExt as _, StreamExt as _, io::BufReader};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use util::command::{Stdio, new_command};
 
@@ -30,7 +31,7 @@ enum Kind {
     Vibe,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) enum Session {
     Codex(String),
     /// The file of the chat.

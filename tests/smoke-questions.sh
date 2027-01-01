@@ -127,6 +127,12 @@ echo 'ok: no Codex questions reached the agent terminal'
 rm "$work/solo"
 keys ':' q Enter; expect QUIT 'close the first instance'
 stop
+# Only the comment is needed again.
+for file in "$XDG_STATE_HOME"/paned/*.json; do
+  sed -i.old '/^  "discussions": \[$/,/^  \],$/c\
+  "discussions": [],
+' "$file"; rm "$file.old"
+done
 tmux_ -f /dev/null new-session -d -x 90 -y 24 -c "$work" \
   "$binary example.rs 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
 expect 'NORMAL | example.rs' 'restart for terminal delivery'
@@ -194,6 +200,10 @@ keys Enter; expect 'sent 1 comment' 'only the batch comment is sent'
 # A second instance in the same folder asks via the clipboard.
 tmux_ set -s set-clipboard on
 tmux_ new-window -c "$work" "env -u HC_TERMINAL_ID $binary example.rs 2>'$work/err2'; sleep 60"
+expect '✓ resolved' 'the saved discussion with Amp'
+ask 'Still there?'; expect 'question copied' 'a follow-up is copied where Amp cannot be reached'
+tmux_ kill-window
+tmux_ new-window -c "$work" "env -u HC_TERMINAL_ID XDG_STATE_HOME=$work/state2 $binary example.rs 2>'$work/err2'; sleep 60"
 expect 'NORMAL | example.rs' 'second instance opens'
 ask 'What does this return?'
 expect 'question copied' 'outside herdr the prompt goes to the clipboard'
@@ -260,7 +270,7 @@ keys ']' q; expect 'The old format expired.' '] q goes to a removed line'
 keys ']' q; expect 'The new format is smaller.' 'and on to the new one'
 # Plain mode and Vim share the same resolve action as Helix.
 for mode in plain vim; do
-  stop
+  stop; rm -rf "$XDG_STATE_HOME/paned"
   if [[ $mode == plain ]]; then
     echo '{"enable_language_server":false}' > "$work/config/zed/settings.json"
   else
@@ -279,7 +289,7 @@ for mode in plain vim; do
 done
 
 # With a known session, both agents answer from a copy of their chat.
-stop
+stop; rm -rf "$XDG_STATE_HOME/paned"
 echo '{ "helix_mode": true, "enable_language_server": false }' > "$work/config/zed/settings.json"
 mkdir -p "$work/claude/sessions" "$work/codex" "$work/elsewhere"
 echo "{\"sessionId\":\"c1a-2\",\"cwd\":\"$work/elsewhere\"}" > "$work/claude/sessions/42.json"
@@ -443,8 +453,17 @@ expect 'next();  ✓ archived' 'which leaves the discussion in the archive'
 keys /; type_ 'one'; keys Enter; expect '│ Codex (new chat) ' 'the archived one of two on a line'
 keys Space q; expect '💭 Codex (tab: with its chat):' 'a follow-up goes to the one in the box'; keys Escape
 keys Space A; expect 'one();  💭 Claude answered  ✓ Codex resolved' 'and only that one leaves the archive'
-keys ':' q Enter
-expect '2 open discussions would be lost' 'quitting warns about open discussions'
 [[ ! -e $work/sends ]] || fail 'a forked question reached the terminal'
-keys ':' q '!' Enter; expect QUIT 'discards discussions'
+keys ':' q Enter; expect QUIT 'quits without a warning, as discussions are saved'
+# After a restart, a follow-up still knows the history and the chat.
+stop
+tmux_ -f /dev/null new-session -d -x 90 -y 24 -c "$work" \
+  "$binary lines.rs 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
+expect 'one();  💭 Claude answered  ✓ Codex resolved' 'discussions are back after a restart'
+keys g g; rm -f "$work/prompt" "$work/asked"
+keys Space q Tab Tab; expect '💭 Codex (tab: with its chat):' 'with their agents'; keys Escape
+keys Space q Tab; expect '💭 Claude with its chat' 'and the chat'
+type_ 'Remember?'; keys Enter
+eventually '[[ $(cat "$work/prompt") == *"Why two?"*"Question: Remember?"* ]]' 'a follow-up has the history'
+eventually '[[ $(cat "$work/asked") == *"--resume c1a-2"* ]]' 'and goes to the same chat'
 echo 'all good'

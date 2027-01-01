@@ -56,6 +56,8 @@ smoke_tests! {
     comments_selection => "smoke-comments-selection.sh",
     config => "smoke-config.sh",
     diff_viewer => "smoke-diff-viewer.sh",
+    discussion_restart => "smoke-discussion-restart.sh",
+    discussion_restart_edits => "smoke-discussion-restart-edits.sh",
     discussions => "smoke-discussions.sh",
     edit => "smoke-edit.sh",
     ext => "smoke-ext.sh",
