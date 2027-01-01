@@ -12,6 +12,9 @@ use crate::zed::mode::Keys;
 
 const WIDTH: usize = 46;
 
+/// `docs/icon.svg` in characters.
+const ICON: [&str; 4] = ["╭────╮", "│ █  │", "├────╯", "╵"];
+
 fn lines(folder: &Path, colors: &ThemeColors, cx: &App) -> Vec<popup::Text> {
     let muted = Look::colored(colors.text_muted);
     let key = Look::colored(colors.text_accent);
@@ -24,7 +27,9 @@ fn lines(folder: &Path, colors: &ThemeColors, cx: &App) -> Vec<popup::Text> {
         || folder.display().to_string(),
         |inside| format!("~/{}", inside.display()),
     );
-    let mut lines = vec![popup::text("paned", title), popup::text(&folder, muted)];
+    let mut lines = ICON.map(|row| popup::text(row, key)).to_vec();
+    lines[1].extend(popup::text("  Paned", title));
+    lines[2].extend(popup::text(&format!("  {folder}"), muted));
     // In herdr alt-d does something else, and f8 always goes on to the next error.
     let error = if *cx.global::<Keys>() == Keys::Plain {
         ("Docs, or the next error", "space k, f8")
