@@ -54,9 +54,24 @@ git add .; git commit -qm 'fourth step'; sleep 1.5
 expect '50 agent again' 'and stays when it is committed'; expect '[since main]' 'on the same page'
 
 # Too many files for one page.
+keys Space g; expect '6 changed files' 'space g lists the files on the page'
+expect 'one.txt  +1 -1' 'also committed ones, with how much changed'; type_ 'two'; expect '> two.txt' 'finds one'
+keys Enter; expect '[since main] | two.txt | 5:1' 'and goes to its change on the page'
+keys i; type_ 'by me '; expect '5 by me agent in two' 'where it can be edited'; keys Escape u; without 'by me' 'and undone'
+keys Space g; expect '6 changed files' 'lists them again'
+keys Up Up; expect '> two.txt' 'selects one'; echo 'one more' >"$project/aaa.txt"
+expect '7 changed files' 'a new file shows up in the open list'; expect 'aaa.txt  +1 -0' 'with its lines'
+expect '> two.txt' 'and the same one is selected'
+rm "$project/aaa.txt"; expect '6 changed files' 'until it is gone'; expect '> two.txt' 'still the same one'; keys Escape
+keys ':'; type_ '%s/agent in two/two 5/'; keys Enter; expect '1 replaced' 'puts an old line back without saving'; sleep 1
+keys Space g; expect '6 changed files' 'the file is still listed'; expect 'two.txt  +0 -0' 'without changes'; type_ 'two'; keys Enter
+expect '[since main] | two.txt' 'and can be gone to'; keys u; expect '5 agent in two' 'and the change is back'
+keys Space g; type_ 'gone'; expect '> gone.txt  +0 -1' 'finds a deleted file'
+keys Enter; expect '[since main] | gone.txt | ' 'and goes there'
 only() { keys ':'; type_ "only $1"; keys Enter; }
 only three.txt; expect '[since main: three.txt, 1 of 6 files]' 'shows only some files'
 expect '50 agent again' 'with their changes'; without 'agent in two' 'and not the others'
+keys Space g; expect '1 changed files' 'space g lists only those too'; keys Escape
 sed -i '55s/.*/and again/' "$project/three.txt"; expect '55 and again' 'keeps up with those'
 echo 'one more' >"$project/more.txt"; expect 'three.txt, 1 of 7 files]' 'and only counts a new one'
 git checkout -q three.txt; rm "$project/more.txt"; expect 'three.txt, 1 of 6 files]' 'also when it is gone'
@@ -99,7 +114,10 @@ keys ':' w Enter; expect '[all changes: one.txt, 1 of 1 files]' 'until it is sav
 eventually '[[ $(sed -n 5p "$project/same.txt") == "same 5" ]]' 'which that page does'; keys ':' bc Enter
 only two.txt; expect 'two.txt, 1 of 6 files]' 'as before'
 sed -i '5s/.*/mine/' "$project/one.txt"
+tmux_ send-keys ':' 'only' Enter; expect '50 agent again' 'all files are back'
+tmux_ send-keys ':' 'only two.txt' Enter Space g; expect '1 changed files' 'right after a filter it lists only what is left'; keys Escape
 only nothing; expect 'nothing, 0 of 6 files]' 'says when nothing matches'
+keys Space g; expect '0 changed files' 'also in the list'; keys Escape
 only '[a'; expect 'error parsing glob' 'says what is wrong with a filter'
 only ''; expect '[since main] | ' 'shows everything again'; expect '5 mine' 'with all changes'
 

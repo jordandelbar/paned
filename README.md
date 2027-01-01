@@ -24,6 +24,7 @@ agent, to follow what it does, review it and send comments back.
   since the one you pick, on a page like that one. It starts at the point where the branch left main.
 - **Skip what you need not review**: on those pages `:only src/ *.rs !*.lock` shows only some of the
   files, and `:only` shows them all again. The tab says how many there are.
+  `space g` lists the files on the page and goes to the one you pick.
 - **Inspect any commit or patch**: pipe a unified diff into `paned --diff` for a read-only view with
   syntax highlighting and word-level diffs, or `paned --send-diff` to update a `[diff]` tab in an
   already-running `paned` in the same herdr tab, space or project.

@@ -330,6 +330,7 @@ impl Root {
                 }
             };
             this.update_page(tab, list_changed(files.into_iter().flatten(), cx), all, cx);
+            this.refresh_changes_picker(cx);
             if let Some(tab) = this.tabs.get(tab) {
                 tab.editor
                     .update(cx, |editor, cx| leave_gone_line(editor, window, cx));
@@ -617,7 +618,7 @@ fn list_changed(
 }
 
 impl Page {
-    fn has_changes(&self) -> bool {
+    pub fn has_changes(&self) -> bool {
         matches!(self, Self::Changes | Self::Since(_))
     }
 }

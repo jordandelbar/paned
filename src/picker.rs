@@ -16,6 +16,7 @@ use std::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use gpui::{Context, Entity, Task, Window};
 use language::{Buffer, Point};
+use multi_buffer::Anchor;
 
 use crate::{
     app::{Root, tabs::TabId},
@@ -33,6 +34,8 @@ const FRAME_ROWS: usize = 3;
 pub enum Target {
     File(PathBuf),
     Tab(TabId),
+    /// A change on the page that is shown.
+    Change(Anchor),
     Buffer {
         buffer: Entity<Buffer>,
         path: PathBuf,
@@ -259,7 +262,8 @@ impl Root {
             Kind::Files => self.find_files(cx),
             Kind::ProjectSymbols => self.find_symbols(cx),
             Kind::Changes => {
-                let files = self.changed_files(cx);
+                let files = self.changes_on_page(cx);
+                let files = files.unwrap_or_else(|| self.changed_files(cx));
                 self.filter_entries(Some(files), cx);
             }
             Kind::Problems
@@ -326,6 +330,12 @@ impl Root {
             Target::Tab(tab) => {
                 self.after(async {}, cx, move |this, (), window, cx| {
                     this.jump_to_tab(tab, window, cx);
+                })
+                .detach();
+            }
+            Target::Change(at) => {
+                self.after(async {}, cx, move |this, (), window, cx| {
+                    this.go_to_change_at(at, window, cx);
                 })
                 .detach();
             }
