@@ -13,7 +13,6 @@ start() { # start <argument...>
   tmux_ set -s set-clipboard on
 }
 open() { start a.txt; expect 'NORMAL | a.txt' 'opens'; }
-bar() { screen | tail -1; }
 tmux_buffer() { tmux_ show-buffer 2>/dev/null; }
 ask() { # ask <question> [answer]
   keys Space q; type_ "$1"; keys Enter; expect 'question copied' "asks $1"
@@ -55,7 +54,7 @@ keys ':'; type_ 'e new.txt'; keys Enter; expect 'new.txt' 'a new file'
 keys i; type_ 'brand new'; keys Escape; ask 'Why new?' 'It was missing.'
 keys Space m; type_ 'name it'; keys Enter; expect '1 comment to send' 'with a comment'
 eventually "grep -q 'name it' '$work'/state/paned/*.json && grep -q '\"unsaved\"' '$work'/state/paned/*.json" 'saved with its text'
-start b.txt; expect 'b.txt | 1:1' 'another file first'; [[ $(bar) == *'💬 1 💭 1'* ]] || fail 'the new file counts as gone'
+start b.txt; expect 'b.txt | 1:1' 'another file first'; expect '💬 1 💭 1' 'and the new file is not gone'
 [[ ! -e $work/new.txt ]] || fail 'the new file was created'
 start .; expect 'brand new  💬 name it  💭 Agent answered' 'and both are back in the project'
 # A removed line, which only a page with the changes shows.
@@ -71,8 +70,15 @@ all_changes() { eventually '[[ $(screen) == *"[all changes]"* ]] || { keys Space
 changes; all_changes; keys g g ']' c k; ask 'Why gone?' 'It was old.'
 eventually "grep -q 'It was old' '$work'/state/paned/*.json" 'is saved'
 changes; expect 'new five  💭 Agent answered' 'in the file it is beside what replaced the line'
+# The diff loads later, and has the removed line without showing it. The second key is only drawn after
+# paned looked for that line.
+expect '▎   5 new five' 'its diff is there'
+keys j; expect 'a.txt | 2:1' 'a key'; keys j; expect 'a.txt | 3:1' 'and another one'
+expect 'new five  💭 Agent answered' 'it stays beside what replaced the line' 10
 all_changes; expect 'one 5  💭 Agent answered' 'and on the page with the removed line again'
 without 'new five  💭' 'and not on the new one'
+keys ':'; type_ 'e a.txt'; keys Enter; expect 'NORMAL | a.txt' 'goes back to the file'
+expect 'new five  💭 Agent answered' 'it is beside what replaced the line again'
 # Terminal agents, where a restart can give another one the same address.
 fresh; mkdir "$work/bin"; export PATH="$work/bin:$PATH"
 cat > "$work/bin/hc" <<'F'

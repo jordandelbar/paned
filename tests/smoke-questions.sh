@@ -81,7 +81,7 @@ tmux_ -f /dev/null new-session -d -x 90 -y 24 -c "$work" \
 expect 'NORMAL | example.rs' 'opens file'
 keys Space m; type_ 'ordinary comment'; keys Enter
 bar() { screen | tail -1; }
-[[ $(bar) == *'💬 1'* && $(bar) != *'💭'* ]] || fail 'draft alone counts as a discussion'
+eventually '[[ $(bar) == *"💬 1"* && $(bar) != *💭* ]]' 'a draft alone is no discussion'
 ask() { keys Space q; eventually '[[ $(bar) == 💭* ]]' 'question prompt starts with a thought bubble'; type_ "$1"; keys Enter; }
 id() { sed -n '1s/^\[Paned question \(.*\)\]$/\1/p' "$work/message"; }
 choose() { expect '2 agents, choose who gets the question' 'pick an agent'; type_ "$agent"; keys Enter; }

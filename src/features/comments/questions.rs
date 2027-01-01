@@ -516,20 +516,26 @@ impl Root {
         }
     }
 
-    /// A restored discussion about deleted lines is beside what replaced them, until a page shows the
-    /// old text.
+    /// A discussion about deleted lines is beside what replaced them, unless this page shows the old
+    /// text.
     pub fn find_deleted_lines(&mut self, cx: &App) {
-        let is_lost = |t: &&mut Thread| matches!(t.question.deleted, Some((None, _)));
-        let mut lost = self.comments.threads.iter_mut().filter(is_lost).peekable();
-        if lost.peek().is_none() {
+        let threads = self.comments.threads.iter_mut();
+        let mut threads = threads.filter(|t| t.question.deleted.is_some()).peekable();
+        if threads.peek().is_none() {
             return;
         }
         let page = self.tabs.current().editor.read(cx).buffer().read(cx);
         let snapshot = page.snapshot(cx);
-        for thread in lost {
-            if let Some((old, rows)) = thread.question.removed_on(&snapshot, cx) {
-                thread.question.deleted = Some((Some(old), rows));
+        for thread in threads {
+            let old = thread
+                .question
+                .removed_on(&snapshot, cx)
+                .map(|(old, _)| old);
+            if old.is_some() {
                 thread.diff = page.diff_for(thread.question.buffer.read(cx).remote_id());
+            }
+            if let Some((shown, _)) = &mut thread.question.deleted {
+                *shown = old;
             }
         }
     }
