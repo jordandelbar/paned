@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Exercise the real CLI and sockets, with two fake agents and no real terminal sends.
 set -euo pipefail
+# One that only answers in its terminal.
+agent=pi
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 export COLORFGBG="0;15" CLAUDE_CONFIG_DIR="$work/claude" CODEX_HOME="$work/codex"
@@ -16,7 +18,7 @@ case "$1" in
          exit 0
        fi
        title='⠋ Fix the cache | demo' app=codex
-       if [ "$2" = t2 ]; then title=Reviewer app=claude; fi
+       if [ "$2" = t2 ]; then title=Reviewer app=pi; fi
        if [ -e "$XDG_RUNTIME_DIR/title" ]; then title=$(cat "$XDG_RUNTIME_DIR/title"); fi
        status="{\"app\":\"$app\"}"
        if [ -e "$XDG_RUNTIME_DIR/quit" ]; then status=null; fi
@@ -29,7 +31,7 @@ case "$1" in
         echo '{"terminals":[{"address":"t3","agent":"codex","cwd":"/x/demo","status":"idle"}]}'
         exit 0
       };; esac
-      echo '{"terminals":[{"address":"t2","agent":"claude","status":"idle"},{"address":"t3","agent":"codex","cwd":"/x/demo","status":"idle"}]}';;
+      echo '{"terminals":[{"address":"t2","agent":"'"$(cat "$XDG_RUNTIME_DIR/agent" 2>/dev/null || echo pi)"'","status":"idle"},{"address":"t3","agent":"codex","cwd":"/x/demo","status":"idle"}]}';;
   send)
     echo "$2" >> "$XDG_RUNTIME_DIR/sends"
     if [ -e "$XDG_RUNTIME_DIR/blocked" ]; then echo busy >&2; exit 1; fi
@@ -41,12 +43,8 @@ cat > "$work/bin/codex" <<'F'
 #!/bin/sh
 set -eu
 options='exec --sandbox read-only --skip-git-repo-check --color never'
-if [ -e "$CODEX_HOME/session_index.jsonl" ]; then
-  echo "$*" > "$XDG_RUNTIME_DIR/asked"
-  case "$*" in "$options fork --ephemeral c0de-"[12]" -") ;; *) exit 1;; esac
-else
-  [ "$*" = "$options --ephemeral -" ]
-fi
+echo "$*" > "$XDG_RUNTIME_DIR/asked"
+case "$*" in "$options --ephemeral -"|"$options fork --ephemeral c0de-"[12]" -") ;; *) exit 1;; esac
 [ -z "${HC_TERMINAL_ID-}" ] && [ -z "${CODEX_THREAD_ID-}" ]
 [ "$PWD" = "$XDG_RUNTIME_DIR" ]
 cat > "$XDG_RUNTIME_DIR/prompt"
@@ -61,8 +59,14 @@ F
 cat > "$work/bin/claude" <<'F'
 #!/bin/sh
 set -eu
-[ "$*" = "--print --resume c1a-2 --fork-session --no-session-persistence --strict-mcp-config --tools Read,Grep,Glob --add-dir $XDG_RUNTIME_DIR" ]
-[ -z "${HC_TERMINAL_ID-}" ] && [ "$PWD" = "$XDG_RUNTIME_DIR/elsewhere" ]
+echo "$*" > "$XDG_RUNTIME_DIR/asked"
+options="--no-session-persistence --strict-mcp-config --tools Read,Grep,Glob --add-dir $XDG_RUNTIME_DIR"
+case "$*" in
+  "--print $options") [ "$PWD" = "$XDG_RUNTIME_DIR" ];;
+  "--print --resume c1a-2 --fork-session $options") [ "$PWD" = "$XDG_RUNTIME_DIR/elsewhere" ];;
+  *) exit 1;;
+esac
+[ -z "${HC_TERMINAL_ID-}" ]
 cat > "$XDG_RUNTIME_DIR/prompt"
 case "$(cat "$XDG_RUNTIME_DIR/prompt")" in
   *'Question: Format?'*) printf 'Use `cache` and **never** a Vec<String>.\n\n- first\n- second one that is long enough to need another line in the box it is shown in\n  - nested\n\n```rust\nfn main() {}\n```\n';;
@@ -79,14 +83,14 @@ bar() { screen | tail -1; }
 [[ $(bar) == *'💬 1'* && $(bar) != *'💭'* ]] || fail 'draft alone counts as a discussion'
 ask() { keys Space q; eventually '[[ $(bar) == 💭* ]]' 'question prompt starts with a thought bubble'; type_ "$1"; keys Enter; }
 id() { sed -n '1s/^\[Paned question \(.*\)\]$/\1/p' "$work/message"; }
-choose() { expect '2 agents, choose who gets the question' 'pick an agent'; type_ claude; keys Enter; }
+choose() { expect '2 agents, choose who gets the question' 'pick an agent'; type_ "$agent"; keys Enter; }
 # Selecting Codex starts a fresh process. Even a failed turn must never paste into a pane.
 ask 'Failure?'
-expect 'Codex (new chat without history, read-only)' 'picker says that Codex has no history'
-expect 'Claude t2, Reviewer (visible in terminal)' 'picker warns about visible delivery'
+expect 'Codex (new chat, read-only)' 'picker says that Codex has no history'
+expect 'Pi t2, Reviewer (visible in terminal)' 'picker warns about visible delivery'
 type_ codex; keys Enter
 expect 'offline' 'background failure is shown'
-keys Space q; expect '💭 Codex (tab: another agent): Failure?' 'failed question stays editable'
+keys Space q; expect '💭 Codex (tab: with its chat): Failure?' 'failed question stays editable'
 keys C-u; type_ 'Explain?'; keys Enter
 expect 'First answer.' 'answer in the discussion'
 expect '💭 Codex answered' 'name in the marker'
@@ -96,24 +100,24 @@ prompt=$(cat "$work/prompt")
 ask 'Follow up?'
 expect 'Second answer.' 'follow-up stays in Paned'
 [[ $(bar) == *'💬 1 💭 1'* ]] || fail 'one comment and one discussion after a follow-up'
-[[ $(cat "$work/prompt") == *'You: Explain?'*'Codex: First answer.'*'Question: Follow up?'* ]] || fail 'background history'
+[[ $(cat "$work/prompt") == *'You: Explain?'*'Codex (new chat): First answer.'*'Question: Follow up?'* ]] || fail 'background history'
 expect 'space Q resolve' 'reply notice advertises the shortcut'
 keys Space Q
 expect '✓ resolved' 'shortcut resolves the background discussion'
 [[ $(bar) == *'💬 1'* && $(bar) != *'💭'* ]] || fail 'resolved discussion still counted'
-# Codex is in this tab and Claude in another one of the same space.
+# Codex is in this tab and Pi in another one of the same space.
 touch "$work/tabs"
 keys j; ask 'Other tab?'
 expect '2 agents, choose who gets the question' 'agents in other tabs of the space are offered'
-expect 'Claude t2 (visible in terminal)' 'with the one in the other tab'
-keys Escape; keys Space q; expect '💭 Other tab?' 'not sent yet'; keys C-u Enter
+expect 'Pi t2 (visible in terminal)' 'with the one in the other tab'
+keys Escape; keys Space q; expect "💭 new chat (tab: the agent's chat): Other tab?" 'not sent yet'; keys C-u Enter
 expect 'unsent question removed' 'and removed again'
 rm "$work/tabs"
 touch "$work/solo"
 keys Space Q; expect 'no discussion here' 'shortcut on an unrelated line'
 ask 'Slow?'
 expect '◷ waiting for Codex' 'single nearby Codex is automatic'
-expect '│ ◷ Codex is thinking…' 'the box shows that an answer is coming'
+expect '│ ◷ Codex (new chat) is thinking…' 'the box shows that an answer is coming'
 eventually '[[ -s $work/pid ]]' 'separate CLI started'
 keys ':'; type_ resolve; keys Enter
 eventually '! kill -0 "$(cat "$work/pid")" 2>/dev/null' 'resolving stops the background process'
@@ -130,9 +134,9 @@ ask 'Why cache?'
 touch "$work/blocked"; choose
 expect 'question failed: busy' 'failed send keeps the draft'
 rm "$work/blocked"
-keys Space q; expect '💭 Why cache?' 'retry without retyping'; keys Enter; choose
-expect 'asked Claude' 'immediate delivery'
-expect '◷ waiting for Claude' 'pending marker beside the code'
+keys Space q; expect 'chat): Why cache?' 'retry without retyping'; keys Enter; choose
+expect 'asked Pi' 'immediate delivery'
+expect '◷ waiting for Pi' 'pending marker beside the code'
 first=$(id)
 [[ -n $first && $(cat "$work/to") == t2 ]] || fail 'wrong agent or missing id'
 message=$(cat "$work/message")
@@ -141,15 +145,15 @@ reply() { "${PANED_TEST_BINARY:-$paned}" reply "$@"; }
 if reply "$first" '' 2>/dev/null; then fail 'accepted empty reply'; fi
 reply "$first" 'It avoids a read.'
 expect 'It avoids a read.' 'answer at the cursor'
-expect '💭 Claude answered' 'answered marker'
+expect '💭 Pi answered' 'answered marker'
 keys j; without 'It avoids' 'box closes off the line'
 # On One Light the blue overlay blends with the editor's #fafafa background.
 blue='48;2;216;236;251m'
 [[ $(screen -e | sed -n '1p') == *"$blue"* ]] || fail 'discussion line stays blue away from the cursor'
 keys k; ask 'What if stale?'
-expect 'asked Claude' 'follow-up goes directly to the same agent'
+expect 'asked Pi' 'follow-up goes directly to the same agent'
 second=$(id)
-[[ $first != "$second" && $(cat "$work/message") == *'Why cache?'*'Claude (Reviewer): It avoids a read.'*'What if stale?'* ]] || fail 'history or turn id'
+[[ $first != "$second" && $(cat "$work/message") == *'Why cache?'*'Pi (Reviewer): It avoids a read.'*'What if stale?'* ]] || fail 'history or turn id'
 if reply "$first" 'too late' 2>/dev/null; then fail 'accepted stale reply'; fi
 reply "$second" 'Check the version.'
 expect 'Check the version.' 'second answer'
@@ -173,10 +177,10 @@ expect 'Check the version.' 'review includes the last answer'
 keys Escape
 expect '✓ resolved' 'cancelling review keeps it resolved'
 ask 'How often?'
-expect 'asked Claude' 'sending reopens with the same agent'
-expect '◷ waiting for Claude' 'reopened discussion is active'
+expect 'asked Pi' 'sending reopens with the same agent'
+expect '◷ waiting for Pi' 'reopened discussion is active'
 [[ $(bar) == *'💬 1 💭 1'* ]] || fail 'reopened thread missing from bottom bar'
-[[ $(cat "$work/message") == *'Claude (Reviewer): It avoids a read.'*'Claude (Reviewer): Check the version.'*'How often?'* ]] || fail 'lost resolved history'
+[[ $(cat "$work/message") == *'Pi (Reviewer): It avoids a read.'*'Pi (Reviewer): Check the version.'*'How often?'* ]] || fail 'lost resolved history'
 pending=$(id)
 keys ':'; type_ resolve; keys Enter
 expect '✓ resolved' 'can resolve while waiting'
@@ -233,10 +237,10 @@ F
 tmux_ new-window -c "$work" "$binary --diff file.patch 2>'$work/err3'; sleep 60"
 expect 'new version' 'opens a diff'
 keys g g j j; ask 'Why add?'; choose
-expect 'asked Claude' 'question on the replacement'
+expect 'asked Pi' 'question on the replacement'
 new_id=$(id)
 keys g g j; ask 'Why remove?'; choose
-expect 'asked Claude' 'independent question on the deleted line'
+expect 'asked Pi' 'independent question on the deleted line'
 expect '💭 2' 'bottom bar counts both open discussions'
 reply "$(id)" 'The old format expired.'
 expect 'The old format expired.' 'reply on deleted line'
@@ -246,10 +250,10 @@ reply "$new_id" 'The new format is smaller.'
 expect 'The new format is smaller.' 'reply on the replacement'
 keys Space Q
 expect 'new version  ✓ resolved' 'resolved replacement'
-expect 'old version  💭 Claude answered' 'deleted line still has its own open thread'
+expect 'old version  💭 Pi answered' 'deleted line still has its own open thread'
 expect '💭 1' 'only the unresolved discussion is counted'
 keys Space t; expect '[discussions]' 'a page with the discussions of a diff'
-expect 'old version  💭 Claude answered' 'with the one on the removed line'
+expect 'old version  💭 Pi answered' 'with the one on the removed line'
 keys j; expect 'new version  ✓ resolved' 'and the one that replaced it'
 keys ']' q; expect 'The old format expired.' '] q goes to a removed line'
 keys ']' q; expect 'The new format is smaller.' 'and on to the new one'
@@ -281,38 +285,56 @@ echo "{\"sessionId\":\"c1a-2\",\"cwd\":\"$work/elsewhere\"}" > "$work/claude/ses
 echo '{"id":"c0de-1","thread_name":"Fix the cache"}' > "$work/codex/session_index.jsonl"
 printf 'one();\ntwo();\nthree();\nfour();\n' > "$work/lines.rs"
 rm -f "$work/sends"
+agent=claude; echo claude > "$work/agent"
 tmux_ -f /dev/null new-session -d -x 90 -y 24 -c "$work" \
   "$binary lines.rs 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
 expect 'NORMAL | lines.rs' 'opens for forked chats'
 ask 'Why two?'
-expect 'Codex t3, Fix the cache (copy of its chat, read-only)' 'picker offers a copy of the Codex chat'
-expect 'Claude t2, Reviewer (copy of its chat, read-only)' 'picker offers a copy of the Claude chat'
+expect 'Codex (new chat, read-only)' 'picker offers a new Codex chat'
+expect 'Claude (new chat, read-only)' 'picker offers a new Claude chat'
 keys Escape
-keys Space q; expect '💭 Why two?' 'cancelled question is a draft'
+keys Space q; expect "💭 new chat (tab: the agent's chat): Why two?" 'cancelled question is a draft'
 keys C-u Enter
 expect 'unsent question removed' 'empty text removes an unsent question'
 [[ $(bar) != *'💭'* ]] || fail 'removed question still counted'
-ask 'Why two?'; choose
+# The chat of the agent knows why, but is only sent along when asked for.
+keys Space q Tab; expect "💭 the agent's chat (tab: new chat):" 'tab asks with the chat of the agent'
+type_ 'Why two?'; keys Enter
+expect 'Codex t3, Fix the cache (copy of its chat, read-only)' 'picker offers a copy of the Codex chat'
+expect 'Claude t2, Reviewer (copy of its chat, read-only)' 'picker offers a copy of the Claude chat'
+keys Escape; keys Space q; expect "💭 the agent's chat (tab: new chat): Why two?" 'an unsent question keeps the choice'
+keys Enter; choose
 expect 'From our chat.' 'Claude answers from its chat'
+expect '│ Claude (Reviewer) ' 'the answer says which chat it is from'
+[[ $(cat "$work/asked") == *'--resume c1a-2'* ]] || fail 'not a copy of the chat'
 [[ $(cat "$work/prompt") == *'answer from our conversation'*'one();'* ]] || fail 'fork prompt'
 # A selection that only overlaps a discussion must send its own lines.
 keys x x x; ask 'And these?'; expect '2 agents' 'a larger selection is a new discussion'; type_ codex; keys Enter
 expect '💭 2' 'both discussions are open'
 eventually '[[ $(cat "$work/prompt") == *"three();"*"Question: And these?"* ]]' 'all selected lines are sent'
 [[ $(cat "$work/prompt") != *'Why two?'* ]] || fail 'history of another discussion was sent'
-expect 'First answer.' 'Codex answers from a copy of its chat'
-expect '│ Codex (Fix the cache) ' 'the answer says which chat it is from'
+[[ $(cat "$work/prompt") == *'you have not seen the conversation'* ]] || fail 'a new chat must say when it guesses'
+expect 'First answer.' 'Codex answers'
+expect '│ Codex (new chat) ' 'from a new chat'
+[[ $(cat "$work/asked") != *fork* ]] || fail 'the chat was sent along without asking for it'
 without 'From our chat.' 'only the discussion of the selection is shown'
 # The terminal of the agent can have another chat by now.
 echo 'Something new | demo' > "$work/title"
 echo '{"id":"c0de-2","thread_name":"Something new"}' >> "$work/codex/session_index.jsonl"
 rm "$work/prompt" "$work/asked"
-ask 'Still you?'
+keys Space q Tab; expect '💭 Codex with its chat:' 'a follow-up can have the chat too'
+type_ 'Still you?'; keys Enter
 eventually '[[ $(cat "$work/prompt") == *"And these?"*"Question: Still you?"* ]]' 'a follow-up has the history'
-[[ $(cat "$work/asked") == *c0de-1* ]] || fail 'the history went to another chat'
-expect 'Codex replied' 'and goes to the chat that answered before'
+[[ $(cat "$work/asked") == *'fork --ephemeral c0de-1'* ]] || fail 'the history went to another chat'
+expect 'Codex replied' 'and goes to the chat that was open at first'
 expect '│ Codex (Fix the cache) ' 'under its name'
-keys Space q Tab; type_ 'And you?'; keys Enter
+keys Space q; expect '💭 Codex (tab: with its chat):' 'the next one is for a new chat again'
+type_ 'In short?'; keys Enter
+eventually '[[ $(cat "$work/prompt") == *"Codex (Fix the cache): First answer."*"Question: In short?"* ]]' 'which gets the earlier answers'
+[[ $(cat "$work/asked") != *fork* ]] || fail 'the follow-up sent the chat along'
+expect 'Codex replied' 'and answers'
+keys Space q Tab Tab Tab; expect '💭 another agent with its chat:' 'another agent can have its chat too'
+type_ 'And you?'; keys Enter
 expect 'Codex t3, Something new (copy of its chat, read-only)' 'the new chat is offered as another agent'
 keys Escape; keys Space q; expect 'And you?' 'not sent yet'; keys C-u Enter
 expect 'unsent question removed' 'and removed again'
@@ -320,23 +342,25 @@ rm "$work/title"
 keys g g
 expect 'From our chat.' 'the smallest discussion at the cursor is shown'
 # A second opinion on the same line, from an agent that does not know about the first one.
-keys Space q; expect '💭 Claude (tab: another agent):' 'the prompt says who is asked'
-keys Tab; expect '💭 another agent (tab: Claude):' 'tab changes it'
+keys Space q; expect '💭 Claude (tab: with its chat):' 'the prompt says who is asked'
+keys Tab Tab; expect '💭 another agent (tab: with its chat):' 'tab changes it'
 without 'From our chat.' 'the first discussion is out of the way'
 type_ 'Is two right?'; keys Enter
-expect 'discussion 2 of 2' 'the only other agent is asked without a picker'
+expect 'Claude (new chat, read-only)' 'a new chat of the same agent is another opinion too'
+type_ codex; keys Enter
+expect 'discussion 2 of 2' 'a second discussion'
 expect 'First answer.' 'the second agent answers'
 expect 'From our chat.' 'next to the first answer'
 expect '💭 Claude & Codex answered' 'both share a marker beside the code'
 [[ $(cat "$work/prompt") == *'Question: Is two right?'* && $(cat "$work/prompt") != *'Why two?'* ]] || fail 'second opinion saw the first discussion'
-keys Space q; expect '💭 Codex (tab: Claude):' 'the latest discussion comes first'
-keys Tab; expect '💭 Claude (tab: another agent):' 'then the earlier one'
+keys Space q; expect '💭 Codex (tab: with its chat):' 'the latest discussion comes first'
+keys Tab Tab; expect '💭 Claude (tab: with its chat):' 'then the earlier one'
 type_ 'Sure?'; keys Enter
 eventually '[[ $(cat "$work/prompt") == *"Why two?"*"Question: Sure?"* && $(cat "$work/prompt") != *"Is two right?"* ]]' 'the follow-up goes to the chosen discussion'
 expect 'Claude replied' 'which answers'
-keys Space q Tab Tab; type_ 'Third?'; keys Enter
+keys Space q Tab Tab Tab Tab; type_ 'Third?'; keys Enter
 expect 'no other agent is running' 'there is no third agent'
-keys Space q; expect '💭 another agent (tab: Claude): Third?' 'the question is kept'
+keys Space q; expect '💭 another agent (tab: with its chat): Third?' 'the question is kept'
 expect '💭 Codex & Claude answered, 1 unsent' 'an unsent question shares the marker too'; keys C-u Enter
 expect 'unsent question removed' 'and can be removed'
 keys Space Q; expect '2 discussions resolved' 'resolves both at once'
@@ -372,18 +396,23 @@ eventually '[[ $(screen) =~ "│   "(shown|is|it|in|box)" " ]]' 'wrapped items a
 expect '│   • nested' 'nested items are indented'
 without '```' 'code blocks have no fences'
 expect '├──' 'a line separates the turns'
-[[ $(screen) == *'│ You  '*'│ Claude (Reviewer)  '* ]] || fail 'names have a line of their own'
+[[ $(screen) == *'│ You  '*'│ Claude (new chat)  '* ]] || fail 'names have a line of their own'
 ask 'Long?'
 expect '│ xxxxxxxx' 'a very long answer is not lost'
 # Nothing typed on new lines asks nothing.
 keys g e; keys Space q; eventually '[[ $(bar) == 💭* ]]' 'prompt on new lines'; keys Enter
 without 'choose who gets' 'an empty question is not sent'
+mv "$work/claude/sessions" "$work/claude/hidden"; echo unknown > "$work/title"
+keys Space q Tab; type_ 'Which?'; keys Enter
+expect 'question not sent: cannot tell which chat is open' 'no chat is guessed'
+mv "$work/claude/hidden" "$work/claude/sessions"; rm "$work/title"
+keys Space q C-u Enter; expect 'unsent question removed' 'and the question can be removed'
 # All of them on one page.
 keys ':'; type_ 'e example.rs'; keys Enter; expect 'use_cache();' 'another file'
 keys j; ask 'Next?'; choose; expect 'From our chat.' 'with a discussion'
 keys Space t; expect '[discussions]' 'a page with all discussions'
 expect ' lines.rs ──' 'has the one file'
-expect 'Claude (Reviewer)' 'starts at an open discussion'
+expect 'Claude (new chat)' 'starts at an open discussion'
 keys /; type_ 'next'; keys Enter
 expect ' example.rs ──' 'and the other file'
 expect 'next();  💭 Claude answered' 'with a marker'
@@ -397,7 +426,7 @@ keys Space t; expect '2 archived not shown' 'says what is left out'
 without 'example.rs ──' 'a refresh takes the archived one off the page'
 keys ':'; type_ archived; keys Enter
 expect '[archived discussions]' 'a page for the archived ones'
-expect '│ Codex (Fix the cache) ' 'where they can be read'
+expect '│ Codex (new chat) ' 'where they can be read'
 without 'xxxx' 'without the open one on the same line'
 keys /; type_ 'next'; keys Enter
 expect ' example.rs ──' 'has the one that was just archived'
@@ -410,8 +439,8 @@ mv "$work/bin/claude-off" "$work/bin/claude"
 keys Space q; expect 'Fails?' 'is kept'; keys C-u Enter
 expect 'unsent question removed' 'and can be removed'
 expect 'next();  ✓ archived' 'which leaves the discussion in the archive'
-keys /; type_ 'one'; keys Enter; expect '│ Codex (Fix the cache) ' 'the archived one of two on a line'
-keys Space q; expect '💭 Codex (tab: Claude):' 'a follow-up goes to the one in the box'; keys Escape
+keys /; type_ 'one'; keys Enter; expect '│ Codex (new chat) ' 'the archived one of two on a line'
+keys Space q; expect '💭 Codex (tab: with its chat):' 'a follow-up goes to the one in the box'; keys Escape
 keys Space A; expect 'one();  💭 Claude answered  ✓ Codex resolved' 'and only that one leaves the archive'
 keys ':' q Enter
 expect '2 open discussions would be lost' 'quitting warns about open discussions'

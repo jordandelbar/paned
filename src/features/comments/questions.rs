@@ -63,6 +63,8 @@ pub(super) struct Thread {
     diff: Option<Entity<BufferDiff>>,
     id: String,
     agent: Option<Agent>,
+    /// Whether the last question is for a copy of the agent's chat, instead of a new one.
+    with_chat: bool,
     state: State,
     // Dropping the task also stops the agent that answers in the background.
     task: Option<Task<()>>,
@@ -212,7 +214,7 @@ impl Thread {
     fn full_name(&self) -> String {
         self.agent
             .as_ref()
-            .map_or_else(|| "Agent".into(), Agent::full_title)
+            .map_or_else(|| "Agent".into(), |agent| agent.full_title(self.with_chat))
     }
 
     fn messages(&self) -> Vec<Message> {
@@ -269,12 +271,18 @@ impl Thread {
             .map(|message| format!("{}: {}\n", message.speaker, message.text))
             .collect();
         if background {
+            let why = if self.with_chat {
+                "answer from our conversation. When it does not say, tell them that you are \
+                 inferring it from the code"
+            } else {
+                "say that you are inferring it, as you have not seen the conversation in which it \
+                 was written. Only an earlier answer below can know more"
+            };
             return format!(
                 "A side question from the human, who reads your answer next to the code. Answer \
                  the final question briefly, in Markdown without headings or tables, and return the \
                  answer directly. {RULES} \
-                 If this is about why the code is this way, answer from our conversation. When it \
-                 does not say, tell them that you are inferring it from the code.\n\
+                 If this is about why the code is this way, {why}.\n\
                  Paths are relative to {}.\n\n{history}{question}",
                 folder.display()
             );
@@ -295,14 +303,20 @@ impl Thread {
 }
 
 impl Comments {
-    /// The agents that were asked about the same lines as this question, with the chat they had.
-    pub(super) fn asked_already(&self, id: &str, cx: &App) -> Vec<Agent> {
+    /// Whether this question is for a copy of an agent's chat, and the agents that were asked about
+    /// the same lines in the same way.
+    pub(super) fn asked_already(&self, id: &str, cx: &App) -> (bool, Vec<Agent>) {
         let Some(question) = self.threads.iter().find(|thread| thread.id == id) else {
-            return Vec::new();
+            return (false, Vec::new());
         };
         let lines = question.location(cx);
-        let same = self.threads.iter().filter(|t| t.location(cx) == lines);
-        same.filter_map(|thread| thread.agent.clone()).collect()
+        let same = self.threads.iter().filter(|thread| {
+            let alike = thread.with_chat == question.with_chat
+                || thread.agent.as_ref().is_some_and(|a| !a.in_background());
+            alike && thread.location(cx) == lines
+        });
+        let agents = same.filter_map(|thread| thread.agent.clone());
+        (question.with_chat, agents.collect())
     }
 }
 
@@ -406,8 +420,28 @@ impl Root {
         }
     }
 
-    /// Where a question from here can go, most likely first.
-    fn destinations(&self, cx: &App) -> Vec<To> {
+    /// Where a question from here can go, most likely first, and whether with the agent's chat.
+    /// That costs as much as the chat is long, so it is never the first choice by itself.
+    fn destinations(&self, cx: &App) -> Vec<(To, bool)> {
+        let in_herdr = std::env::var_os("HC_TERMINAL_ID").is_some();
+        let all = self.threads_to_ask(cx).into_iter().flat_map(|to| {
+            let thread = self
+                .comments
+                .threads
+                .iter()
+                .find(|t| to == To::Thread(t.id.clone()));
+            let agent = thread.and_then(|thread| thread.agent.as_ref());
+            // The others answer in their own chat anyway.
+            let choice = agent.map_or(in_herdr, Agent::in_background);
+            let unsent = thread.filter(|thread| matches!(thread.state, State::Draft));
+            let first = choice && unsent.is_some_and(|thread| thread.with_chat);
+            let other = choice.then(|| (to.clone(), !first));
+            [Some((to, first)), other].into_iter().flatten()
+        });
+        all.collect()
+    }
+
+    fn threads_to_ask(&self, cx: &App) -> Vec<To> {
         let here = self.threads_here(cx);
         let Some(last) = here.last().map(|i| &self.comments.threads[*i]) else {
             return vec![To::New];
@@ -430,8 +464,9 @@ impl Root {
     }
 
     fn destination_name(&self, to: &To, full: bool) -> String {
-        let To::Thread(id) = to else {
-            return "another agent".into();
+        let id = match to {
+            To::New | To::Other(_) => return "another agent".into(),
+            To::Thread(id) => id,
         };
         let thread = self.comments.threads.iter().find(|t| t.id == *id);
         thread.map_or_else(String::new, |thread| {
@@ -446,21 +481,46 @@ impl Root {
     }
 
     /// Changes where the question goes, and says so in the prompt.
-    fn direct_question(&mut self, all: &[To], index: usize) {
-        let to = all[index % all.len()].clone();
-        let next = &all[(index + 1) % all.len()];
-        let named = (all.len() > 1).then(|| {
-            let names = |full| {
-                (
-                    self.destination_name(&to, full),
-                    self.destination_name(next, full),
-                )
-            };
-            let (mut name, mut other) = names(false);
-            if name == other {
-                (name, other) = names(true);
+    fn direct_question(&mut self, all: &[(To, bool)], index: usize) {
+        // Nobody has been asked about these lines yet.
+        let first = all.iter().all(|(to, _)| match to {
+            To::New => true,
+            To::Other(_) => false,
+            To::Thread(id) => {
+                let mut threads = self.comments.threads.iter();
+                threads.any(|thread| thread.id == *id && thread.agent.is_none())
             }
-            format!("💭 {name} (tab: {other}): ")
+        });
+        let (to, with_chat) = all[index % all.len()].clone();
+        let (next, next_with_chat) = &all[(index + 1) % all.len()];
+        let named = (all.len() > 1).then(|| {
+            let name = |to: &To| {
+                let short = self.destination_name(to, false);
+                let alike = all
+                    .iter()
+                    .any(|(other, _)| other != to && self.destination_name(other, false) == short);
+                if alike {
+                    self.destination_name(to, true)
+                } else {
+                    short
+                }
+            };
+            let chat = |to: &To, with_chat| match (first, with_chat) {
+                (true, true) => "the agent's chat".into(),
+                (true, false) => "new chat".into(),
+                (false, true) => format!("{} with its chat", name(to)),
+                (false, false) => name(to),
+            };
+            let other = match (!first && to == *next, next_with_chat) {
+                (true, true) => "with its chat".into(),
+                (true, false) => "new chat".into(),
+                _ => chat(next, *next_with_chat),
+            };
+            let name = chat(&to, with_chat);
+            [
+                format!("💭 {name} (tab: {other}): "),
+                format!("💭 {name}: "),
+            ]
         });
         let draft = self.comments.threads.iter().find(|thread| {
             to == To::Thread(thread.id.clone()) && matches!(thread.state, State::Draft)
@@ -474,11 +534,13 @@ impl Root {
             }
         }
         self.comments.to = to;
+        self.comments.with_chat = with_chat;
     }
 
     pub fn next_destination(&mut self, cx: &App) {
         let all = self.destinations(cx);
-        let current = all.iter().position(|to| *to == self.comments.to);
+        let now = (self.comments.to.clone(), self.comments.with_chat);
+        let current = all.iter().position(|to| *to == now);
         if !all.is_empty() {
             self.direct_question(&all, current.map_or(0, |index| index + 1));
         }
@@ -508,6 +570,7 @@ impl Root {
     pub fn ask(&mut self, text: String, cx: &mut Context<Self>) {
         let text = text.trim();
         let to = std::mem::take(&mut self.comments.to);
+        let with_chat = std::mem::take(&mut self.comments.with_chat);
         let threads = &mut self.comments.threads;
         let existing = match &to {
             To::New => None,
@@ -542,6 +605,7 @@ impl Root {
                 State::Draft | State::Waiting => {}
             }
             thread.question.text = text.into();
+            thread.with_chat = with_chat;
             thread.id = id.clone();
             thread.state = State::Draft;
             target = thread.agent.clone();
@@ -578,6 +642,7 @@ impl Root {
                 question,
                 id: id.clone(),
                 agent: None,
+                with_chat,
                 state: State::Draft,
                 task: None,
                 history: Vec::new(),
@@ -619,15 +684,17 @@ impl Root {
             self.notice = format!("question copied, paste into agent ({id})");
             return;
         };
-        self.notice = if background {
-            format!("asking {} in the background", thread.agent_name())
-        } else {
-            format!("asking {}", thread.agent_name())
+        let with_chat = thread.with_chat;
+        self.notice = match (background, with_chat) {
+            (true, true) => format!("asking a copy of {}'s chat", thread.agent_name()),
+            (true, false) => format!("asking {} in a new chat", thread.agent_name()),
+            (false, _) => format!("asking {}", thread.agent_name()),
         };
         let root = self.search_root.clone();
         let sent = cx.background_spawn(async move {
             if background {
-                fork::ask(agent.session, &root, &message).await.map(Some)
+                let answer = fork::ask(agent, with_chat, &root, &message).await;
+                answer.map(Some)
             } else {
                 hc(&["send", &agent.address, &message]).map(|_| None)
             }

@@ -192,6 +192,7 @@ pub struct Comments {
     drafts: Vec<Comment>,
     threads: Vec<questions::Thread>,
     to: questions::To,
+    with_chat: bool,
 }
 
 impl Comments {
@@ -472,24 +473,31 @@ impl Root {
 
     fn choose_agent(&mut self, own: String, question: Option<String>, cx: &mut Context<Self>) {
         let asking = question.is_some();
-        let asked = question
+        let (with_chat, asked) = question
             .as_ref()
-            .map_or_else(Vec::new, |id| self.comments.asked_already(id, cx));
+            .map_or_else(Default::default, |id| self.comments.asked_already(id, cx));
         let agents = cx.background_spawn(async move {
             let (mut agents, nearby) = find_agents(&own, asking)?;
             if asking {
                 for agent in &mut agents {
                     agent.look_up();
                 }
-                // Another chat in the same terminal is as good as another agent.
+                // The ones that answer next to the code come first.
+                agents.sort_by_key(|agent| !agent.in_background());
+                let mut known = asked;
                 agents.retain(|agent| {
-                    let same = |other: &Agent| {
-                        other.address == agent.address && other.session == agent.session
-                    };
-                    !asked.iter().any(same)
+                    let new = !known.iter().any(|a| a.answers_like(agent, with_chat));
+                    known.push(agent.clone());
+                    new
                 });
                 if agents.is_empty() {
                     bail!("no other agent is running in herdr");
+                }
+                if with_chat {
+                    agents.retain(|agent| agent.session.is_some() || !agent.in_background());
+                    if agents.is_empty() {
+                        bail!("cannot tell which chat is open");
+                    }
                 }
             }
             anyhow::Ok((agents, nearby))
@@ -506,7 +514,7 @@ impl Root {
                     {
                         this.send_to(agents[0].clone(), question, cx);
                     }
-                    Ok((agents, _)) => this.pick_agent(agents, question),
+                    Ok((agents, _)) => this.pick_agent(agents, question, with_chat),
                     Err(error) if question.is_some() => {
                         this.notice = format!("question not sent: {error:#}")
                     }
@@ -518,14 +526,7 @@ impl Root {
         .detach();
     }
 
-    fn pick_agent(&mut self, mut agents: Vec<Agent>, question: Option<String>) {
-        if question.is_some() {
-            // The ones that know why the code is there come first, then a new Codex chat, which is
-            // the same whatever terminal it is for.
-            let new_chat = |agent: &Agent| agent.session.is_none() && agent.in_background();
-            agents.sort_by_key(|agent| (agent.session.is_none(), !agent.in_background()));
-            agents.dedup_by(|a, b| new_chat(a) && new_chat(b));
-        }
+    fn pick_agent(&mut self, agents: Vec<Agent>, question: Option<String>, with_chat: bool) {
         let chat = |agent: &Agent| {
             let chat = agent.chat.as_ref();
             chat.map_or_else(String::new, |chat| format!(", {chat}"))
@@ -534,7 +535,7 @@ impl Root {
             .into_iter()
             .map(|agent| {
                 let (name, folder) = match (question.is_some(), agent.in_background()) {
-                    (true, true) if agent.session.is_some() => (
+                    (true, true) if with_chat => (
                         format!(
                             "{} {}{} (copy of its chat, read-only)",
                             agent.title(),
@@ -544,7 +545,7 @@ impl Root {
                         &agent.folder,
                     ),
                     (true, true) => (
-                        "Codex (new chat without history, read-only)".into(),
+                        format!("{} (new chat, read-only)", agent.title()),
                         &self.search_root,
                     ),
                     (true, false) => (

@@ -41,10 +41,13 @@ Run `cargo run --locked -- src/features/ipc.rs` next to a local agent. Select so
 `space q` (`alt-q` in plain mode). Try "Why should a matching tab outrank a matching project?"
 Press Enter to ask.
 
-With Claude Code or Codex, the answer comes from a copy of the chat that is open in the agent's
-terminal, so it knows why it wrote the code. The copy can read files but not change them, and the
-chat itself stays untouched. The whole chat is sent along, so a question costs more in a long one.
-When Paned can't tell which Codex chat is open, it asks a new one and the picker says so.
+With Claude Code or Codex, a new chat answers. It gets your question and the selected lines, and can
+read the project but not change it. It has not seen why the code was written, so it says when it is
+guessing. To ask about that, press `tab` after `space q`: the answer then comes from a copy of the
+chat that is open in the agent's terminal, which itself stays untouched. This sends the whole chat
+along, so it can use a lot of tokens in a long one. A follow-up gets the earlier answers, and goes to
+a new chat again unless you press `tab`. The box says which chat each answer is from.
+
 On failure, `space q` opens the question for retry, and an empty one removes it.
 
 Other agents are labeled `visible in terminal` in the picker. Selecting one sends the prompt
@@ -54,8 +57,8 @@ Use `space M` to send queued review comments to the interactive agent as usual.
 A selection inside a discussion follows up on it. A larger one starts a new discussion. Comments
 work the same way: a selection inside one edits it, and a larger one starts a new comment.
 
-For a second opinion on the same lines, press `tab` after `space q` to ask another agent, such as a
-reviewer next to the one that wrote the code. It does not see the first answer. The box then shows
+For a second opinion on the same lines, press `tab` after `space q` until it says another agent,
+such as a reviewer next to the one that wrote the code. It does not see the first answer. The box then shows
 both discussions, `tab` chooses which one to follow up on, and `space Q` resolves them all.
 
 The answer appears below the last of the selected lines, so that the code stays in view. `] q` and

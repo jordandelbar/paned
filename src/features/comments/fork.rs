@@ -1,4 +1,5 @@
-//! Answers a question from a copy of the agent's own chat, which stays as it was.
+//! Answers a question from a new chat, or from a copy of the agent's own, which stays as it was.
+//! A copy knows why the code is there, but sends everything that was said in it once more.
 use std::{
     collections::HashMap,
     fs,
@@ -50,18 +51,25 @@ impl Agent {
 
     /// Whether it can answer without anything being typed in its terminal.
     pub(super) fn in_background(&self) -> bool {
-        self.session.is_some() || self.is_codex()
+        self.is_codex() || self.is_claude()
     }
 
-    /// With the name of its chat, as there can be several of the same kind.
-    pub(super) fn full_title(&self) -> String {
+    /// With the chat that answers, as there can be several of the same kind.
+    pub(super) fn full_title(&self, with_chat: bool) -> String {
         match &self.chat {
-            // A new Codex chat has nothing to do with the one in the terminal.
-            Some(chat) if self.session.is_some() || !self.in_background() => {
-                format!("{} ({chat})", self.title())
-            }
-            _ => self.title(),
+            _ if self.in_background() && !with_chat => format!("{} (new chat)", self.title()),
+            Some(chat) => format!("{} ({chat})", self.title()),
+            None => self.title(),
         }
+    }
+
+    /// Whether both would answer from the same chat. New ones of the same kind are alike, whatever
+    /// terminal they are for.
+    pub(super) fn answers_like(&self, other: &Self, with_chat: bool) -> bool {
+        if self.in_background() && !with_chat {
+            return self.title() == other.title();
+        }
+        self.address == other.address && self.session == other.session
     }
 
     fn terminal(&self) -> Result<Value> {
@@ -72,8 +80,8 @@ impl Agent {
         ])?)?)
     }
 
-    /// Finds out which chat is open in its terminal. Only for a new discussion: a follow-up goes to
-    /// the chat that has answered before, even if the terminal has another one by now.
+    /// Finds out which chat is open in its terminal. Only for a new discussion: a follow-up is for
+    /// the chat that was open then, even if the terminal has another one by now.
     pub(super) fn look_up(&mut self) {
         if let Ok(terminal) = self.terminal() {
             self.session = self.session_in(&terminal);
@@ -166,29 +174,37 @@ fn codex_session(index: &str, title: &str) -> Option<String> {
 }
 
 /// Never falls back to typing in the agent's terminal, even when its CLI fails.
-pub(super) async fn ask(session: Option<Session>, root: &Path, prompt: &str) -> Result<String> {
-    let (program, folder) = match &session {
-        Some(Session::Claude { folder, .. }) => ("claude", folder.as_path()),
-        _ => ("codex", root),
-    };
+pub(super) async fn ask(
+    agent: Agent,
+    with_chat: bool,
+    root: &Path,
+    prompt: &str,
+) -> Result<String> {
+    let session = agent.session.as_ref().filter(|_| with_chat);
+    if with_chat && session.is_none() {
+        bail!("cannot tell which {} chat is open", agent.title());
+    }
+    let program = if agent.is_codex() { "codex" } else { "claude" };
+    let mut folder = root;
     let mut command = new_command(program);
-    match &session {
-        Some(Session::Claude { id, .. }) => {
-            command.args(["--print", "--resume", id, "--fork-session"]);
-            command.args(["--no-session-persistence", "--strict-mcp-config"]);
-            // Nothing here can write or run a command.
-            command.args(["--tools", "Read,Grep,Glob", "--add-dir"]);
-            command.arg(root);
+    if agent.is_codex() {
+        command.args(["exec", "--sandbox", "read-only", "--skip-git-repo-check"]);
+        command.args(["--color", "never"]);
+        if let Some(Session::Codex(id)) = session {
+            command.args(["fork", "--ephemeral", id, "-"]);
+        } else {
+            command.args(["--ephemeral", "-"]);
         }
-        codex => {
-            command.args(["exec", "--sandbox", "read-only", "--skip-git-repo-check"]);
-            command.args(["--color", "never"]);
-            if let Some(Session::Codex(id)) = codex {
-                command.args(["fork", "--ephemeral", id, "-"]);
-            } else {
-                command.args(["--ephemeral", "-"]);
-            }
+    } else {
+        command.arg("--print");
+        if let Some(Session::Claude { id, folder: own }) = session {
+            command.args(["--resume", id, "--fork-session"]);
+            folder = own;
         }
+        command.args(["--no-session-persistence", "--strict-mcp-config"]);
+        // Nothing here can write or run a command.
+        command.args(["--tools", "Read,Grep,Glob", "--add-dir"]);
+        command.arg(root);
     }
     let mut child = command
         .current_dir(folder)

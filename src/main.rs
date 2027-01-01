@@ -98,7 +98,8 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   ctrl-d, ctrl-u              scroll a box with docs or errors that does not fit
   ctrl-s                      save (vim insert mode keeps Zed's own binding)
   space q                     ask about the selection or follow up (empty removes an unsent one)
-  tab                         while asking: another discussion here, or another agent
+  tab                         while asking: with a copy of the agent's chat, which knows why but
+                              costs more, then another discussion here, or another agent
   space Q, :resolve           resolve the discussions here (still readable until you quit)
   space A                     archive them, so that no box opens here, or show them again
   space t                     all discussions on one page (:archived for the archived ones)

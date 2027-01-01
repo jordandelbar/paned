@@ -43,8 +43,8 @@ struct Completion {
 pub struct Prompt {
     pub kind: PromptKind,
     pub text: String,
-    /// Instead of the usual one, where it fits.
-    pub label: Option<String>,
+    /// Instead of the usual one: the whole one, and what is left of it where that does not fit.
+    pub label: Option<[String; 2]>,
     completion: Option<Completion>,
 }
 
@@ -63,10 +63,16 @@ impl Prompt {
     }
 
     pub fn shown(&self, columns: usize) -> String {
-        let label = self.label.as_deref();
-        let label = label
-            .filter(|label| label.width() <= columns / 2)
-            .unwrap_or(self.kind.label());
+        let label = self
+            .label
+            .as_ref()
+            .map_or(self.kind.label(), |[whole, short]| {
+                if whole.width() <= columns / 2 {
+                    whole
+                } else {
+                    short
+                }
+            });
         let room = columns.saturating_sub(label.width() + 1);
         let mut shown = self.text.as_str();
         while shown.width() > room {
