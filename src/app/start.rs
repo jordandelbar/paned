@@ -12,7 +12,11 @@ use language::{Buffer, LanguageRegistry};
 use managed_resources::{
     ManagedResourceStore, ResourceCommand, ResourcePermission, ResourcePermissionRequest,
 };
-use project::{LocalProjectFlags, Project, trusted_worktrees::TrustedWorktrees};
+use project::{
+    LocalProjectFlags, Project,
+    git_store::{GitStoreEvent, RepositoryEvent},
+    trusted_worktrees::TrustedWorktrees,
+};
 use theme::ActiveTheme as _;
 
 use super::{
@@ -192,7 +196,17 @@ fn subscriptions(
         cx.observe(&project.read(cx).lsp_store(), |_, _, cx| cx.notify()),
         cx.subscribe(
             &project.read(cx).git_store().clone(),
-            |this: &mut Root, _, _, cx| {
+            |this: &mut Root, _, event, cx| {
+                if matches!(
+                    event,
+                    GitStoreEvent::RepositoryUpdated(
+                        _,
+                        RepositoryEvent::StatusesChanged | RepositoryEvent::HeadChanged,
+                        _
+                    )
+                ) {
+                    this.refresh_overview(cx);
+                }
                 if let Some(Picker {
                     kind: Kind::Changes,
                     ..

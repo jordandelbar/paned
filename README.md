@@ -12,7 +12,8 @@ agent, to follow what it does, review it and send comments back.
 
 - **Follow the agent**: `space F` jumps to each change as it lands on disk.
 - **Review everything on one page**: `space G` shows all the changes since the last commit, whatever
-  file they are in. You can edit them there, and `:w` saves every file you touched.
+  file they are in, and keeps up when files change or you go to another commit. You can edit them there,
+  and `:w` saves every file you touched.
 - **Inspect any commit or patch**: pipe a unified diff into `paned --diff` for a read-only view with
   syntax highlighting and word-level diffs, or `paned --send-diff` to update a `[diff]` tab in an
   already-running `paned` in the same herdr tab, space or project.

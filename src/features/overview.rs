@@ -2,13 +2,16 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
     path::PathBuf,
+    time::Duration,
 };
 
 use anyhow::Result;
 use buffer_diff::BufferDiff;
-use editor::multibuffer_context_lines;
+use editor::{
+    Editor, SelectionEffects, ToPoint as _, multibuffer_context_lines, scroll::Autoscroll,
+};
 use futures::future::join_all;
-use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
 use language::{Buffer, Capability, Point, ToPoint as _};
 use multi_buffer::{Event, MultiBuffer, PathKey};
 use project::Location;
@@ -22,6 +25,11 @@ use crate::{
 };
 
 use super::navigation::path_of;
+
+/// Switching to another commit changes many files, one after the other.
+const PAUSE: Duration = Duration::from_millis(200);
+
+type Changed = Vec<Result<(Entity<Buffer>, Entity<BufferDiff>)>>;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Page {
@@ -44,11 +52,27 @@ pub struct Overview {
     page: Entity<MultiBuffer>,
     files: BTreeSet<PathKey>,
     _edits: Option<Subscription>,
+    refresh: Option<Task<()>>,
 }
 
 impl Root {
     pub fn show_overview(&mut self, cx: &mut Context<Self>) {
         cx.notify();
+        let Some(files) = self.open_changed(cx) else {
+            self.notice = "no changes since the last commit".into();
+            return;
+        };
+        self.after(files, cx, |this, files, window, cx| {
+            this.fill_overview(files, window, cx);
+            cx.notify();
+        })
+        .detach();
+    }
+
+    fn open_changed(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl Future<Output = Changed> + use<>> {
         let changed = self.changed_files(cx).into_iter();
         let paths = changed.filter_map(|found| match found.target {
             Target::File(path) if !path.is_dir() => Some(path),
@@ -56,8 +80,7 @@ impl Root {
         });
         let paths = paths.collect::<Vec<PathBuf>>();
         if paths.is_empty() {
-            self.notice = "no changes since the last commit".into();
-            return;
+            return None;
         }
         let files = paths.into_iter().map(|path| {
             let project = self.project.clone();
@@ -70,20 +93,45 @@ impl Root {
                 anyhow::Ok((buffer, diff.await?))
             })
         });
-        let files = join_all(files.collect::<Vec<_>>());
-        self.after(files, cx, |this, files, window, cx| {
-            this.fill_overview(files, window, cx);
-            cx.notify();
-        })
-        .detach();
+        Some(join_all(files.collect::<Vec<_>>()))
     }
 
-    fn fill_overview(
-        &mut self,
-        files: Vec<Result<(Entity<Buffer>, Entity<BufferDiff>)>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Keeps the page up to date, also while another tab is shown.
+    pub fn refresh_overview(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.page_of(&Page::Changes) else {
+            return;
+        };
+        let files = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            match this.update(cx, |this, cx| this.open_changed(cx)) {
+                Ok(Some(files)) => files.await,
+                _ => Vec::new(),
+            }
+        });
+        let refresh = self.after(files, cx, move |this, files, window, cx| {
+            let Some(overview) = this.tabs.get_mut(tab).and_then(Tab::page_mut) else {
+                return;
+            };
+            // Edits stay where they are, whatever happens around them.
+            let edited = overview.page.read(cx).all_buffers().into_iter();
+            let edited = edited.filter(|buffer| buffer.read(cx).is_dirty());
+            let edited = edited.map(|buffer| PathKey::for_buffer(&buffer, cx));
+            let edited = edited.collect::<BTreeSet<_>>();
+            let mut files = list_changed(files.into_iter().flatten(), cx);
+            files.retain(|file| !edited.contains(&PathKey::for_buffer(&file.buffer, cx)));
+            overview.fill(files, edited, cx);
+            if let Some(tab) = this.tabs.get(tab) {
+                tab.editor
+                    .update(cx, |editor, cx| leave_gone_line(editor, window, cx));
+            }
+            this.start_page(tab, window, cx);
+        });
+        if let Some(overview) = self.tabs.get_mut(tab).and_then(Tab::page_mut) {
+            overview.refresh = Some(refresh);
+        }
+    }
+
+    fn fill_overview(&mut self, files: Changed, window: &mut Window, cx: &mut Context<Self>) {
         let all = files.len();
         let files = files.into_iter().flatten().collect::<Vec<_>>();
         if files.len() < all {
@@ -93,17 +141,7 @@ impl Root {
         if files.is_empty() {
             return;
         }
-        let files = files.into_iter().map(|(buffer, diff)| {
-            let text = buffer.read(cx).snapshot();
-            let hunks = diff.read(cx).snapshot(cx);
-            let ranges = hunks.hunks(&text).map(|hunk| hunk.range).collect();
-            Listed {
-                buffer,
-                ranges,
-                diff: Some(diff),
-            }
-        });
-        let files = files.collect::<Vec<_>>();
+        let files = list_changed(files, cx);
         // A new symlink has none, as it opens the file that it leads to.
         if files.iter().all(|file| file.ranges.is_empty()) {
             self.notice = "no changed lines since the last commit".into();
@@ -117,7 +155,7 @@ impl Root {
             window,
             cx,
         );
-        self.start_page(window, cx);
+        self.start_page(self.tab().id(), window, cx);
     }
 
     fn page_of(&self, kind: &Page) -> Option<TabId> {
@@ -158,7 +196,7 @@ impl Root {
         if let Some(first) = first {
             self.search_reference(first, window, cx);
         }
-        self.start_page(window, cx);
+        self.start_page(self.tab().id(), window, cx);
     }
 
     /// Reuses the page in the tab `open`, or adds a tab.
@@ -170,63 +208,39 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let page = open
-            .and_then(|tab| self.tabs.get(tab)?.page())
-            .map(|overview| overview.page.clone())
-            .unwrap_or_else(|| {
-                cx.new(|cx| {
+        match open {
+            Some(tab) => {
+                self.tabs.activate(tab);
+                if let Some(overview) = self.tabs.current_mut().page_mut() {
+                    overview.fill(files, BTreeSet::new(), cx);
+                    overview.kind = kind;
+                }
+            }
+            None => {
+                let page = cx.new(|cx| {
                     let mut page = MultiBuffer::new(Capability::ReadWrite);
                     if kind == Page::Changes {
                         page.set_all_diff_hunks_expanded(cx);
                     }
                     page
-                })
-            });
-        let shown = page.update(cx, |page, cx| {
-            let context = multibuffer_context_lines(cx);
-            let mut shown = BTreeSet::new();
-            for Listed {
-                buffer,
-                ranges,
-                diff,
-            } in files
-            {
-                if ranges.is_empty() {
-                    continue;
-                }
-                let file = PathKey::for_buffer(&buffer, cx);
-                page.set_excerpts_for_path(file.clone(), buffer, ranges, context, cx);
-                if let Some(diff) = diff {
-                    page.add_diff(diff, cx);
-                }
-                shown.insert(file);
-            }
-            shown
-        });
-        match open {
-            Some(tab) => {
-                self.tabs.activate(tab);
-                if let Some(overview) = self.tabs.current_mut().page_mut() {
-                    let gone = overview.files.difference(&shown).cloned();
-                    let gone = gone.collect::<Vec<_>>();
-                    page.update(cx, |page, cx| page.remove_excerpts_for_paths(gone, cx));
-                    overview.files = shown;
-                    overview.kind = kind;
-                }
-            }
-            None => {
+                });
                 let edits = cx.subscribe_in(&page, window, |this, _, event, window, cx| {
                     if matches!(event, Event::Edited { .. } | Event::DirtyChanged) {
                         this.open_edited(window, cx);
                     }
+                    if matches!(event, Event::BufferDiffChanged) {
+                        this.refresh_overview(cx);
+                    }
                 });
                 let is_results = matches!(kind, Page::Results { .. });
-                let overview = Overview {
+                let mut overview = Overview {
                     kind,
                     page,
-                    files: shown,
+                    files: BTreeSet::new(),
                     _edits: Some(edits),
+                    refresh: None,
                 };
+                overview.fill(files, BTreeSet::new(), cx);
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
                 // A search can still be cancelled, which goes back to a blank tab too.
                 if is_results {
@@ -239,8 +253,8 @@ impl Root {
         self.focus_active(window, cx);
     }
 
-    pub fn start_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(overview) = self.tab().page() else {
+    pub fn start_page(&mut self, page: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(overview) = self.tabs.get(page).and_then(Tab::page) else {
             return;
         };
         for buffer in overview.page.read(cx).all_buffers() {
@@ -295,6 +309,46 @@ impl Root {
     }
 }
 
+/// The cursor stays at a line that the page no longer has, unless it is moved.
+fn leave_gone_line(editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
+    let page = editor.buffer().read(cx);
+    let text = page.snapshot(cx);
+    let head = editor.selections.newest_anchor().head();
+    let nearest = text.anchor_before(head.to_point(&text));
+    let place = |anchor| {
+        let (anchor, buffer) = text.anchor_to_buffer_anchor(anchor)?;
+        Some((anchor.buffer_id, anchor.to_point(buffer)))
+    };
+    let was = place(head);
+    if was == place(nearest) {
+        return;
+    }
+    let file = was.and_then(|(buffer, _)| page.buffer(buffer));
+    let file = file.and_then(|file| page.location_for_path(&PathKey::for_buffer(&file, cx), cx));
+    let to = file.unwrap_or(nearest);
+    let effects = SelectionEffects::scroll(Autoscroll::fit());
+    editor.change_selections(effects, window, cx, |selections| {
+        selections.select_anchor_ranges([to..to])
+    });
+}
+
+fn list_changed(
+    files: impl IntoIterator<Item = (Entity<Buffer>, Entity<BufferDiff>)>,
+    cx: &App,
+) -> Vec<Listed> {
+    let files = files.into_iter().map(|(buffer, diff)| {
+        let text = buffer.read(cx).snapshot();
+        let hunks = diff.read(cx).snapshot(cx);
+        let ranges = hunks.hunks(&text).map(|hunk| hunk.range).collect();
+        Listed {
+            buffer,
+            ranges,
+            diff: Some(diff),
+        }
+    });
+    files.collect()
+}
+
 impl Overview {
     pub fn read_only(kind: Page, page: Entity<MultiBuffer>, files: BTreeSet<PathKey>) -> Self {
         Self {
@@ -302,7 +356,35 @@ impl Overview {
             page,
             files,
             _edits: None,
+            refresh: None,
         }
+    }
+
+    /// Shows these files, and leaves the ones in `kept` as they are.
+    fn fill(&mut self, files: Vec<Listed>, kept: BTreeSet<PathKey>, cx: &mut App) {
+        let mut shown = kept;
+        self.page.update(cx, |page, cx| {
+            let context = multibuffer_context_lines(cx);
+            for Listed {
+                buffer,
+                ranges,
+                diff,
+            } in files
+            {
+                if ranges.is_empty() {
+                    continue;
+                }
+                let file = PathKey::for_buffer(&buffer, cx);
+                page.set_excerpts_for_path(file.clone(), buffer, ranges, context, cx);
+                if let Some(diff) = diff {
+                    page.add_diff(diff, cx);
+                }
+                shown.insert(file);
+            }
+            let gone = self.files.difference(&shown).cloned().collect::<Vec<_>>();
+            page.remove_excerpts_for_paths(gone, cx);
+        });
+        self.files = shown;
     }
 
     pub fn page(&self) -> Entity<MultiBuffer> {
@@ -336,6 +418,7 @@ impl Overview {
 
     pub fn name(&self) -> String {
         match &self.kind {
+            Page::Changes if self.files.is_empty() => "[no changes]".into(),
             Page::Changes => "[all changes]".into(),
             Page::Results { .. } => "[search results]".into(),
             Page::References => "[references]".into(),

@@ -289,6 +289,10 @@ impl Tabs {
         self.all.iter().find(|tab| tab.id() == id)
     }
 
+    pub fn get_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        self.all.iter_mut().find(|tab| tab.id() == id)
+    }
+
     pub fn with_buffer(&self, buffer: &Entity<Buffer>) -> Option<&Tab> {
         self.all.iter().find(|tab| tab.buffer() == Some(buffer))
     }
