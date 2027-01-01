@@ -221,7 +221,14 @@ pub fn popup(editor: &Editor, explained: Option<u32>, width: usize, cx: &App) ->
     let popovers = editor.hover_state.info_popovers.iter();
     let parts = popovers
         .filter_map(|popover| popover.parsed_content.as_ref())
-        .map(|content| markdown(&content.read(cx).parsed_markdown_snapshot(), width, cx))
+        .map(|content| {
+            markdown(
+                &content.read(cx).parsed_markdown_snapshot(),
+                width,
+                false,
+                cx,
+            )
+        })
         .filter(|lines| !lines.is_empty())
         .collect::<Vec<_>>();
     let hover = parts.join(&Line::Rule);

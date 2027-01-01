@@ -57,6 +57,7 @@ use features::{diff_view::DiffInput, files, ipc};
 use zed::clipboard;
 
 const USAGE: &str = "usage: paned [--trust] [file | directory]
+       paned reply <id> <answer>
        paned --diff [--title <title>] [patch-file]
        paned --send-diff [--title <title>] [patch-file]
 
@@ -96,6 +97,13 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   :%s//new/g                  replace what the last search found
   ctrl-d, ctrl-u              scroll a box with docs or errors that does not fit
   ctrl-s                      save (vim insert mode keeps Zed's own binding)
+  space q                     ask about the selection or follow up (empty removes an unsent one)
+  tab                         while asking: with a copy of the agent's chat, which knows why but
+                              costs more, then another discussion here, or another agent
+  space Q, :resolve           resolve the discussions here (still readable until you quit)
+  space A                     archive them, so that no box opens here, or show them again
+  space t                     all discussions on one page (:archived for the archived ones)
+  ] q, [ q                    next and previous discussion in this file or on this page
   space m                     comment on the selected lines for the agent (empty removes it)
   space M                     send the comments to the agent in this herdr tab or space
   mouse                       click, drag, double-click, wheel; also in pickers and the buffer line
@@ -226,6 +234,11 @@ async fn run(
                     }
                     window.update(cx, |root, _, cx| root.appearance_changed(cx))?;
                 }
+                Message::Reply { id, text, result } => {
+                    let accepted =
+                        window.update(cx, |root, _, cx| root.receive_reply(&id, text, cx))?;
+                    let _ = result.send(accepted);
+                }
                 Message::ShowDiff(diff) => {
                     window.update(cx, |root, _, cx| root.show_diff(diff, cx))?;
                 }
@@ -272,6 +285,20 @@ fn main() -> Result<()> {
             Some("--printenv") => {
                 util::shell_env::print_env();
                 return Ok(());
+            }
+            Some("reply") if file.is_none() && !diff_mode && !send_diff && args.len() > 0 => {
+                let id = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .context("missing reply id")?;
+                let answer = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .context("expected one quoted answer")?;
+                if args.next().is_some() {
+                    bail!("usage: paned reply <id> <answer>");
+                }
+                return ipc::reply(id, answer);
             }
             Some("--trust") => trust = true,
             Some("--diff") => diff_mode = true,

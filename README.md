@@ -35,6 +35,52 @@ instead of `space` (`alt-m` to comment, `alt-M` to send), `ctrl-s` to save and `
 
 `paned --help` has all the keys.
 
+## Discuss the code with an agent
+
+Run `cargo run --locked -- src/features/ipc.rs` next to a local agent. Select some code and press
+`space q` (`alt-q` in plain mode). Try "Why should a matching tab outrank a matching project?"
+Press Enter to ask.
+
+With Claude Code or Codex, a new chat answers. It gets your question and the selected lines, and can
+read the project but not change it. It has not seen why the code was written, so it says when it is
+guessing. To ask about that, press `tab` after `space q`: the answer then comes from a copy of the
+chat that is open in the agent's terminal, which itself stays untouched. This sends the whole chat
+along, so it can use a lot of tokens in a long one. A follow-up gets the earlier answers, and goes to
+a new chat again unless you press `tab`. The box says which chat each answer is from.
+
+On failure, `space q` opens the question for retry, and an empty one removes it.
+
+Other agents are labeled `visible in terminal` in the picker. Selecting one sends the prompt
+and reply command to its pane. Outside herdr, Paned copies that prompt to the clipboard.
+Use `space M` to send queued review comments to the interactive agent as usual.
+
+A selection inside a discussion follows up on it. A larger one starts a new discussion. Comments
+work the same way: a selection inside one edits it, and a larger one starts a new comment.
+
+For a second opinion on the same lines, press `tab` after `space q` until it says another agent,
+such as a reviewer next to the one that wrote the code. It does not see the first answer. The box then shows
+both discussions, `tab` chooses which one to follow up on, and `space Q` resolves them all.
+
+The answer appears below the last of the selected lines, so that the code stays in view. `] q` and
+`[ q` go to the next and the previous discussion in the file (vim and helix mode only).
+Use `ctrl-d` and `ctrl-u` to scroll. Press `space q` there to follow up. Press `space Q` (`alt-Q` in
+plain mode) or use `:resolve` to resolve the discussion. The light blue highlight changes to slate
+with a checkmark. The conversation remains visible while the cursor is on the last of those lines.
+Sending a follow-up reopens it.
+
+Once you are done with a discussion, `space A` (`alt-A` in plain mode) archives it: no box opens on
+those lines any more, and only a small marker is left. Press it again to bring the discussion back.
+
+`space t` (`alt-t` in plain mode) shows the code of all your discussions on one page, where you can
+read them, follow up and resolve them. Press it again there to bring the page up to date. `:archived`
+does the same for the archived ones.
+
+The bottom bar shows 💬 for unsent comments and 💭 for open discussions. Each discussion counts
+once, even after multiple follow-ups. Resolving it removes it from the count.
+
+Discussions stay in memory until you quit, so `:q` warns while some are open. They remain separate
+from comments queued for `space M`.
+
 ## Install
 
 On Linux (x86_64 or ARM) and on a Mac with Apple silicon:

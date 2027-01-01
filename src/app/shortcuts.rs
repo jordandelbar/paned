@@ -3,8 +3,9 @@ use gpui::KeyBinding;
 use workspace::{DeploySearch, ToggleFileFinder};
 
 use super::keys::{
-    Comment, Follow, PLAIN, PickBuffer, PickChange, PickCommit, PickProblem, PickProjectSymbol,
-    PickSymbol, SendComments, ShowOverview, ShowProblem,
+    ArchiveDiscussion, Ask, Comment, Follow, PLAIN, PickBuffer, PickChange, PickCommit,
+    PickProblem, PickProjectSymbol, PickSymbol, ResolveDiscussion, SendComments, ShowDiscussions,
+    ShowOverview, ShowProblem,
 };
 
 const NORMAL: &str = "Editor && (vim_mode == normal || vim_mode == helix_normal)";
@@ -40,6 +41,10 @@ macro_rules! shortcut {
 /// `--help` describes these too, which a test checks.
 #[rustfmt::skip]
 pub const SHORTCUTS: &[Shortcut] = &[
+    shortcut!("q", SELECTING, "ask or follow up", Ask),
+    shortcut!("shift-q", SELECTING, "resolve discussion", ResolveDiscussion),
+    shortcut!("shift-a", SELECTING, "archive discussion", ArchiveDiscussion),
+    shortcut!("t", NORMAL, "discussions on one page", ShowDiscussions),
     shortcut!("m", SELECTING, "comment for the agent", Comment),
     shortcut!("shift-m", SELECTING, "send the comments", SendComments),
     shortcut!("b", NORMAL, "switch file", PickBuffer),

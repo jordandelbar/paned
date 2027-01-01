@@ -15,13 +15,31 @@ struct Layout {
     current: Text,
     columns: usize,
     after_heading: bool,
+    /// The bullet or number of an item that has no text yet.
+    bullet: Text,
+    /// How far the text of each list item around here is indented.
+    indents: Vec<usize>,
 }
 
 impl Layout {
     fn flush(&mut self) {
-        if !self.current.is_empty() {
-            self.lines.extend(wrap(&self.current, self.columns));
-            self.current.clear();
+        if !self.current.is_empty() || !self.bullet.is_empty() {
+            let text = std::mem::take(&mut self.current);
+            self.push(&text);
+        }
+    }
+
+    fn push(&mut self, text: &[(char, Look)]) {
+        let indent = self.indents.last().copied().unwrap_or(0);
+        for line in wrap(text, self.columns.saturating_sub(indent).max(1)) {
+            let mut start = std::mem::take(&mut self.bullet);
+            if let Line::Text(line) = line
+                && !(line.is_empty() && start.is_empty())
+            {
+                start.resize(indent, (' ', Look::default()));
+                start.extend(line);
+            }
+            self.lines.push(Line::Text(start));
         }
     }
 
@@ -47,7 +65,7 @@ impl Layout {
         let characters = code.char_indices().map(|(at, c)| (c, looks[at]));
         let characters = characters.collect::<Text>();
         for line in characters.split(|(character, _)| *character == '\n') {
-            self.lines.extend(wrap(line, self.columns));
+            self.push(line);
         }
     }
 }
@@ -64,12 +82,16 @@ fn bullet(lists: &mut [Option<u64>]) -> String {
 }
 
 // Links lose their address and tables are not aligned, neither is common in docs.
-pub fn markdown(parsed: &ParsedMarkdown, columns: usize, cx: &App) -> Vec<Line> {
+/// In a chat, lines break where they were broken, and HTML is shown as it is written, as
+/// `Vec<String>` is not meant as HTML.
+pub fn markdown(parsed: &ParsedMarkdown, columns: usize, chat: bool, cx: &App) -> Vec<Line> {
     let mut layout = Layout {
         lines: Vec::new(),
         current: Text::new(),
         columns,
         after_heading: false,
+        bullet: Text::new(),
+        indents: Vec::new(),
     };
     let mut look = Look::default();
     let mut block: Option<(Option<_>, String)> = None;
@@ -113,7 +135,12 @@ pub fn markdown(parsed: &ParsedMarkdown, columns: usize, cx: &App) -> Vec<Line> 
             }
             MarkdownEvent::Start(MarkdownTag::Item) => {
                 layout.flush();
-                layout.current = text(&bullet(&mut lists), look);
+                layout.bullet = text(&bullet(&mut lists), look);
+                layout.indents.push(layout.bullet.len());
+            }
+            MarkdownEvent::End(MarkdownTagEnd::Item) => {
+                layout.flush();
+                layout.indents.pop();
             }
             MarkdownEvent::Start(MarkdownTag::Strong) => look.bold = true,
             MarkdownEvent::End(MarkdownTagEnd::Strong) => look.bold = false,
@@ -123,16 +150,14 @@ pub fn markdown(parsed: &ParsedMarkdown, columns: usize, cx: &App) -> Vec<Line> 
                 layout.current.extend(text("  ", look));
             }
             MarkdownEvent::End(
-                MarkdownTagEnd::Paragraph
-                | MarkdownTagEnd::Item
-                | MarkdownTagEnd::TableHead
-                | MarkdownTagEnd::TableRow,
+                MarkdownTagEnd::Paragraph | MarkdownTagEnd::TableHead | MarkdownTagEnd::TableRow,
             )
             | MarkdownEvent::HardBreak => layout.flush(),
             MarkdownEvent::Rule => {
                 layout.flush();
                 layout.lines.push(Line::Rule);
             }
+            MarkdownEvent::SoftBreak if chat => layout.flush(),
             MarkdownEvent::SoftBreak => layout.current.push((' ', look)),
             MarkdownEvent::Code => {
                 let code = Look { code: true, ..look };
@@ -141,6 +166,12 @@ pub fn markdown(parsed: &ParsedMarkdown, columns: usize, cx: &App) -> Vec<Line> 
             MarkdownEvent::SubstitutedCode(source) => {
                 let code = Look { code: true, ..look };
                 layout.current.extend(text(source, code));
+            }
+            MarkdownEvent::InlineHtml if chat => layout.current.extend(text(source, look)),
+            // One for each line.
+            MarkdownEvent::Html if chat => {
+                layout.current.extend(text(source.trim_end(), look));
+                layout.flush();
             }
             MarkdownEvent::Text => match &mut block {
                 Some((_, code)) => code.push_str(source),

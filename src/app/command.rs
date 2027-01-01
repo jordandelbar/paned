@@ -19,6 +19,8 @@ pub enum Command<'a> {
     Save(Save),
     Close { discard: bool },
     Quit { discard: bool },
+    Archived,
+    Resolve,
     Trust,
     Untrust,
     Edit(&'a str),
@@ -74,6 +76,8 @@ impl<'a> Command<'a> {
             "bc!" => Self::Close { discard: true },
             "q" | "qa" => Self::Quit { discard: false },
             "q!" | "qa!" => Self::Quit { discard: true },
+            "archived" => Self::Archived,
+            "resolve" => Self::Resolve,
             "trust" => Self::Trust,
             "untrust" => Self::Untrust,
             _ => match text.parse() {

@@ -38,6 +38,12 @@ gpui::actions!(
         PickSymbol,
         PickProjectSymbol,
         ShowProblem,
+        Ask,
+        ResolveDiscussion,
+        ArchiveDiscussion,
+        ShowDiscussions,
+        NextDiscussion,
+        PreviousDiscussion,
         Comment,
         SendComments,
         Follow,
@@ -135,6 +141,18 @@ impl Render for Root {
                 this.start_project_search(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Follow, _, cx| this.start_follow(cx)))
+            .on_action(cx.listener(|this, _: &Ask, _, cx| this.start_question(cx)))
+            .on_action(cx.listener(|this, _: &ResolveDiscussion, _, cx| this.resolve_question(cx)))
+            .on_action(cx.listener(|this, _: &ShowDiscussions, window, cx| {
+                this.show_discussions(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextDiscussion, window, cx| {
+                this.next_discussion(Direction::Next, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousDiscussion, window, cx| {
+                this.next_discussion(Direction::Prev, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ArchiveDiscussion, _, cx| this.archive_question(cx)))
             .on_action(cx.listener(|this, _: &Comment, _, cx| this.start_comment(cx)))
             .on_action(cx.listener(|this, _: &SendComments, _, cx| this.send_comments(cx)))
             .on_action(cx.listener(|this, _: &PickChange, _, cx| this.pick_change(cx)))
@@ -206,6 +224,14 @@ pub fn bind(keys: Keys, user: Vec<KeyBinding>, cx: &mut App) -> Result<()> {
     let helix = "Editor && (vim_mode == helix_normal || vim_mode == helix_select)";
     cx.bind_keys([KeyBinding::new("space", NoAction, Some(helix))]);
     cx.bind_keys(SHORTCUTS.iter().flat_map(Shortcut::bindings));
+    let mut discussions = [
+        KeyBinding::new("] q", NextDiscussion, Some(normal)),
+        KeyBinding::new("[ q", PreviousDiscussion, Some(normal)),
+    ];
+    if keys == Keys::Helix {
+        discussions = discussions.map(|binding| config::after_brackets(binding, cx));
+    }
+    cx.bind_keys(discussions);
     cx.bind_keys([
         // Without `alt-i` for plain mode, as that shows docs there.
         KeyBinding::new("space i", ToggleInlayHints, Some(normal)),

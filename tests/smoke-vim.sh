@@ -44,8 +44,8 @@ keys g g c i '"'; type_ changed; keys Escape d o
 expect 'let value_1 = "text";' 'do expands the hunk inline'
 keys d O
 expect '┆   1 let value_1 = "changed"' 'dO stages the hunk'
-git -C "$work" diff --cached | grep -qF '+let value_1 = "changed";'
-echo 'ok: git sees the staged hunk'
+# The screen shows it before git has written it.
+eventually '[[ $(git -C "$work" diff --cached) == *"+let value_1 = \"changed\";"* ]]' 'git sees the staged hunk'
 keys d O
 expect '▎   1 let value_1 = "changed"' 'dO unstages it again'
 keys / ; type_ 'value_42'; keys Enter
