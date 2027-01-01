@@ -697,7 +697,7 @@ impl Root {
                 let answer = fork::ask(agent, with_chat, &root, &message).await;
                 answer.map(Some)
             } else {
-                send(&agent.address, &message).map(|_| None)
+                send(&agent, &message).map(|_| None)
             }
         });
         thread.task = Some(cx.spawn(async move |this, cx| {

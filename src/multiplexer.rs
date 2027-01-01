@@ -35,6 +35,8 @@ pub struct AgentTerminal {
     pub name: String,
     /// None if the multiplexer cannot tell.
     pub status: Option<String>,
+    /// To tell it from a later agent in the same terminal. None if the multiplexer does not need it.
+    pub process: Option<u64>,
     pub folder: PathBuf,
 }
 
@@ -57,8 +59,8 @@ pub trait Multiplexer: Send + Sync {
     fn foreground(&self, address: &str) -> Result<Foreground>;
 
     /// Types the text in an agent's prompt and submits it. Fails if the agent is asking something, as
-    /// this would answer it. Waits while somebody else is typing there, if it can tell.
-    fn send(&self, address: &str, text: &str) -> Result<()>;
+    /// this would answer it, or if `process` is not the agent there any more. Waits while somebody else is typing there, if it can tell.
+    fn send(&self, address: &str, process: Option<u64>, text: &str) -> Result<()>;
 }
 
 /// The one that paned runs in. With tmux in a herdr terminal both are there, and tmux is the inner

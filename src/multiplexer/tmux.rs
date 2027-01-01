@@ -1,11 +1,13 @@
 use std::{
     io::Write as _,
     process::{Command, Stdio},
+    sync::{Mutex, PoisonError},
     thread::sleep,
     time::Duration,
 };
 
 use anyhow::{Context as _, Result, bail};
+use unicode_width::UnicodeWidthChar as _;
 
 use super::{AgentTerminal, Foreground, Multiplexer, Place, Scope};
 
@@ -102,18 +104,60 @@ fn letters(text: &str) -> String {
     text.chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// How often a screen shows the end of a message, whatever way it is wrapped or framed. Agents show
-/// a long one as something like `[Pasted text #1 +12 lines]` instead.
-fn times_shown(message: &str, screen: &str) -> usize {
-    let message = letters(message);
+/// Whether the cursor is right behind a message, as it is in a prompt that just got it. Seeing it
+/// somewhere else says nothing, as a question can come up below it. Agents show a long message as
+/// something like `[Pasted text #1 +12 lines]` instead.
+fn is_typed(message: &str, before_cursor: &str) -> bool {
+    // A small prompt may not show more than the last line.
+    let message = letters(message.trim_end().lines().last().unwrap_or_default());
     let start = message.char_indices().rev().nth(TAIL - 1);
     let tail = &message[start.map_or(0, |(index, _)| index)..];
-    let written = if tail.is_empty() {
-        0
-    } else {
-        letters(screen).matches(tail).count()
-    };
-    written + screen.to_lowercase().matches("[paste").count()
+    // However it is wrapped or framed.
+    let written = !tail.is_empty() && letters(before_cursor).ends_with(tail);
+    let last = before_cursor.trim_end().strip_suffix(']');
+    let shortened = last
+        .and_then(|text| text.rsplit_once('['))
+        .is_some_and(|(_, label)| label.to_lowercase().starts_with("paste"));
+    written || shortened
+}
+
+/// Whether a message is at the cursor that was not there before. A draft can end in the marker of an
+/// earlier paste. Only the line of the cursor counts, as the ones above also change without input.
+fn has_new_text(message: &str, before: &str, now: &str) -> bool {
+    let line = |text: &str| text.rsplit('\n').next().map(str::to_string);
+    line(before) != line(now) && is_typed(message, now)
+}
+
+/// What a pane shows up to its cursor.
+fn before_cursor(address: &str) -> Result<String> {
+    let cursor = "#{cursor_x} #{cursor_y}";
+    let shown = tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        address,
+        cursor,
+        ";",
+        "capture-pane",
+        "-p",
+        "-t",
+        address,
+    ])?;
+    let (cursor, screen) = shown.split_once('\n').context("no such tmux pane")?;
+    let (column, row) = cursor.split_once(' ').context("no cursor")?;
+    Ok(up_to(screen, column.parse()?, row.parse()?))
+}
+
+fn up_to(screen: &str, column: usize, row: usize) -> String {
+    let mut lines = screen.lines();
+    let mut text = lines.by_ref().take(row).collect::<Vec<_>>().join("\n");
+    text.push('\n');
+    let mut width = 0;
+    text.extend(lines.next().unwrap_or_default().chars().take_while(|c| {
+        width += c.width().unwrap_or(0);
+        width <= column
+    }));
+    text
 }
 
 impl Multiplexer for Tmux {
@@ -159,11 +203,12 @@ impl Multiplexer for Tmux {
             if address == self.own || agents.iter().any(|agent| agent.address == address) {
                 continue;
             }
-            if let Some((_, name)) = agent_on(tty, &processes) {
+            if let Some((pid, name)) = agent_on(tty, &processes) {
                 agents.push(AgentTerminal {
                     address: address.into(),
                     name,
                     status: None,
+                    process: Some(pid),
                     folder: fields.next().unwrap_or_default().into(),
                 });
             }
@@ -181,36 +226,63 @@ impl Multiplexer for Tmux {
         })
     }
 
-    // ponytail: a draft in the agent's prompt is sent along, as tmux cannot tell that there is one.
-    // Waiting for it to go would need to know how each agent draws its prompt.
-    fn send(&self, address: &str, text: &str) -> Result<()> {
-        // In a shell this would run as commands.
-        if self.foreground(address)?.pid.is_none() {
-            bail!("the agent in {address} is gone");
-        }
+    fn send(&self, address: &str, process: Option<u64>, text: &str) -> Result<()> {
+        // Two at once would share the buffer, or submit each other's text.
+        static SENDING: Mutex<()> = Mutex::new(());
+        let _sending = SENDING.lock().unwrap_or_else(PoisonError::into_inner);
+
         // An escape code in the code could end the paste early, and the rest would count as keys.
         let text = text.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), " ");
-        let screen = || tmux(&["capture-pane", "-p", "-t", address]);
-        // Keys would go to the copy mode instead.
-        tmux(&["copy-mode", "-q", "-t", address])?;
-        let before = times_shown(&text, &screen()?);
         let buffer = format!("paned-{}", std::process::id());
         run("tmux", &["load-buffer", "-b", &buffer, "-"], &text)?;
-        // With -r, or every new line would be an enter where pastes are not marked as such.
+        let sent = self.submit(address, process, &text, &buffer);
+        if sent.is_err() {
+            // Pasting deletes it, but it may not have come to that.
+            tmux(&["delete-buffer", "-b", &buffer]).ok();
+        }
+        sent
+    }
+}
+
+impl Tmux {
+    // ponytail: a draft in the agent's prompt is sent along, as tmux cannot tell that there is one.
+    // Waiting for it to go would need to know how each agent draws its prompt.
+    fn submit(&self, address: &str, process: Option<u64>, text: &str, buffer: &str) -> Result<()> {
+        // In a shell this would run as commands, and another agent was not asked.
+        let check_agent = || {
+            let now = self.foreground(address)?.pid;
+            if now.is_none() || now != process {
+                bail!("the agent in {address} is gone");
+            }
+            Ok(())
+        };
+        // Keys would go to the copy mode instead.
+        tmux(&["copy-mode", "-q", "-t", address])?;
+        // Where pastes are not marked as such, every line of one counts as typed.
+        let flag = "#{bracket_paste_flag}";
+        match tmux(&["display-message", "-p", "-t", address, flag])?.trim() {
+            "1" => {}
+            "0" => bail!("{address} takes no text now, is it asking something?"),
+            _ => bail!("sending to an agent needs tmux 3.7 or later"),
+        }
+        let before = before_cursor(address)?;
+        // Right before the paste, as nothing can take that back.
+        check_agent()?;
         tmux(&[
             "paste-buffer",
             "-p",
             "-r",
             "-d",
             "-b",
-            &buffer,
+            buffer,
             "-t",
             address,
         ])?;
         // An agent that asks for permission ignores the text, but enter would say yes.
         for _ in 0..40 {
             sleep(Duration::from_millis(50));
-            if times_shown(&text, &screen()?) > before {
+            check_agent()?;
+            if has_new_text(text, &before, &before_cursor(address)?) {
                 return tmux(&["send-keys", "-t", address, "Enter"]).map(drop);
             }
         }
@@ -244,12 +316,29 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_a_message_on_the_screen() {
+    fn recognizes_a_message_at_the_cursor() {
         let message = "src/a.rs:1\nComment: rename this to something é";
-        let framed = "│ > Comment: rename this to │\n│ something é               │";
-        assert_eq!(times_shown(message, framed), 1);
-        assert_eq!(times_shown(message, "> [Pasted text #1 +12 lines]"), 1);
-        assert_eq!(times_shown(message, "Allow this command? 1. Yes"), 0);
-        assert_eq!(times_shown("?!", "anything"), 0);
+        let framed = "│ > Comment: rename this to │\n│ something é               │\n  status";
+        assert!(is_typed(message, &up_to(framed, 13, 1)));
+        assert!(!is_typed(message, &up_to(framed, 8, 2)));
+        assert!(is_typed("src/a.rs:1\nComment: no", "Comment: no"));
+        let short = "> [Pasted text #1 +12 lines]\nAllow this? 1. Yes";
+        assert!(is_typed(message, &up_to(short, 28, 0)));
+        assert!(!is_typed(message, &up_to(short, 18, 1)));
+        assert!(!is_typed(message, &up_to("> [x]", 5, 0)));
+        let (draft, longer) = (
+            "> [paste #1 +2 lines]",
+            "> [paste #1 +2 lines][paste #2 +9 lines]",
+        );
+        assert!(has_new_text(message, draft, longer));
+        assert!(!has_new_text(message, draft, draft));
+        assert!(!has_new_text(
+            message,
+            draft,
+            &format!("Allow this?\n{draft}")
+        ));
+        // Counts in cells, and these take two each.
+        assert!(is_typed("a 日本", &up_to("> a 日本 hint", 8, 0)));
+        assert!(!is_typed("?!", "anything"));
     }
 }

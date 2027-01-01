@@ -124,7 +124,8 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   ] q, [ q                    next and previous discussion in this file or on this page
   space m                     comment on the selected lines for the agent (empty removes it)
   space M                     send the comments to the agent in this herdr tab or space, or in
-                              this tmux window or session
+                              this tmux window or session (tmux 3.7 or later), where a draft in
+                              the agent's prompt gets sent along
   mouse                       click, drag, double-click, wheel; also in pickers and the buffer line
 
   Changes since the last commit             helix        vim

@@ -120,6 +120,7 @@ pub struct Agent {
     address: String,
     name: String,
     status: Option<String>,
+    process: Option<u64>,
     folder: PathBuf,
     /// These two are only looked up for a question.
     session: Option<fork::Session>,
@@ -132,6 +133,7 @@ impl From<AgentTerminal> for Agent {
             address: terminal.address,
             name: terminal.name,
             status: terminal.status,
+            process: terminal.process,
             folder: terminal.folder,
             session: None,
             chat: None,
@@ -166,10 +168,10 @@ fn find_agents(multiplexer: &dyn Multiplexer, whole_space: bool) -> Result<(Vec<
     Ok((found.into_iter().map(Agent::from).collect(), false))
 }
 
-fn send(address: &str, text: &str) -> Result<()> {
+fn send(agent: &Agent, text: &str) -> Result<()> {
     multiplexer::current()
         .context("not in a multiplexer")?
-        .send(address, text)
+        .send(&agent.address, agent.process, text)
 }
 
 #[derive(Default)]
@@ -577,9 +579,9 @@ impl Root {
         }
         let count = counted(comments.len());
         self.notice = format!("sending {count} to {}", agent.name);
-        let address = agent.address.clone();
+        let to = agent.clone();
         // This waits while someone is typing in the agent's prompt.
-        let sent = cx.background_spawn(async move { send(&address, &text) });
+        let sent = cx.background_spawn(async move { send(&to, &text) });
         let slow = cx.background_executor().timer(SLOW);
         cx.spawn(async move |this, cx| {
             let sent = match select(sent, slow).await {

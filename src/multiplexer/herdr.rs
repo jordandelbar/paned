@@ -72,6 +72,7 @@ impl Multiplexer for Herdr {
                 address: text(&terminal["address"]),
                 name: text(&terminal["agent"]),
                 status: Some(text(&terminal["status"])),
+                process: None,
                 folder: text(&terminal["cwd"]).into(),
             });
         Ok(agents.collect())
@@ -85,7 +86,7 @@ impl Multiplexer for Herdr {
         })
     }
 
-    fn send(&self, address: &str, text: &str) -> Result<()> {
+    fn send(&self, address: &str, _: Option<u64>, text: &str) -> Result<()> {
         hc(&["send", address, text]).map(drop)
     }
 }
