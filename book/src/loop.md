@@ -15,34 +15,36 @@ Open the agent in one pane and `paned` in another one of the same herdr tab or t
 project. The first time, run `:trust` in Paned. Until then the project is restricted, without language
 servers or git.
 
-1. You ask the agent to wait only 100 ms between retries, and to print each one. You press `space F` in
-   Paned, and it jumps to each change as it lands on disk. Any key stops it.
+1. You are writing a Tetris. You ask the agent to add the T piece, and a function that tells if a piece fits
+   on the board. You press `space F` in Paned, and it jumps to each change as it lands on disk. Any key
+   stops it.
 
-   ![The agent edits src/retry.rs, and Paned shows the old and the new line](round-1.png)
+   ![The agent edits src/piece.rs, and Paned shows the new lines](round-1.png)
 
-2. The agent is done. `space G` puts all the changes on one page. In `src/retry.rs` you see that it waits
-   100 ms every time.
+2. The agent is done. `space G` puts all the changes on one page. In `src/piece.rs` the board and the piece
+   are both a `Vec<Vec<u8>>`, which looks a bit off to you.
 
-   <img src="round-2.png" width="568" alt="The changes in src/client.rs and src/retry.rs on one page">
+   <img src="round-2.png" width="568" alt="The changes in src/main.rs and src/piece.rs on one page">
 
-3. You select that line, press `space q` and ask what happens if the server is down for a minute. The answer
-   appears under the code: the request fails, because all the retries are used up long before that.
+3. You select the two lines, press `space q` and ask if this isn't primitive obsession. The answer appears next
+   to the code: yes, mildly. You could swap the board and the piece and it would still compile, so they could
+   each get a type.
 
-   <img src="round-3.png" width="568" alt="The question and the answer in a box below the line">
+   <img src="round-3.png" width="568" alt="The question and the answer in a box above the two lines">
 
-4. That settles it. On the same line, you press `space m` and type "double the wait each time, up to 10 s".
-   The discussion goes along with the comment.
+4. You agree, but you'd rather call the piece a shape. On the same lines, you press `space m` and type "yes, do
+   that, but call it Shape". The discussion goes along, so the agent knows what "that" is.
 
    <img src="round-4.png" width="568" alt="Typing the comment at the bottom, with the discussion still shown">
 
-5. You keep reading. In `src/client.rs` it only prints "retry", so you comment on that too.
+5. You keep reading. `t` is a bit short for a function name, so you comment on that too.
 
    <img src="round-5.png" width="568" alt="Both comments next to their lines, and 2 comments to send in the bottom bar">
 
 6. `space M` sends both comments to the agent in one message. The page updates as the fixes arrive, or you
    press `space F` again to follow them.
 
-   ![The agent has made both changes, and the page shows them](round-6.png)
+   ![The agent added Board and Shape and renamed the function, and the page shows it](round-6.png)
 
 Step 4 is the one to remember. The agent doesn't see your questions or their answers, unless you comment
 on them. So you can ask as much as you want, and it only hears about what has to change.

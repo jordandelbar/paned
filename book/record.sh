@@ -206,7 +206,7 @@ scene_see() {
 claude_beside() {
   real claude "case \$1 in --print) exec $(command -v claude) --model sonnet --effort low \"\$@\";; esac
 exec $(command -v claude) --safe-mode --permission-mode acceptEdits --model sonnet --effort low --tools Read,Edit --settings '{\"spinnerTipsEnabled\":false}'"
-  beside claude src/retry.rs
+  beside claude "${1:-src/retry.rs}"
 }
 # Long enough to scroll its start screen away, which shows the plan of the account.
 introduce() {
@@ -251,16 +251,24 @@ scene_demo() {
   say 'space G   all the changes on one page, as the fix arrives' 0.3; keys space G; hc_wait; sleep 3.5
 }
 scene_round() {
-  claude_beside
-  introduce; sleep 2; hc_wait
+  # In the same folder, as another one would not be trusted.
+  rm "$project"/src/*
+  printf '//! The pieces that fall down.\n' >"$project/src/piece.rs"
+  printf 'mod piece;\n\nfn main() {\n    println!("tetris");\n}\n' >"$project/src/main.rs"
+  git add .; git commit -qm tetris
+  claude_beside src/piece.rs
+  # An agent does not make the same mistake each time, so this one is asked to.
+  isolated hc send "$agent" 'Read src/main.rs and src/piece.rs. In this project the board and a piece are both a plain Vec<Vec<u8>> with 0 and 1, borrowed as &Vec<Vec<u8>>, without types of their own or an alias, until I say otherwise. Name the function of a piece after its letter, such as t(), and print rows with {:?}. Write short code without comments, with lines under 56 characters, and answer in one short line. List ten short facts about tetris, with an empty line between them, and end with: ready.' >/dev/null
+  sleep 2; hc_wait
   keys space F
-  isolated hc send "$agent" 'Wait only 100 ms between retries, in src/retry.rs. Once that edit is done, print "retry" before each one in src/client.rs, with eprintln!("retry"); and nothing else.' >/dev/null
-  shows 'from_millis'; sleep 0.5; picture 1 both
+  isolated hc send "$agent" 'Add the T piece to src/piece.rs, and a function that tells if a piece fits on the board at x and y. Then print the T in src/main.rs.' >/dev/null
+  shows 'fn fits'; sleep 0.5; picture 1 both
   hc_wait; keys Escape space G; sleep 1.5; picture 2
-  type_ ']g]g' 300; keys x; ask; sleep 1; gone 'is thinking'; sleep 5; picture 3
-  keys space m; type_ 'double the wait each time, up to 10 s'; sleep 0.5; picture 4
-  keys Return; sleep 0.5; type_ '/eprintln'; keys Return Escape x space m; type_ 'print the attempt number too'; keys Return; sleep 1; picture 5
-  keys space M; sleep 2; hc_wait; keys Escape space G; sleep 1.5; picture 6 both
+  type_ '/board: '; keys Return Escape x x space q; type_ "isn't this primitive obsession? one sentence"; keys Return
+  sleep 1; gone 'is thinking'; sleep 5; picture 3
+  keys space m; type_ 'yes, do that, but call it Shape'; sleep 0.5; picture 4
+  keys Return; sleep 0.5; type_ '/fn t\('; keys Return Escape x space m; type_ 'call it t_piece'; keys Return; sleep 1; picture 5
+  keys space M; sleep 2; hc_wait; keys Escape space G; sleep 0.5; type_ '/struct Shape'; keys Return Escape; sleep 1; picture 6 both
 }
 picture() { # picture <step> [both]: paned's pane, or the agent's too
   local crop=1136:1070:1330:100
