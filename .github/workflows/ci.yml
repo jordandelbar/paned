@@ -39,10 +39,7 @@ jobs:
             code:
               - '!**/*.md'
               - '!LICENSE'
-              - '!docs/**/*.svg'
-              - '!docs/**/*.gif'
-              - '!docs/**/*.png'
-              - '!book/**'
+              - '!docs/**'
 
   lint:
     needs: changes

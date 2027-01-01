@@ -13,7 +13,7 @@ main() {
     "Linux x86_64") platform=x86_64-linux ;;
     "Linux aarch64") platform=aarch64-linux ;;
     "Darwin arm64") platform=aarch64-darwin ;;
-    *) fail "there is no build for $(uname -sm), see https://github.com/jordandelbar/paned/blob/main/book/src/install.md to build it yourself" ;;
+    *) fail "there is no build for $(uname -sm), see https://github.com/jordandelbar/paned/blob/main/docs/src/install.md to build it yourself" ;;
   esac
 
   releases=https://github.com/jordandelbar/paned/releases

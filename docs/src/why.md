@@ -11,7 +11,7 @@ You can run agents in an IDE, but either it's in the built-in terminal, which is
 you depend on how good the plugin for your agent is. In a multiplexer every pane is a terminal, so any
 agent with a CLI just runs.
 
-What's missing there is a good way to read the code. The agent's chat is probably not the best UX for
+What's missing there is a good way to read the code. The agent's chat is not the best UX for
 that. The diffs scroll away, and you only see the code around a change if you go and open the file. To say
 something about a line, you have to describe where it is, or point the agent to the whole file with
 `@filename`.

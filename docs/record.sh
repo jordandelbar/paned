@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Records book/src/<name>.gif, or docs/demo.gif, in a herdr of its own, on a virtual screen:
-#   nix shell nixpkgs#{xvfb,openbox,xdotool,gifsicle} -c book/record.sh search|see|ask|comment|demo|round
-# `round` takes the screenshots book/src/round-<step>.png instead.
+# Records docs/src/<name>.gif, or docs/demo.gif, in a herdr of its own, on a virtual screen:
+#   nix shell nixpkgs#{xvfb,openbox,xdotool,gifsicle} -c docs/record.sh search|see|ask|comment|demo|round
+# `round` takes the screenshots docs/src/round-<step>.png instead.
 # Needs herdr-app, hc, ffmpeg and a software Vulkan driver. All but `search` talk to a real agent.
 set -euo pipefail
 scene=$1
@@ -308,6 +308,6 @@ filters += ",setpts=N/15/TB,fps=10,split[a][b];[a]palettegen=max_colors=128:stat
 subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-i", f"{work}/take.mkv", "-filter_complex", "[0]" + filters, f"{work}/raw.gif"])
 F
 target=$here/src/$scene.gif
-[[ $scene == demo ]] && target=$here/../docs/demo.gif
+[[ $scene == demo ]] && target=$here/demo.gif
 gifsicle -O3 --lossy=30 "$work/raw.gif" -o "$target"
 ls -l "$target"

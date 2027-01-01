@@ -9,4 +9,4 @@ preferred-dark-theme = "navy"
 additional-css = ["graphite.css"]
 additional-js = ["keys.js", "versions.js"]
 git-repository-url = "https://github.com/jordandelbar/paned"
-edit-url-template = "https://github.com/jordandelbar/paned/edit/main/book/{path}"
+edit-url-template = "https://github.com/jordandelbar/paned/edit/main/docs/{path}"

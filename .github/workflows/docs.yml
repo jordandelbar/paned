@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: ["book/**", ".github/workflows/docs.yml"]
+    paths: ["docs/**", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
       - name: Build the book
-        run: nix shell --inputs-from . nixpkgs#mdbook -c mdbook build book
+        run: nix shell --inputs-from . nixpkgs#mdbook -c mdbook build docs
       - name: Publish
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -42,7 +42,7 @@ jobs:
             git worktree add --orphan -b gh-pages site
           fi
           rm -rf "site/$version"
-          cp -r book/book "site/$version"
+          cp -r docs/book "site/$version"
           cd site
           for folder in */; do echo "${folder%/}"; done | jq -Rn '
             [inputs] | (map(select(. == "main"))) +
