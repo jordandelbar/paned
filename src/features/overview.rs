@@ -41,6 +41,8 @@ pub struct Since {
     pub repository: Entity<Repository>,
     /// Anything that git knows a commit by.
     pub base: SharedString,
+    /// Starts where HEAD left `base`, which can move. Otherwise `base` itself is compared.
+    pub from_fork: bool,
     pub name: String,
 }
 
@@ -109,10 +111,13 @@ impl Root {
     /// Also what is not committed yet.
     fn open_since(&self, since: &Since, cx: &mut Context<Self>) -> Task<Result<Changed>> {
         let repository = since.repository.clone();
-        let base = since.base.clone();
-        let changed = repository.update(cx, |repository, cx| {
-            repository.diff_tree(DiffTreeType::MergeBaseWithWorktree { base }, cx)
-        });
+        let (base, head) = (since.base.clone(), "HEAD".into());
+        let commits = if since.from_fork {
+            DiffTreeType::MergeBase { base, head }
+        } else {
+            DiffTreeType::Since { base, head }
+        };
+        let changed = repository.update(cx, |repository, cx| repository.diff_tree(commits, cx));
         cx.spawn(async move |this, cx| {
             let changed = changed.await??;
             let files = this.update(cx, |this, cx| {
@@ -126,15 +131,16 @@ impl Root {
                     (path, Some(old))
                 });
                 let mut files = old.collect::<BTreeMap<_, _>>();
-                // Git leaves these out. They have no old version, or several.
+                // No commit changed the others, so their old version is the one of the last commit.
                 for entry in repository.read(cx).cached_status() {
-                    if entry.status.is_untracked() || entry.status.is_conflicted() {
+                    if entry.status.has_changes() {
                         files.entry(entry.repo_path).or_insert(None);
                     }
                 }
                 let files = files.into_iter().filter_map(|(path, old)| {
                     let path = repository.read(cx).repo_path_to_abs_path(&path);
-                    if path.is_dir() {
+                    // A symlink would open the file it leads to, with a diff that is not its own.
+                    if path.is_dir() || path.is_symlink() {
                         return None;
                     }
                     let store = this.project.read(cx).git_store().clone();

@@ -7,12 +7,14 @@ use anyhow::{Context as _, Result, bail};
 use gpui::{App, AppContext as _, Context, Entity, SharedString};
 use project::git_store::Repository;
 
-use super::{Kind, LIMIT, Match, Picker, Target};
+use super::{Kind, Match, Picker, Target};
 use crate::{
     app::Root,
     features::overview::Since,
     render::popup::{self, Look},
 };
+
+const LIMIT: usize = 10_000;
 
 struct Commit {
     id: String,
@@ -60,21 +62,38 @@ fn log(folder: &Path, count: usize, from: &str) -> Result<Vec<Commit>> {
     Ok(commits.collect())
 }
 
-/// The latest commits, newest first, and where among them the branch left `main`.
-fn list(folder: &Path, main: Option<&str>) -> Result<(Vec<Commit>, Option<usize>)> {
-    let mut commits = log(folder, LIMIT, "HEAD")?;
+struct Listed {
+    /// The latest ones, newest first.
+    commits: Vec<Commit>,
+    /// Where among them the branch left `main`.
+    fork: Option<usize>,
+    limited: bool,
+}
+
+fn list(folder: &Path, main: Option<&str>) -> Result<Listed> {
+    let mut commits = log(folder, LIMIT + 1, "HEAD")?;
+    let limited = commits.len() > LIMIT;
+    commits.truncate(LIMIT);
     // There is none if the two have nothing in common.
     let fork =
         main.and_then(|main| git(folder, &["merge-base", "--end-of-options", main, "HEAD"]).ok());
     let Some(fork) = fork else {
-        return Ok((commits, None));
+        return Ok(Listed {
+            commits,
+            fork: None,
+            limited,
+        });
     };
     let fork = fork.trim();
     if !commits.iter().any(|commit| commit.id == fork) {
         commits.extend(log(folder, 1, fork)?);
     }
     let fork = commits.iter().position(|commit| commit.id == fork);
-    Ok((commits, fork))
+    Ok(Listed {
+        commits,
+        fork,
+        limited,
+    })
 }
 
 fn describe(
@@ -97,6 +116,7 @@ fn describe(
             repository: repository.clone(),
             // By name, so that it is still right after a rebase.
             base: main.map_or_else(|| commit.id.into(), |(_, main)| main.clone()),
+            from_fork: main.is_some(),
             name: main.map_or_else(|| commit.short.clone(), |(_, main)| main.to_string()),
         };
         let name = format!("{label:<width$}  {}", commit.short);
@@ -138,10 +158,15 @@ impl Root {
                     return;
                 }
                 match listed {
-                    Ok((commits, fork)) => {
+                    Ok(Listed {
+                        commits,
+                        fork,
+                        limited,
+                    }) => {
                         let entries = describe(&repository, commits, fork.zip(main));
                         let mut picker = Picker::new(Kind::Commits, entries);
                         picker.selected = fork.unwrap_or(0);
+                        picker.limited = limited;
                         this.picker = Some(picker);
                     }
                     Err(error) => this.notice = format!("cannot list the commits: {error:#}"),

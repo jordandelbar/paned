@@ -65,12 +65,37 @@ keys g p; expect 'NORMAL | [since main]' 'goes back to the other page'; sleep 1.
 without 'by others' 'a rebase leaves out what others did'; expect '5 mine' 'and keeps the rest'
 
 git checkout -q main; expect 'NORMAL | [no changes since main]' 'says so when there are none left'
+# A commit stays the one that was picked, also on a branch without it.
+keys g n; expect 'NORMAL | [since ' 'the page of a commit is still there'
+expect 'agent in one' 'and compares with that commit'; expect '5 one 5' 'not with where the branches split'
+sed -i '6s/.*/not committed/' "$project/one.txt"; expect 'not committed' 'with what is not committed'
+sed -i '40s/.*/only on disk/' "$project/one.txt"; expect 'only on disk' 'wherever it is'
+git checkout -q one.txt
 keys ':' q '!' Enter; expect QUIT 'quits'
+
+# A symlink opens the file it leads to, which did not change.
+git checkout -qb links; ln -s same.txt "$project/link.txt"
+sed -i '5s/.*/next to a link/' "$project/one.txt"; git add .; git commit -qm 'a link'
+ln -s same.txt "$project/loose.txt"
+start same.txt; expect 'same.txt | 1:1' 'opens next to symlinks'; sleep 1
+keys Space L; expect '> main  ' 'lists the commits there'; keys Enter
+expect 'next to a link' 'shows the changed file'; without 'same 1' 'and not where new symlinks lead'
+sed -i '5s/.*/the target/' "$project/same.txt"; expect 'the target' 'a change to that file shows up'
+expect 'same 5' 'next to the old line'; without 'same 20' 'and nothing else of it'
+git checkout -q same.txt; rm "$project/loose.txt"; stop
 
 git checkout -q --orphan alone; git commit -qm 'on its own'
 start same.txt; expect 'same.txt | 1:1' 'opens without a common commit'; sleep 1
 keys Space L; expect '> last  ' 'then it starts at the last one'; keys Escape
-settings ''; git checkout -q work
+stop
+for i in $(seq 10001); do
+  printf 'commit refs/heads/long\ncommitter t <t@t> %s +0000\ndata <<E\nnumber %s.\nE\n' "$i" "$i"
+done | git fast-import --quiet
+git checkout -qf long; echo text >"$project/same.txt"
+start same.txt; expect 'same.txt | 1:1' 'opens with a long history'; sleep 1
+keys Space L; expect '10000 commits, show what changed since, more not shown' 'says when there are more commits'
+type_ 'number 2.'; expect '1 commits' 'finds an old one'; keys Escape; stop; rm "$project/same.txt"
+settings ''; git checkout -qf work
 start same.txt; expect 'same.txt | 1:1' 'opens in plain mode'; sleep 1
 keys M-L; expect '> main  ' 'alt-L works there'; keys Enter; expect '[since main]' 'just the same'
 echo 'all good'
