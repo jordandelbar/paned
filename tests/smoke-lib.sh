@@ -33,7 +33,15 @@ stop() {
 folder_of() { # folder_of <pid>
   if [[ -d /proc ]]; then readlink "/proc/$1/cwd"; else lsof -a -p "$1" -d cwd -Fn | sed -n 's/^n//p'; fi
 }
-screen() { tmux_ capture-pane -p "$@"; }
+# Tmux only hides a half-drawn frame from people: a capture can have the text without the box on it.
+screen() { # screen [capture-pane flag]
+  local shown
+  while shown=$(tmux_ display -p '#{synchronized_output_flag}' \; capture-pane -p "$@" && echo .); do
+    [[ $shown == 1$'\n'* ]] && continue
+    shown=${shown#*$'\n'}; printf %s "${shown%.}"; return
+  done
+  return 1
+}
 keys() { for key in "$@"; do tmux_ send-keys "$key"; sleep 0.03; done; }
 type_() { tmux_ send-keys -l "$1"; }
 fail() { echo "FAILED: $1"; screen; cat "$work/err" 2>/dev/null || true; exit 1; }
