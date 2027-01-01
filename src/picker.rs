@@ -5,6 +5,7 @@ mod problems;
 mod symbols;
 
 use std::{
+    ops::Range,
     path::PathBuf,
     sync::{
         Arc,
@@ -19,11 +20,14 @@ use language::{Buffer, Point};
 use crate::{
     app::{Root, tabs::TabId},
     features::{comments::Agent, overview::Since},
-    render::{self, Cell, popup},
+    render::{Cell, MAX_ROWS, PopupArea, popup},
 };
-pub use symbols::{Outline, Symbol};
+pub use symbols::Outline;
 
 const LIMIT: usize = 100;
+const MAX_WIDTH: usize = 100;
+/// The lines around what is typed and the matches.
+const FRAME_ROWS: usize = 3;
 
 #[derive(Clone)]
 pub enum Target {
@@ -97,6 +101,8 @@ pub struct Picker {
     pub kind: Kind,
     pub query: String,
     pub matches: Vec<Match>,
+    /// The most matches there were since it opened.
+    most: usize,
     entries: Vec<Match>,
     pub selected: usize,
     /// Enter was pressed before the matches for the current query arrived.
@@ -105,6 +111,10 @@ pub struct Picker {
     search: Option<Task<()>>,
     pub stream: Option<Task<()>>,
     pub limited: bool,
+    /// Where it was last drawn.
+    pub area: PopupArea,
+    /// And the matches within it.
+    pub list: PopupArea,
 }
 
 impl Picker {
@@ -113,6 +123,7 @@ impl Picker {
             kind,
             query: String::new(),
             matches: entries.clone(),
+            most: entries.len(),
             entries,
             selected: 0,
             confirm: false,
@@ -120,12 +131,47 @@ impl Picker {
             search: None,
             stream: None,
             limited: false,
+            area: PopupArea::default(),
+            list: PopupArea::default(),
         }
     }
 
-    pub fn first_shown(&self, rows: u16) -> usize {
-        let list_rows = usize::from(rows).saturating_sub(1).max(1);
-        (self.selected + 1).saturating_sub(list_rows)
+    /// In a short pane the matches need the room.
+    pub fn frame_rows(text_rows: usize) -> usize {
+        if text_rows > FRAME_ROWS + 1 {
+            FRAME_ROWS
+        } else {
+            0
+        }
+    }
+
+    /// How many rows it takes up in total.
+    pub fn height(&self, text_rows: usize) -> usize {
+        self.rows(text_rows) + 1 + Self::frame_rows(text_rows)
+    }
+
+    /// How many rows the matches get. Never fewer while typing, so that the box stays in place.
+    pub fn rows(&self, text_rows: usize) -> usize {
+        let (limit, height) = match self.kind {
+            // The code below has to stay in view.
+            Kind::Outline(_) => (12, text_rows / 2 + 1),
+            _ => (MAX_ROWS, text_rows),
+        };
+        let room = height
+            .saturating_sub(Self::frame_rows(text_rows) + 1)
+            .min(limit);
+        self.most.min(room).max(1)
+    }
+
+    pub fn width(&self) -> usize {
+        if !matches!(self.kind, Kind::Outline(_)) {
+            return MAX_WIDTH;
+        }
+        let widths = self
+            .entries
+            .iter()
+            .map(|found| popup::width(&found.details));
+        (widths.max().unwrap_or(0) + 3).clamp(36, 60)
     }
 
     fn last(&self) -> usize {
@@ -150,27 +196,41 @@ impl Picker {
 
     fn show(&mut self, matches: Vec<Match>) {
         self.matches = matches;
+        self.most = self.most.max(self.matches.len());
         self.selected = self.selected.min(self.last());
     }
 
-    pub fn symbol(&self) -> Option<(Point, &Symbol)> {
+    /// The selected symbol, and the rows that it takes up.
+    pub fn symbol(&self) -> Option<(Point, Range<u32>)> {
         let Kind::Outline(outline) = &self.kind else {
             return None;
         };
         let point = self.matches.get(self.selected)?.point()?;
-        Some((point, outline.symbols.get(&point)?))
+        Some((point, outline.symbols.get(&point)?.clone()))
     }
 
-    pub fn count(&self) -> String {
-        let kind = match self.kind {
+    fn noun(&self) -> &'static str {
+        match self.kind {
             Kind::Files => "files",
             Kind::Changes => "changed files",
             Kind::Problems => "errors and warnings",
             Kind::Results => "results",
-            Kind::Agents { question: Some(_) } => "agents, choose who gets the question",
-            Kind::Agents { question: None } => "agents, choose who gets the comments",
-            Kind::Commits => "commits, show what changed since",
+            Kind::Agents { .. } => "agents",
+            Kind::Commits => "commits",
             Kind::Outline(_) | Kind::ProjectSymbols => "symbols",
+        }
+    }
+
+    pub fn placeholder(&self) -> String {
+        format!("Search {}", self.noun())
+    }
+
+    pub fn count(&self) -> String {
+        let purpose = match self.kind {
+            Kind::Agents { question: Some(_) } => ", choose who gets the question",
+            Kind::Agents { question: None } => ", choose who gets the comments",
+            Kind::Commits => ", show what changed since",
+            _ => "",
         };
         let asking = matches!(self.kind, Kind::ProjectSymbols) && self.search.is_some();
         let more = if self.stream.is_some() || asking {
@@ -180,7 +240,7 @@ impl Picker {
         } else {
             ""
         };
-        format!(" {} {kind}{more} ", self.matches.len())
+        format!(" {} {}{purpose}{more} ", self.matches.len(), self.noun())
     }
 }
 
@@ -293,32 +353,15 @@ impl Root {
         }
     }
 
-    pub fn picker_click(
-        &mut self,
-        at: Cell,
-        rows: u16,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn picker_click(&mut self, at: Cell, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = self.picker.as_mut() else {
             return;
         };
-        if let Kind::Outline(Outline { area, .. }) = &picker.kind {
-            if !area.contains(at) {
-                self.close_picker(window, cx);
-            } else if let Some(row) = at.y.checked_sub(area.rows.start + render::SYMBOL_LIST_TOP)
-                && row < area.step
-            {
-                picker.selected = area.scrolled + row;
-                self.confirm_picker(cx);
-            }
-            return;
-        }
-        if let Some(row) = at.y.checked_sub(1)
-            && picker.first_shown(rows) + row < picker.matches.len()
-        {
-            picker.selected = picker.first_shown(rows) + row;
+        if picker.list.contains(at) {
+            picker.selected = picker.list.scrolled + at.y - picker.list.rows.start;
             self.confirm_picker(cx);
+        } else if !picker.area.contains(at) {
+            self.close_picker(window, cx);
         }
     }
 

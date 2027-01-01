@@ -20,7 +20,7 @@ expect 'NORMAL | src/shelf.rs' 'opens'
 expect $'struct\e[' 'colors the code' 100 -e
 keys 6 G Space s
 expect '6 symbols' 'space s lists the symbols'
-expect '│   fn grow ' 'over the code'
+expect '│>   fn grow ' 'over the code'
 expect '│ Search symbols ' 'with room to type'
 [[ $(screen -e) =~ │[^│]*38\;2\;([0-9;]+)mfn[^│]*38\;2\;([0-9;]+)mgrow && ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]] || fail 'in color'
 echo 'ok: in color'

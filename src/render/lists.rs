@@ -3,22 +3,28 @@ use std::io;
 use gpui::{Hsla, point};
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
-use super::canvas::{Canvas, Cell, printable};
+use super::{
+    boxes::{Border, PopupArea},
+    canvas::{Canvas, Cell, fit, printable},
+    popup::{self, Look},
+};
 use crate::picker::{Match, Picker};
 
 fn draw_match(
     canvas: &mut Canvas,
     found: &Match,
-    left: usize,
+    room: usize,
     background: Hsla,
 ) -> io::Result<usize> {
-    let columns = canvas.columns;
-    let mut painted = left;
+    if room == 0 {
+        return Ok(0);
+    }
+    let mut painted = 0;
     let name_start = found.name.rfind('/').map_or(0, |slash| slash + 1);
     // Narrow panes drop the start of a file's path, never its name. Details after a path are cut
     // off instead.
     let mut excess = if found.details.is_empty() {
-        (left + found.name.width()).saturating_sub(columns)
+        found.name.width().saturating_sub(room)
     } else {
         0
     };
@@ -33,7 +39,7 @@ fn draw_match(
             excess = excess.saturating_sub(width);
             continue;
         }
-        if painted + width > columns {
+        if painted + width > room {
             return Ok(painted);
         }
         let foreground = if found.positions.contains(&offset) {
@@ -47,48 +53,93 @@ fn draw_match(
         painted += width;
     }
     if !found.name.is_empty() && !found.details.is_empty() {
-        let gap = columns.saturating_sub(painted).min(2);
+        let gap = room.saturating_sub(painted).min(2);
         canvas.blank(gap)?;
         painted += gap;
     }
-    let room = columns.saturating_sub(painted);
+    let room = room.saturating_sub(painted);
     Ok(painted + canvas.text(&found.details, room, background, background)?)
 }
 
+/// Every list to choose from: what is typed, the matches below it, and how many there are.
 pub fn draw_list(
     canvas: &mut Canvas,
-    picker: &Picker,
+    picker: &mut Picker,
     progress: Option<String>,
 ) -> io::Result<Cell> {
-    let columns = canvas.columns;
-    let first = picker.first_shown(canvas.rows as u16);
-    for row in 0..canvas.rows.saturating_sub(1) {
-        let index = first + row;
-        let selected = index == picker.selected;
-        let mut background = canvas.colors.editor_background;
+    let width = picker.width().min(canvas.columns.saturating_sub(4)).max(1);
+    let left = canvas.columns.saturating_sub(width + 2) / 2;
+    let framed = Picker::frame_rows(canvas.text_rows) > 0;
+    // Without a frame it needs two rows, if need be those of the buffer and status lines.
+    let top = canvas.bar_rows.min(canvas.rows.saturating_sub(2));
+    let typed_row = top + usize::from(framed);
+    let list_top = typed_row + 1 + usize::from(framed);
+    let rows = picker.rows(canvas.text_rows);
+    let first = (picker.selected + 1).saturating_sub(rows);
+    let background = canvas.colors.editor_background;
+    let border = Border {
+        left,
+        width,
+        background,
+        color: canvas.colors.text_muted,
+    };
+
+    let typed = if picker.query.is_empty() {
+        let look = Look::colored(canvas.colors.text_placeholder);
+        popup::text(&picker.placeholder(), look)
+    } else {
+        popup::text(&picker.query, Look::default())
+    };
+    if framed {
+        border.line(canvas, top, "╭", "", "╮")?;
+        border.line(canvas, top + 2, "├", "", "┤")?;
+    }
+    border.sides(canvas, typed_row, "│", "│")?;
+    canvas.start(left + 1, typed_row, background)?;
+    canvas.blank(1)?;
+    let used = 1 + canvas.text(&typed, width - 1, background, background)?;
+    canvas.blank(width - used)?;
+
+    for row in 0..rows {
+        let found = picker.matches.get(first + row);
+        let selected = found.is_some() && first + row == picker.selected;
+        let mut background = background;
         if selected {
             background = background.blend(canvas.colors.element_selected);
         }
-        canvas.start(0, row + 1, background)?;
-        let mark = if selected { "> " } else { "  " };
-        canvas.print(canvas.colors.text_accent, mark)?;
-        let painted = match picker.matches.get(index) {
-            Some(found) => draw_match(canvas, found, mark.len(), background)?,
-            None => mark.len(),
-        };
-        canvas.blank(columns.saturating_sub(painted))?;
+        let at = list_top + row;
+        border.sides(canvas, at, "│", "│")?;
+        canvas.start(left + 1, at, background)?;
+        let mark = fit(if selected { "> " } else { "  " }, width);
+        canvas.print(canvas.colors.text_accent, &mark)?;
+        let mut used = mark.len();
+        if let Some(found) = found {
+            used += draw_match(canvas, found, width - used, background)?;
+        }
+        canvas.restyle(background)?;
+        canvas.blank(width - used)?;
     }
 
-    let line = format!("  {}", picker.query);
+    let bottom = list_top + rows;
     let mut count = picker.count();
     if let Some(progress) = progress {
         count += &format!("| {progress} ");
     }
-    let padding = columns.saturating_sub(line.width() + count.width());
-    let line = format!("{line}{}{count}", " ".repeat(padding));
-    let line = line.chars().map(printable).take(columns);
-    canvas.start(0, 0, canvas.colors.status_bar_background)?;
-    canvas.print(canvas.colors.text, &line.collect::<String>())?;
-    let cursor = 2 + picker.query.width();
-    Ok(point(cursor.min(columns.saturating_sub(1)), 0))
+    if framed {
+        border.line(canvas, bottom, "╰", &fit(&count, width - 1), "╯")?;
+    }
+    let shown = picker.matches.len().saturating_sub(first).min(rows);
+    picker.area = PopupArea {
+        columns: left..left + width + 2,
+        rows: top..bottom + usize::from(framed),
+        ..PopupArea::default()
+    };
+    picker.list = PopupArea {
+        columns: left + 1..left + 1 + width,
+        rows: list_top..list_top + shown,
+        scrolled: first,
+        ..PopupArea::default()
+    };
+    let typed = picker.query.width().min(width.saturating_sub(2));
+    Ok(point(left + 2 + typed, typed_row))
 }

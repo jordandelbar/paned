@@ -13,11 +13,10 @@ use super::{
 use crate::{
     app::{Root, prompt::PromptKind},
     features::comments::ShownComment,
-    picker::{Match, Outline, Picker},
 };
 
 const MAX_WIDTH: usize = 72;
-const MAX_ROWS: usize = 20;
+pub const MAX_ROWS: usize = 20;
 
 #[derive(Default)]
 pub struct PopupArea {
@@ -280,15 +279,15 @@ fn draw_popup(
     Ok(area)
 }
 
-struct Border {
-    left: usize,
-    width: usize,
-    background: Hsla,
-    color: Hsla,
+pub struct Border {
+    pub left: usize,
+    pub width: usize,
+    pub background: Hsla,
+    pub color: Hsla,
 }
 
 impl Border {
-    fn line(
+    pub fn line(
         &self,
         canvas: &mut Canvas,
         row: usize,
@@ -303,82 +302,11 @@ impl Border {
         canvas.print(self.color, &fit(&line, self.width + 2))
     }
 
-    fn sides(&self, canvas: &mut Canvas, row: usize, start: &str, end: &str) -> io::Result<()> {
+    pub fn sides(&self, canvas: &mut Canvas, row: usize, start: &str, end: &str) -> io::Result<()> {
         for (column, side) in [(self.left, start), (self.left + self.width + 1, end)] {
             canvas.start(column, row, self.background)?;
             canvas.print(self.color, side)?;
         }
         Ok(())
     }
-}
-
-pub const SYMBOL_LIST_TOP: usize = 3;
-
-pub fn draw_symbols(
-    canvas: &mut Canvas,
-    picker: &Picker,
-    outline: &Outline,
-) -> io::Result<(PopupArea, Cell)> {
-    let symbols = outline.symbols.values();
-    let widest = symbols.map(|symbol| popup::width(&symbol.text)).max();
-    let width = (widest.unwrap_or(0) + 2).clamp(36, 60);
-    let width = width.min(canvas.columns.saturating_sub(4)).max(1);
-    let left = canvas.columns.saturating_sub(width + 2) / 2;
-    let top = canvas.bar_rows;
-    // The same height while typing.
-    let rows = outline.rows(canvas.text_rows);
-    let first = picker.first_shown(rows as u16 + 1);
-    let background = canvas.colors.editor_background;
-    let border = Border {
-        left,
-        width,
-        background,
-        color: canvas.colors.text_muted,
-    };
-    let draw = |canvas: &mut Canvas, row: usize, text: &popup::Text, background: Hsla| {
-        border.sides(canvas, row, "│", "│")?;
-        canvas.start(left + 1, row, background)?;
-        canvas.print(border.color, " ")?;
-        let used = canvas.text(text, width - 1, background, background)?;
-        canvas.restyle(background)?;
-        canvas.blank(width - 1 - used)
-    };
-
-    border.line(canvas, top, "╭", "", "╮")?;
-    let typed = if picker.query.is_empty() {
-        let look = Look::colored(canvas.colors.text_placeholder);
-        popup::text("Search symbols", look)
-    } else {
-        popup::text(&picker.query, Look::default())
-    };
-    draw(canvas, top + 1, &typed, background)?;
-    border.line(canvas, top + 2, "├", "", "┤")?;
-    for row in 0..rows {
-        let point = picker.matches.get(first + row).and_then(Match::point);
-        let symbol = point.and_then(|point| outline.symbols.get(&point));
-        let mut background = background;
-        if symbol.is_some() && first + row == picker.selected {
-            background = background.blend(canvas.colors.element_selected);
-        }
-        let nothing = popup::Text::new();
-        let shown = symbol.map_or(&nothing, |symbol| &symbol.text);
-        draw(canvas, top + SYMBOL_LIST_TOP + row, shown, background)?;
-    }
-    let bottom = top + SYMBOL_LIST_TOP + rows;
-    let count = picker.count();
-    let count = if count.width() + 2 < width {
-        &count
-    } else {
-        ""
-    };
-    border.line(canvas, bottom, "╰", count, "╯")?;
-    let area = PopupArea {
-        columns: left..left + width + 2,
-        rows: top..bottom + 1,
-        step: picker.matches.len().saturating_sub(first).min(rows),
-        hidden: 0,
-        scrolled: first,
-    };
-    let typed = picker.query.width().min(width.saturating_sub(2));
-    Ok((area, point(left + 2 + typed, top + 1)))
 }

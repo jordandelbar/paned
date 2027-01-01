@@ -22,7 +22,7 @@ use gpui::{App, Context, Window, point};
 use language::CursorShape;
 use unicode_width::UnicodeWidthStr as _;
 
-pub use boxes::{PopupArea, SYMBOL_LIST_TOP};
+pub use boxes::{MAX_ROWS, PopupArea};
 pub use canvas::Cell;
 
 use crate::{app::Root, picker::Kind, zed::mode::Mode};
@@ -34,18 +34,15 @@ use view::{Problems, View};
 pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io::Result<Vec<u8>> {
     let mut canvas = Canvas::new(root.bar_rows(), cx)?;
     queue!(canvas.out, BeginSynchronizedUpdate, Hide)?;
-    let list = root.picker.as_ref();
-    let (cursor, shape) = match list.filter(|list| !matches!(list.kind, Kind::Outline(_))) {
-        Some(list) => {
-            let progress = match list.kind {
-                Kind::Problems => status::server_progress(root, cx),
-                _ => None,
-            };
-            let cursor = lists::draw_list(&mut canvas, list, progress)?;
-            (Some(cursor), CursorShape::Bar)
-        }
-        None => draw_editor(&mut canvas, root, window, cx)?,
+    let (mut cursor, mut shape) = draw_editor(&mut canvas, root, window, cx)?;
+    let progress = match root.picker.as_ref().map(|picker| &picker.kind) {
+        Some(Kind::Problems) => status::server_progress(root, cx),
+        _ => None,
     };
+    if let Some(picker) = root.picker.as_mut() {
+        let typed = lists::draw_list(&mut canvas, picker, progress)?;
+        (cursor, shape) = (Some(typed), CursorShape::Bar);
+    }
     if let Some(cursor) = cursor.filter(|cursor| cursor.x < canvas.columns) {
         let shape = match shape {
             CursorShape::Bar => SetCursorStyle::SteadyBar,
@@ -90,17 +87,7 @@ fn draw_editor(
     boxes::draw_popups(canvas, root, &view, &marks, &drawn, window, cx)?;
 
     let in_text = drawn.cursor.map(|cell| cell + point(0, canvas.bar_rows));
-    let mut cursor = prompt.or(in_text);
-    if let Some(picker) = root.picker.as_mut()
-        && let Kind::Outline(outline) = &picker.kind
-    {
-        let (area, typed) = boxes::draw_symbols(canvas, picker, outline)?;
-        cursor = Some(typed);
-        if let Kind::Outline(outline) = &mut picker.kind {
-            outline.area = area;
-        }
-    }
-    Ok((cursor, view.shape))
+    Ok((prompt.or(in_text), view.shape))
 }
 
 /// Expanded hunks add rows to the multibuffer, so its own points do not match file lines.
