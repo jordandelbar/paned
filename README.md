@@ -1,4 +1,10 @@
-# paned
+<div align="center">
+
+![](docs/icon.svg)
+
+# Paned
+
+</div>
 
 If you like Zed like I do but you think the IDE is not the main vehicle for software
 engineering anymore, and you use herdr then it might make sense for you to try this.
