@@ -114,9 +114,10 @@ li:has(> #mdbook-theme-ayu) {
     content: "Graphite";
 }
 
-#keys {
+#keys,
+#version {
     align-self: center;
-    margin-inline-start: 8px;
+    margin-inline: 8px;
     padding: 4px 6px;
     font: inherit;
     font-size: 1.3rem;
@@ -129,4 +130,10 @@ li:has(> #mdbook-theme-ayu) {
 [data-keys] .no-switch,
 [data-keys="plain"] .not-plain {
     display: none;
+}
+
+#other-version {
+    padding: 10px 14px;
+    background: var(--quote-bg);
+    border-inline-start: 4px solid var(--links);
 }

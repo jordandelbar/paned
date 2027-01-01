@@ -35,10 +35,8 @@ Then run `paned` in your project, next to your agent.
 
 ## Guide
 
-- [Why paned](book/src/why.md), and when it's not worth it
-- [The loop](book/src/loop.md): one round of review, from the first change to the fix
-- [Install](book/src/install.md): updating, Nix flakes, building from source
-- [Good to know](book/src/good-to-know.md): trust, language servers, what it doesn't do
+[The guide](https://jordandelbar.github.io/paned/) shows a round of review from the first change to the
+fix. It also has the rest: when Paned is not worth it, other ways to install it, trust and language servers.
 
 `paned --help` has all the keys.
 

@@ -42,6 +42,7 @@ jobs:
               - '!docs/**/*.svg'
               - '!docs/**/*.gif'
               - '!docs/**/*.png'
+              - '!book/**'
 
   lint:
     needs: changes

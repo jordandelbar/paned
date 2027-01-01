@@ -1,5 +1,5 @@
 [book]
-title = "paned"
+title = "Paned"
 description = "Reviewing what a coding agent writes, without leaving the terminal"
 language = "en"
 
@@ -7,6 +7,6 @@ language = "en"
 default-theme = "light"
 preferred-dark-theme = "navy"
 additional-css = ["graphite.css"]
-additional-js = ["keys.js"]
+additional-js = ["keys.js", "versions.js"]
 git-repository-url = "https://github.com/jordandelbar/paned"
 edit-url-template = "https://github.com/jordandelbar/paned/edit/main/book/{path}"
