@@ -9,13 +9,15 @@ start() { # start <argument...>
 }
 mkdir -p "$work/config/zed" "$work/project/src" "$work/project/.git"
 rm -r "$work/project/.git"; git init -q "$work/project"
-echo '{ "helix_mode": true }' >"$work/config/zed/settings.json"
+echo '{ "helix_mode": true, "enable_language_server": false }' >"$work/config/zed/settings.json"
 { echo 'struct Shelf {'; echo '    size: u32,'; echo '}'; echo; echo 'impl Shelf {'; echo '    fn grow(&mut self) {}'
   echo '    fn shrink(&mut self) {}'; echo '}'; seq -f '// filler %g' 40; echo 'fn at_the_end() {}'; } >"$work/project/src/shelf.rs"
 printf 'red car red\nred bus\nblue car\nRED van\n' >"$work/project/colors.txt"
 
 start src/shelf.rs
 expect 'NORMAL | src/shelf.rs' 'opens'
+# The symbols are only known once the code is parsed, which also colors it.
+expect $'struct\e[' 'colors the code' 100 -e
 keys 6 G Space s
 expect '6 symbols' 'space s lists the symbols'
 expect '│   fn grow ' 'over the code'

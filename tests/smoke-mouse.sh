@@ -22,6 +22,8 @@ chmod +x "$work/bin/"*
 seq -f 'line %g has words' 99 > "$work/src/a.txt"
 sed -i '3s/.*/日本 wide text/; 4s/.*/\ttabbed text/' "$work/src/a.txt"
 seq -f 'other %g' 9 > "$work/src/b.txt"
+# Otherwise a repository around the temporary folder would be the project.
+git init -q "$work/src"
 start() { # start <settings> <file or folder>
   stop
   rm -rf "$work/state"
@@ -32,7 +34,7 @@ start() { # start <settings> <file or folder>
 }
 
 # The text starts in column 6, and there is no buffer line while one file is open.
-start '{ "helix_mode": true }' a.txt
+start '{ "helix_mode": true, "enable_language_server": false }' a.txt
 expect 'NORMAL | a.txt | 1:1' 'helix starts'
 click 11 1; expect '| 2:6' 'a click places the cursor'
 click 11 2; expect '| 3:8' 'wide characters take two cells'
@@ -73,7 +75,7 @@ keys Space F; expect 'FOLLOWING' 'following again'; mouse 65 8 4 M; expect 'stop
 keys ':' q Enter; sleep 0.5
 [[ $(tmux_ display -p '#{mouse_any_flag}') == 0 ]] || fail 'the mouse is released on exit'; echo 'ok: the mouse is released on exit'
 
-start '{ "vim_mode": true }' a.txt
+start '{ "vim_mode": true, "enable_language_server": false }' a.txt
 expect 'NORMAL | a.txt | 1:1' 'vim starts'
 mouse 0 6 4 M; mouse 32 8 4 M; mouse 32 10 4 M; mouse 0 10 4 m
 expect 'VISUAL' 'a drag starts visual mode'
@@ -83,7 +85,7 @@ keys j p; expect '  3 line 1 has words' 'and p pastes it as a line'
 echo -n 'OUTSIDE' > "$work/clip"; keys g g '"' + P; expect 'OUTSIDEline 1' 'the + register is the system clipboard'
 keys i; click 6 1; type_ 'typed '; expect 'typed line 2' 'a click in insert mode keeps typing there'
 
-start '{ "vim_mode": true, "vim": { "use_system_clipboard": "never" } }' a.txt
+start '{ "vim_mode": true, "enable_language_server": false, "vim": { "use_system_clipboard": "never" } }' a.txt
 expect 'NORMAL | a.txt | 1:1' 'vim starts without the system clipboard'
 keys y y j p; expect '  3 line 1 has words' 'yanks still paste'
 copied '' 'and leave the system clipboard alone'

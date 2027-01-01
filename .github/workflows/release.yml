@@ -68,25 +68,14 @@ jobs:
       - name: Test the packaged binary
         env:
           LANG: ${{ matrix.locale }}
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
         shell: nix develop --no-update-lock-file -c bash -euo pipefail {0}
         run: |
           rustup component add rust-analyzer rust-src
           # The tests work outside this folder, where rust-toolchain.toml does not apply.
           RUSTUP_TOOLCHAIN=$(rustc --version | cut -d' ' -f2)
           export RUSTUP_TOOLCHAIN BINARY="$PWD/$NAME/paned"
-          failed=0
-          for suite in tests/smoke.sh tests/smoke-*.sh; do
-            [[ $suite == */smoke-lib.sh ]] && continue
-            echo "::group::$suite"
-            code=0
-            "$suite" || code=$?
-            echo "::endgroup::"
-            if [[ $code != 0 ]]; then
-              echo "::error::$suite failed"
-              failed=1
-            fi
-          done
-          exit "$failed"
+          cargo nextest run --release --locked --profile ci --test smoke
 
   publish:
     needs: build

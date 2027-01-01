@@ -59,9 +59,9 @@ expect 'expected u32' 'the cursor line shows its diagnostic'
 keys ':' 4 Enter / ; type_ 'double_it'; keys Enter
 expect '4:34' 'the cursor is on the call'
 # Hover stays empty until the server has indexed the project.
-for _ in $(seq 60); do
+for _ in $(seq 120); do
   keys Space k
-  sleep 0.4
+  sleep 0.15
   if [[ $(screen) == *'Doubles its input.'* ]]; then break; fi
 done
 expect 'Doubles its input.' 'space k shows hover docs'
@@ -98,10 +98,7 @@ type_ '_twice'; keys Enter
 expect 'helper::double_it_twice(21)' 'the rename changes this file'
 expect 'changed 2 files' 'and the other one'
 keys ':' w a Enter
-sleep 2
-grep -q 'fn double_it_twice' "$work/src/helper.rs"
-grep -q 'double_it_twice' "$work/src/main.rs"
-echo 'ok: :wa saves both'
+eventually "grep -q 'fn double_it_twice' '$work/src/helper.rs' && grep -q 'double_it_twice' '$work/src/main.rs'" ':wa saves both'
 keys ':' 5 Enter o; type_ 'helper::dou'
 expect 'double_it_twice(' 'completion opens while typing'
 expect 'double_it_twice(u32) -> u32' 'and shows the signature'
@@ -120,9 +117,9 @@ expect 'Inline `helper::double_it_twice`' 'space a lists code actions'
 keys Enter
 expect 'changed 1 file' 'enter applies one'
 keys ':' 1 Enter o; type_ 'wwoeur'; keys Escape
-for _ in $(seq 100); do
+for _ in $(seq 300); do
   if [[ $(screen -e) =~ 58\;2\;[0-9\;]+mwwoeu ]]; then break; fi
-  sleep 0.1
+  sleep 0.03
 done
 if [[ ! $(screen -e) =~ 58\;2\;[0-9\;]+mwwoeu ]]; then echo 'FAILED: a point error marks its word'; screen -e; exit 1; fi
 echo 'ok: an error at a single point marks its whole word'
@@ -140,13 +137,13 @@ before=$(screen); keys l
 [[ $(screen) != *'error: '* ]] || { echo 'FAILED: any key closes the box'; screen; exit 1; }
 echo 'ok: any key closes the box'
 for _ in 1 2 3 4; do
-  keys ']' d; sleep 0.3
+  keys ']' d; sleep 0.15
   [[ $(screen) == *'╭─'* ]] || { echo 'FAILED: ] d only stops where there is something to show'; screen; exit 1; }
 done
 echo 'ok: ] d only stops where there is something to show'
 keys ':' 7 Enter ':' 9 Enter 2 5 l Space d
 expect 'expected u32, found &str' 'space d shows the error at the cursor'
-keys ':' 9 Enter 8 l Space k; sleep 1
+keys ':' 9 Enter 8 l Space k
 expect 'let wrong: u32' 'space k shows docs on a line with an error'
 [[ $(screen) != *'found &str'* ]] || { echo 'FAILED: docs only'; screen; exit 1; }
 echo 'ok: and nothing else'
@@ -156,27 +153,34 @@ echo 'ok: in a box with its parts divided'
 printf 'pub fn broken() -> u32 {\n    let unused = 1;\n    "no"\n}\n#[path = "two  spaces.rs"]\nmod two;\n' >"$work/src/other.rs"
 printf 'pub const TWO: u32 = "two";\n' >"$work/src/two  spaces.rs"
 sed -i '1i mod other;' "$work/src/main.rs"
-sleep 1; keys Space e
+sleep 0.3; keys Space e
 expect 'src/other.rs:3  error: ' 'space e finds an error in a file changed on disk' 400
 expect 'src/two  spaces.rs:1  error: ' 'with the whole name of a file with two spaces'
 expect 'errors and warnings' 'and says what it lists'
-for _ in $(seq 60); do [[ $(screen) == *'main.rs:10  error: mismatched'* ]] && break; sleep 0.2; done
+for _ in $(seq 150); do [[ $(screen) == *'main.rs:10  error: mismatched'* ]] && break; sleep 0.05; done
 [[ $(screen | grep -c 'main.rs:10  error') == 1 ]] || { echo 'FAILED: rust-analyzer and cargo count once'; screen; exit 1; }
 echo 'ok: rust-analyzer and cargo count once'
 [[ $(screen -e) =~ 38\;2\;([0-9;]+)merror:.\[38\;2\;([0-9;]+)m && ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" ]] || { echo 'FAILED: colors'; screen -e; exit 1; }
 echo 'ok: with errors in their own color'
 keys Escape; printf 'pub fn fine() {}\n' >"$work/src/fine.rs"
-keys Space f; sleep 0.3; type_ 'fine.rs'; expect '> src/fine.rs' 'a new file is listed'; keys Enter; expect 'src/fine.rs | 1:1' 'opens a file without errors'
-sleep 0.5; [[ $(screen | tail -1) != *'✘'* ]] || { echo 'FAILED: the bar only counts this file'; screen; exit 1; }
+keys Space f; type_ 'fine.rs'; expect '> src/fine.rs' 'a new file is listed'; keys Enter; expect 'src/fine.rs | 1:1' 'opens a file without errors'
+sleep 0.3; [[ $(screen | tail -1) != *'✘'* ]] || { echo 'FAILED: the bar only counts this file'; screen; exit 1; }
 echo 'ok: the bar only counts this file'
 keys Space e; expect 'src/other.rs:3  error: ' 'the list still has the others'
-type_ 'other.rs:3'; sleep 0.3; keys Enter
-expect 'src/other.rs' 'enter opens it'
+type_ 'other.rs:3'; expect '> src/other.rs:3' 'filters error'
+# Opening the list runs cargo check again, which can empty it for a moment. Enter does nothing then.
+for _ in $(seq 10); do
+  keys Enter
+  for _ in $(seq 50); do [[ $(screen) != *'errors and warnings'* ]] && break 2; sleep 0.02; done
+done
+expect 'src/other.rs | 3:' 'enter opens it'
 expect 'error: mismatched types' 'and shows the error in full'
 keys ':' 'q' '!' Enter
-sleep 2
-for pid in $(pgrep rust-analyzer || true); do
-  if [[ $(folder_of "$pid") == "$work"* ]]; then echo 'FAILED: server left running'; exit 1; fi
-done
-echo 'ok: quitting stops the server'
+server_stopped() {
+  for pid in $(pgrep rust-analyzer || true); do
+    [[ $(folder_of "$pid" 2>/dev/null || true) == "$work"* ]] && return 1
+  done
+  return 0
+}
+eventually server_stopped 'quitting stops the server'
 echo 'all passed'

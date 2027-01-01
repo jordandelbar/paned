@@ -54,6 +54,7 @@
         # binary linked in a nix shell only runs where that nix store exists.
         default = pkgs.mkShellNoCC {
           packages = with pkgs; [
+            cargo-nextest
             just
             tmux
             lefthook
