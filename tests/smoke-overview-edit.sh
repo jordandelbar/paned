@@ -29,6 +29,7 @@ expect 'auth 5' 'the old line stays'
 keys ':' q Enter; expect 'unsaved changes in src/auth.rs' 'quitting warns'
 eventually "grep -q 'here changed five' '$work'/state/paned/*.json" 'a crash would not lose it'
 keys Escape g e k; expect 'src/' 'moves to the last file'
+sleep 0.4 # Zed undoes edits less than 0.3 seconds apart as one.
 expect 'zlate.rs | 1:' 'which is another one'; keys I; type_ 'two '; keys Escape; expect 'two late' 'edits that too'
 keys ':' w Enter; expect ' saved' 'one :w'
 [[ $(written src/auth.rs) == *'here changed five'* && $(written src/zlate.rs) == 'two late' ]] || fail 'saves both files'; echo 'ok: saves both files'

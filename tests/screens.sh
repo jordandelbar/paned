@@ -30,7 +30,7 @@ if [[ -z ${new:-} ]]; then
   new=$(mktemp -d)
   own_new=1
   # Screens of a failed run are kept to look at, as a difference can be in color only.
-  trap 'code=$?; tmux_ kill-server 2>/dev/null || true; rm -rf "$work" "$work.home" "$work.runtime"
+  trap 'code=$?; cleanup
     if (( code )); then echo "new screens are in $new"; else rm -rf "$new"; fi' EXIT
 fi
 differs=0

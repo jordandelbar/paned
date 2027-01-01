@@ -111,15 +111,12 @@ fn word_diff_disabled_in_settings() {
     app.send_keys(&[Key::Space, Key::Char('D')]);
     app.expect("old_value", "expands modified hunk with word diff off");
 
-    let off_del = app.token_bgs("old_value", "old");
+    // Anywhere, not only on the words that would be highlighted.
+    app.expect("new_value", "shows the added line");
     assert!(
-        off_del.iter().all(|&c| c != WORD_DELETED),
-        "word_diff_enabled=false should disable deleted word highlight, got {off_del:?}"
-    );
-    let off_add = app.token_bgs("new_value", "new");
-    assert!(
-        off_add.iter().all(|&c| c != WORD_ADDED),
-        "word_diff_enabled=false should disable added word highlight, got {off_add:?}"
+        !app.has_bg(WORD_DELETED) && !app.has_bg(WORD_ADDED),
+        "word_diff_enabled=false should disable word highlights\n{}",
+        app.screen_text()
     );
 
     app.send_keys(&[Key::Char(':'), Key::Char('q'), Key::Char('!'), Key::Enter]);

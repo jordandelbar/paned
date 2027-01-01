@@ -16,7 +16,15 @@ fi
 binary="$paned --trust"
 session=paned-$(basename "$0" .sh)-$$
 tmux_() { tmux -L "$session" "$@"; }
-trap 'tmux_ kill-server 2>/dev/null || true; rm -rf "$work" "$work.home" "$work.runtime"' EXIT
+cleanup() {
+  stop || true
+  # Tmux leaves its socket behind.
+  rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$session"
+  # Some tests take away the right to write.
+  chmod -R u+w "$work" 2>/dev/null || true
+  rm -rf "$work" "$work.home" "$work.runtime"
+}
+trap cleanup EXIT
 # Waits until it is gone, as a new session could still reach the old server.
 stop() {
   local pid; pid=$(tmux_ display -p '#{pid}' 2>/dev/null) || return 0

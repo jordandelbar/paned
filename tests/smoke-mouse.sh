@@ -22,6 +22,8 @@ chmod +x "$work/bin/"*
 seq -f 'line %g has words' 99 > "$work/src/a.txt"
 sed -i '3s/.*/日本 wide text/; 4s/.*/\ttabbed text/' "$work/src/a.txt"
 seq -f 'other %g' 9 > "$work/src/b.txt"
+# Otherwise a repository around the temporary folder would be the project.
+git init -q "$work/src"
 start() { # start <settings> <file or folder>
   stop
   rm -rf "$work/state"

@@ -1,6 +1,8 @@
 use std::thread;
 use std::time::Duration;
 
+use regex::bytes::Regex;
+
 use crate::pty::{Key, TestEnv, contains_bytes};
 
 const SMOKE_THEME: &str = r##"{
@@ -106,13 +108,18 @@ fn check_osc11_reply(delay: Duration, reply: &[u8], expected_bg: (u8, u8, u8), l
         "FAILED ({label}): paned must not send CSI ? 996 n"
     );
 
-    let screen = app.screen_text();
+    // In everything that was drawn, as a leaked key can be gone again by now.
+    let escapes =
+        Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap();
+    let drawn = String::from_utf8_lossy(&escapes.replace_all(&raw, &b""[..])).into_owned();
     for leaked in ["gello world", "/3434", ":fdfd", ":fcfc", "11;rgb", "INSERT"] {
         assert!(
-            !screen.contains(leaked),
-            "FAILED ({label}): late OSC 11 reply leaked ({leaked:?})\n{screen}"
+            !drawn.contains(leaked),
+            "FAILED ({label}): late OSC 11 reply leaked ({leaked:?})\n{}",
+            app.screen_text()
         );
     }
+    let screen = app.screen_text();
     assert!(
         screen.contains("hello world"),
         "FAILED ({label}): expected untouched 'hello world'\n{screen}"

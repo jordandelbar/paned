@@ -525,6 +525,12 @@ impl PtySession {
         );
     }
 
+    pub fn has_bg(&self, color: Color) -> bool {
+        let (lock, _) = &*self.shared;
+        let state = lock.lock().expect("lock PTY state");
+        screen_has_bg(state.parser.screen(), color)
+    }
+
     /// Waits until at least one cell on screen has the given RGB background color.
     pub fn expect_bg_color(&self, rgb: (u8, u8, u8), label: &str) {
         let target = Color::Rgb(rgb.0, rgb.1, rgb.2);

@@ -4,7 +4,6 @@ set -euo pipefail
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 mkdir -p "$work/config/zed" "$work/a/b" "$work/a%b"
-trap 'tmux_ kill-server 2>/dev/null || true; chmod -R u+w "$work"; rm -rf "$work" "$work.home" "$work.runtime"' EXIT
 echo '{ "helix_mode": true, "enable_language_server": false }' >"$work/config/zed/settings.json"
 command_() { keys ':'; type_ "$1"; keys Enter; }
 start() { # start <project> <argument>
