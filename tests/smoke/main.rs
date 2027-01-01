@@ -1,20 +1,19 @@
+mod light;
+mod pty;
+mod wide;
+mod word_diff;
+
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-fn paned_binary() -> PathBuf {
-    std::env::var_os("BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_paned")))
-}
 
 fn run_smoke(script: &str) {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let script_path = manifest_dir.join("tests").join(script);
     let output = Command::new("bash")
         .arg(&script_path)
-        .env("BINARY", paned_binary())
+        .env("BINARY", pty::paned_binary())
         .output()
         .unwrap_or_else(|err| panic!("failed to run {}: {err}", script_path.display()));
 
@@ -64,7 +63,6 @@ smoke_tests! {
     identity => "smoke-identity.sh",
     identity_edits => "smoke-identity-edits.sh",
     keymap => "smoke-keymap.sh",
-    light => "smoke-light.sh",
     lsp => "smoke-lsp.sh",
     mouse => "smoke-mouse.sh",
     overview => "smoke-overview.sh",
@@ -86,8 +84,6 @@ smoke_tests! {
     trust_boundaries => "smoke-trust-boundaries.sh",
     unsaved => "smoke-unsaved.sh",
     vim => "smoke-vim.sh",
-    wide => "smoke-wide.sh",
-    word_diff => "smoke-word-diff.sh",
     wrap => "smoke-wrap.sh",
 }
 
@@ -106,6 +102,6 @@ fn all_smoke_scripts_registered() {
     let registered: BTreeSet<String> = REGISTERED.iter().map(|s| (*s).to_owned()).collect();
     assert_eq!(
         on_disk, registered,
-        "tests/smoke*.sh scripts and tests/smoke.rs registrations are out of sync"
+        "tests/smoke*.sh scripts and tests/smoke/main.rs registrations are out of sync"
     );
 }
