@@ -13,13 +13,14 @@ use language::{BufferId, Point};
 use markdown::Markdown;
 use multi_buffer::{MultiBufferRow, PathKey};
 
-use super::{Agent, Comment, Comments, ShownComment, fork, hc};
+use super::{Agent, Comment, Comments, ShownComment, fork, send};
 use crate::{
     app::{
         Root,
         prompt::{Prompt, PromptKind},
     },
     features::overview::{Listed, Page},
+    multiplexer,
     zed::mode::Keys,
 };
 
@@ -423,7 +424,7 @@ impl Root {
     /// Where a question from here can go, most likely first, and whether with the agent's chat.
     /// That costs as much as the chat is long, so it is never the first choice by itself.
     fn destinations(&self, cx: &App) -> Vec<(To, bool)> {
-        let in_herdr = std::env::var_os("HC_TERMINAL_ID").is_some();
+        let in_multiplexer = multiplexer::current().is_some();
         let all = self.threads_to_ask(cx).into_iter().flat_map(|to| {
             let thread = self
                 .comments
@@ -432,7 +433,7 @@ impl Root {
                 .find(|t| to == To::Thread(t.id.clone()));
             let agent = thread.and_then(|thread| thread.agent.as_ref());
             // The others answer in their own chat anyway.
-            let choice = agent.map_or(in_herdr, Agent::in_background);
+            let choice = agent.map_or(in_multiplexer, Agent::in_background);
             let unsent = thread.filter(|thread| matches!(thread.state, State::Draft));
             let first = choice && unsent.is_some_and(|thread| thread.with_chat);
             let other = choice.then(|| (to.clone(), !first));
@@ -649,8 +650,8 @@ impl Root {
                 closed: None,
             });
         }
-        match (target, std::env::var("HC_TERMINAL_ID")) {
-            (None, Ok(own)) => self.choose_agent(own, Some(id), cx),
+        match (target, multiplexer::current()) {
+            (None, Some(multiplexer)) => self.choose_agent(multiplexer, Some(id), cx),
             (agent, _) => self.send_question(id, agent, cx),
         }
         cx.notify();
@@ -696,7 +697,7 @@ impl Root {
                 let answer = fork::ask(agent, with_chat, &root, &message).await;
                 answer.map(Some)
             } else {
-                hc(&["send", &agent.address, &message]).map(|_| None)
+                send(&agent.address, &message).map(|_| None)
             }
         });
         thread.task = Some(cx.spawn(async move |this, cx| {

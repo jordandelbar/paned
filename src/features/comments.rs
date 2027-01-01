@@ -4,7 +4,6 @@ mod questions;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -14,7 +13,6 @@ use futures::future::{Either, select};
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
 use language::{Buffer, BufferId, Point, ToPoint as _};
 use multi_buffer::{Anchor, MultiBufferRow};
-use serde_json::Value;
 
 use super::{
     files::{FileIdentity, FilePath},
@@ -28,6 +26,7 @@ use crate::{
         prompt::{Prompt, PromptKind},
         tabs::Tab,
     },
+    multiplexer::{self, AgentTerminal, Multiplexer, Scope},
     picker::{Kind, Match, Picker, Target},
     render::popup::{self, Look},
     zed::mode::Keys,
@@ -127,64 +126,50 @@ pub struct Agent {
     chat: Option<String>,
 }
 
-fn hc(arguments: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("hc")
-        .args(arguments)
-        .stdin(Stdio::null())
-        .output()
-        .context("running herdr's hc")?;
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        bail!("{}", error.lines().next().unwrap_or("herdr's hc failed"));
+impl From<AgentTerminal> for Agent {
+    fn from(terminal: AgentTerminal) -> Self {
+        Self {
+            address: terminal.address,
+            name: terminal.name,
+            status: terminal.status,
+            folder: terminal.folder,
+            session: None,
+            chat: None,
+        }
     }
-    Ok(output.stdout)
 }
 
 /// The ones in the same tab come first. Without `whole_space`, they are the only ones if there are
 /// any. Also returns whether they are nearby, in this tab or space.
-fn find_agents(own: &str, whole_space: bool) -> Result<(Vec<Agent>, bool)> {
-    let terminal: Value = serde_json::from_slice(&hc(&["get", own, "--json"])?)?;
-    let label = |name: &str| Some(format!("{name}={}", terminal["labels"][name].as_str()?));
-    let nearby = ["herdr.tab", "herdr.space"].into_iter().filter_map(label);
+fn find_agents(multiplexer: &dyn Multiplexer, whole_space: bool) -> Result<(Vec<Agent>, bool)> {
+    let place = multiplexer.place()?;
+    let tab = place.tab.as_deref().map(Scope::Tab);
+    let space = place.space.as_deref().map(Scope::Space);
     let mut found = Vec::<Agent>::new();
-    for label in nearby.map(Some).chain([None]) {
-        if label.is_none() && !found.is_empty() {
-            break;
-        }
-        let mut arguments = vec!["ls", "--json"];
-        if let Some(label) = &label {
-            arguments.extend(["--label", label]);
-        }
-        let listed: Value = serde_json::from_slice(&hc(&arguments)?)?;
-        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-        let agents = listed["terminals"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            // Only programs that report a status are agents.
-            .filter(|terminal| terminal["status"].is_string() && terminal["address"] != own)
-            .map(|terminal| Agent {
-                address: text(&terminal["address"]),
-                name: text(&terminal["agent"]),
-                status: text(&terminal["status"]),
-                folder: text(&terminal["cwd"]).into(),
-                session: None,
-                chat: None,
-            })
-            .collect::<Vec<_>>();
-        for agent in agents {
+    for scope in [tab, space].into_iter().flatten() {
+        for agent in multiplexer.agents(scope)? {
             if found.iter().all(|known| known.address != agent.address) {
-                found.push(agent);
+                found.push(agent.into());
             }
         }
-        if !found.is_empty() && (label.is_none() || !whole_space) {
-            return Ok((found, label.is_some()));
+        if !found.is_empty() && !whole_space {
+            break;
         }
     }
-    if found.is_empty() {
-        bail!("no agent is running in herdr");
+    if !found.is_empty() {
+        return Ok((found, true));
     }
-    Ok((found, true))
+    let found = multiplexer.agents(Scope::Everywhere)?;
+    if found.is_empty() {
+        bail!("no agent is running in {}", multiplexer.name());
+    }
+    Ok((found.into_iter().map(Agent::from).collect(), false))
+}
+
+fn send(address: &str, text: &str) -> Result<()> {
+    multiplexer::current()
+        .context("not in a multiplexer")?
+        .send(address, text)
 }
 
 #[derive(Default)]
@@ -460,7 +445,7 @@ impl Root {
             );
             return;
         }
-        let Ok(own) = std::env::var("HC_TERMINAL_ID") else {
+        let Some(multiplexer) = multiplexer::current() else {
             let text = self.comments.text_for(Path::new(""), cx);
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             let count = counted(self.comments.len());
@@ -468,19 +453,24 @@ impl Root {
             self.comments.drafts.clear();
             return;
         };
-        self.choose_agent(own, None, cx);
+        self.choose_agent(multiplexer, None, cx);
     }
 
-    fn choose_agent(&mut self, own: String, question: Option<String>, cx: &mut Context<Self>) {
+    fn choose_agent(
+        &mut self,
+        multiplexer: Box<dyn Multiplexer>,
+        question: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let asking = question.is_some();
         let (with_chat, asked) = question
             .as_ref()
             .map_or_else(Default::default, |id| self.comments.asked_already(id, cx));
         let agents = cx.background_spawn(async move {
-            let (mut agents, nearby) = find_agents(&own, asking)?;
+            let (mut agents, nearby) = find_agents(&*multiplexer, asking)?;
             if asking {
                 for agent in &mut agents {
-                    agent.look_up();
+                    agent.look_up(&*multiplexer);
                 }
                 // The ones that answer next to the code come first.
                 agents.sort_by_key(|agent| !agent.in_background());
@@ -491,7 +481,7 @@ impl Root {
                     new
                 });
                 if agents.is_empty() {
-                    bail!("no other agent is running in herdr");
+                    bail!("no other agent is running in {}", multiplexer.name());
                 }
                 if with_chat {
                     agents.retain(|agent| agent.session.is_some() || !agent.in_background());
@@ -584,7 +574,7 @@ impl Root {
         self.notice = format!("sending {count} to {}", agent.name);
         let address = agent.address.clone();
         // This waits while someone is typing in the agent's prompt.
-        let sent = cx.background_spawn(async move { hc(&["send", &address, &text]) });
+        let sent = cx.background_spawn(async move { send(&address, &text) });
         let slow = cx.background_executor().timer(SLOW);
         cx.spawn(async move |this, cx| {
             let sent = match select(sent, slow).await {

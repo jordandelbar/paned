@@ -6,16 +6,17 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::Duration,
 };
 
 use anyhow::{Context as _, Result, bail};
 use futures::channel::mpsc;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::app::Message;
+use crate::{
+    app::Message,
+    multiplexer::{self, Place},
+};
 
 use super::diff_view::DiffInput;
 
@@ -26,8 +27,6 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 struct InstanceMeta {
     pid: u32,
     root: PathBuf,
-    #[serde(default)]
-    terminal: Option<String>,
     #[serde(default)]
     tab: Option<String>,
     #[serde(default)]
@@ -74,24 +73,6 @@ fn runtime_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn herdr_labels(terminal: &str) -> (Option<String>, Option<String>) {
-    let Ok(output) = Command::new("hc")
-        .args(["get", terminal, "--json"])
-        .stdin(Stdio::null())
-        .output()
-    else {
-        return (None, None);
-    };
-    if !output.status.success() {
-        return (None, None);
-    }
-    let Ok(value) = serde_json::from_slice::<Value>(&output.stdout) else {
-        return (None, None);
-    };
-    let label = |name: &str| value["labels"][name].as_str().map(str::to_string);
-    (label("herdr.tab"), label("herdr.space"))
-}
-
 fn write_meta(path: &Path, meta: &InstanceMeta) {
     let tmp = path.with_extension("json.tmp");
     if let Ok(bytes) = serde_json::to_vec(meta)
@@ -111,26 +92,23 @@ pub fn listen(root: PathBuf, sender: mpsc::UnboundedSender<Message>) -> Option<I
     let listener = UnixListener::bind(&socket_path).ok()?;
     let _ = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600));
 
-    let terminal = std::env::var("HC_TERMINAL_ID").ok();
     let initial = InstanceMeta {
         pid,
         root: root.clone(),
-        terminal: terminal.clone(),
         tab: None,
         space: None,
     };
     write_meta(&meta_path, &initial);
 
-    // Resolve Herdr tab/space labels off the startup critical path.
-    if let Some(terminal) = terminal {
+    // Resolve the tab and space off the startup critical path.
+    if let Some(multiplexer) = multiplexer::current() {
         let meta_path = meta_path.clone();
         std::thread::spawn(move || {
-            let (tab, space) = herdr_labels(&terminal);
+            let Place { tab, space } = multiplexer.place().unwrap_or_default();
             if tab.is_some() || space.is_some() {
                 let updated = InstanceMeta {
                     pid,
                     root,
-                    terminal: Some(terminal),
                     tab,
                     space,
                 };
@@ -210,11 +188,9 @@ fn handle_client(mut stream: UnixStream, sender: &mpsc::UnboundedSender<Message>
 /// Sends a unified diff to the best matching running `paned` instance.
 pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> {
     let dir = runtime_dir()?;
-    let own_terminal = std::env::var("HC_TERMINAL_ID").ok();
-    let (own_tab, own_space) = own_terminal
-        .as_deref()
-        .map(herdr_labels)
-        .unwrap_or((None, None));
+    let own = multiplexer::current()
+        .and_then(|multiplexer| multiplexer.place().ok())
+        .unwrap_or_default();
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
 
     let mut candidates: Vec<(u8, PathBuf, PathBuf)> = Vec::new();
@@ -232,7 +208,7 @@ pub fn send_diff(title: Option<String>, diff: String, cwd: &Path) -> Result<()> 
         if meta.pid == std::process::id() {
             continue;
         }
-        let score = score_candidate(&meta, own_tab.as_deref(), own_space.as_deref(), &cwd);
+        let score = score_candidate(&meta, own.tab.as_deref(), own.space.as_deref(), &cwd);
         candidates.push((score, path, meta_path));
     }
 
@@ -339,28 +315,24 @@ mod tests {
         let same_tab = InstanceMeta {
             pid: 1,
             root: PathBuf::from("/other"),
-            terminal: Some("t1".into()),
             tab: Some("tab1".into()),
             space: Some("sp1".into()),
         };
         let same_space = InstanceMeta {
             pid: 2,
             root: PathBuf::from("/other"),
-            terminal: Some("t2".into()),
             tab: Some("tab2".into()),
             space: Some("sp1".into()),
         };
         let same_root = InstanceMeta {
             pid: 3,
             root: PathBuf::from("/repo"),
-            terminal: None,
             tab: None,
             space: None,
         };
         let unrelated = InstanceMeta {
             pid: 4,
             root: PathBuf::from("/elsewhere"),
-            terminal: None,
             tab: None,
             space: None,
         };
