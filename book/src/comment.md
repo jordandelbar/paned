@@ -22,18 +22,17 @@ language server has there:
 ````text
 Comments on the code:
 
-src/retry.rs:14-15
+src/retry.rs:17
 ```
-    sleep(Duration::from_millis(100));
-    attempt += 1;
+        Some(Duration::from_millis(100))
 ```
-Comment: double the wait after each attempt, up to 5 s, and add some jitter
+Comment: double the wait each time, up to 10 s
 
-src/retry.rs:42
+src/client.rs:23
 ```
-fn test_2() {
+                        eprintln!("retry");
 ```
-Comment: name this after what it checks
+Comment: print the attempt number too
 ````
 
 So you don't have to say where it is, and "this" is clear. You do have to say what you want.
@@ -41,7 +40,7 @@ So you don't have to say where it is, and "this" is clear. You do have to say wh
 ## Comment on a discussion
 
 If you press `space m` on a discussion that has an answer, the agent gets the whole discussion too, as
-background. So "do that, but up to 5 s" is enough. `space M` also resolves it, so you don't need `space Q`.
+background. So "do that, but up to 10 s" is enough. `space M` also resolves it, so you don't need `space Q`.
 
 If the discussion went in circles, press `tab` after `space m` to leave it out. Then the comment has to stand
 on its own, with the decision in it, and the reason if it's not obvious.

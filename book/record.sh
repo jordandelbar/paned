@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Records book/src/<name>.gif, or docs/demo.gif, in a herdr of its own, on a virtual screen:
-#   nix shell nixpkgs#{xvfb,openbox,xdotool,gifsicle} -c book/record.sh search|see|ask|comment|demo
+#   nix shell nixpkgs#{xvfb,openbox,xdotool,gifsicle} -c book/record.sh search|see|ask|comment|demo|round
+# `round` takes the screenshots book/src/round-<step>.png instead.
 # Needs herdr-app, hc, ffmpeg and a software Vulkan driver. All but `search` talk to a real agent.
 set -euo pipefail
 scene=$1
@@ -11,6 +12,8 @@ driver=${VULKAN_DRIVER:-/usr/share/vulkan/icd.d/lvp_icd.x86_64.json}
 font=${FONT:-/usr/share/fonts/jetbrains-mono-fonts/JetBrainsMono-Bold.otf}
 size=1100x640
 [[ $scene != search ]] && size=1240x700
+zoom=1
+[[ $scene == round ]] && size=2480x1240 zoom=2
 screen=:$((90 + RANDOM % 900))
 work=$(mktemp -d)
 # Claude Code asks to trust a folder that it does not know.
@@ -40,7 +43,7 @@ trap finish EXIT
 cp -rL ~/.config/herdr-app/{layouts,themes,icons,my-icons,mods,programs.json,keys.json,update-notes.json} "$config/herdr-app/"
 chmod -R u+w "$config"
 jq '{layout, "workspace.panels": ["files"], "frame.welcomed": "finished"}' ~/.config/herdr-app/shared.json >"$config/herdr-app/shared.json"
-jq '.appearance = "dark"' ~/.config/herdr-app/settings.json >"$config/herdr-app/settings.json"
+jq --argjson zoom "$zoom" '.appearance = "dark" | .zoom = $zoom' ~/.config/herdr-app/settings.json >"$config/herdr-app/settings.json"
 cp ~/.config/zed/themes/graphite.json "$config/zed/themes/"
 cat >"$config/zed/settings.json" <<'F'
 {
@@ -137,12 +140,12 @@ keys() { for key in "$@"; do press key "$key"; sleep 0.35; done; }
 type_() { press type --delay "${2:-50}" -- "$1"; }
 shows() { # shows <text> [seconds]
   for ((i = 0; i < ${2:-60} * 5; i++)); do
-    isolated hc read "$paned" | grep -qF -- "$1" && return
+    grep -qF -- "$1" <<<"$(isolated hc read "$paned")" && return
     sleep 0.2
   done
   echo "never showed: $1" >&2; isolated hc read "$paned" >&2; return 1
 }
-gone() { while isolated hc read "$paned" | grep -qF -- "$1"; do sleep 0.2; done; }
+gone() { while grep -qF -- "$1" <<<"$(isolated hc read "$paned")"; do sleep 0.2; done; }
 terminal() { jq -r .terminal; }
 
 Xvfb "$screen" -screen 0 "${size}x24" -nolisten tcp >"$work/xvfb.log" 2>&1 & pids+=($!)
@@ -207,7 +210,7 @@ exec $(command -v claude) --safe-mode --permission-mode acceptEdits --model sonn
 }
 # Long enough to scroll its start screen away, which shows the plan of the account.
 introduce() {
-  isolated hc send "$agent" 'Read src/main.rs, src/client.rs and src/retry.rs. Then list every function in them with one line on what it does, with an empty line between them, and end with: ready. In later edits, keep lines under 50 characters, and answer in one short line.' >/dev/null
+  isolated hc send "$agent" 'Read src/main.rs, src/client.rs and src/retry.rs. Then list every function in them with one line on what it does, with an empty line between them, and end with: ready. In later edits, keep lines under 60 characters, and answer in one short line.' >/dev/null
 }
 ask() { keys space q; type_ 'what if the server is down a minute? one sentence'; sleep 0.8; keys Return; }
 
@@ -247,9 +250,28 @@ scene_demo() {
   say 'space M   send it to the agent, with the discussion' 0.3; keys space M; sleep 1.8
   say 'space G   all the changes on one page, as the fix arrives' 0.3; keys space G; hc_wait; sleep 3.5
 }
+scene_round() {
+  claude_beside
+  introduce; sleep 2; hc_wait
+  keys space F
+  isolated hc send "$agent" 'Wait only 100 ms between retries, in src/retry.rs. Once that edit is done, print "retry" before each one in src/client.rs, with eprintln!("retry"); and nothing else.' >/dev/null
+  shows 'from_millis'; sleep 0.5; picture 1 both
+  hc_wait; keys Escape space G; sleep 1.5; picture 2
+  type_ ']g]g' 300; keys x; ask; sleep 1; gone 'is thinking'; sleep 5; picture 3
+  keys space m; type_ 'double the wait each time, up to 10 s'; sleep 0.5; picture 4
+  keys Return; sleep 0.5; type_ '/eprintln'; keys Return Escape x space m; type_ 'print the attempt number too'; keys Return; sleep 1; picture 5
+  keys space M; sleep 2; hc_wait; keys Escape space G; sleep 1.5; picture 6 both
+}
+picture() { # picture <step> [both]: paned's pane, or the agent's too
+  local crop=1136:1070:1330:100
+  [[ ${2:-} == both ]] && crop=2004:1070:464:100
+  ffmpeg -v error -y -f x11grab -draw_mouse 0 -video_size "$size" -i "$screen" -frames:v 1 \
+    -filter_complex "trim=end_frame=1,crop=$crop,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none" "$here/src/round-$1.png"
+}
 hc_wait() { isolated timeout 60 hc wait "$agent" >/dev/null; }
 
 "scene_$scene"
+[[ $scene == round ]] && exit
 say end 0
 kill -INT "$camera"; wait "$camera" || true
 
