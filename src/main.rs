@@ -122,6 +122,7 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
                               costs more, then another discussion here, or another agent
   space Q, :resolve           resolve the discussions here (still readable)
   space A                     archive them, so that no box opens here, or show them again
+  :forget :forget!            delete the discussions here for good, also open ones
   space t                     all discussions on one page (:archived for the archived ones)
   ] q, [ q                    next and previous discussion in this file or on this page
   space m                     comment on the selected lines for the agent (empty removes it)
