@@ -36,7 +36,7 @@ There are three ways to do it:
 them there like the changes. `:%s//new/g` replaces what you searched for in all the files, and `:w` saves
 them.
 
-![Searching the project while typing, then replacing in every file](search.gif)
+[![Searching the project while typing, then replacing in every file](search.gif)](search.gif)
 
 ## Read markdown
 

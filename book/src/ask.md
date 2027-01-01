@@ -3,6 +3,8 @@
 Select some lines, press `space q`, type your question and press `enter`. The answer appears below the
 code, and you can keep reading other things while you wait.
 
+[![Asking about a line next to Claude Code, and the answer appearing below it](ask.gif)](ask.gif)
+
 With Claude Code and Codex, the one who answers can read the project but not change it. So it's safe to ask
 anything, even while the implementer is still working.
 

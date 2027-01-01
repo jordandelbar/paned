@@ -10,6 +10,8 @@ Which view to use depends on how far back you want to look.
 | everything since the branch left main, or since any commit | `space L` |
 | one commit, or any patch | `git show <commit> \| paned --diff` |
 
+[![Following pi's changes as they land, then going through all of them on one page](see.gif)](see.gif)
+
 ## While the agent works
 
 `space F` follows the changes on disk, with the old lines shown next to the new ones. It's good for
