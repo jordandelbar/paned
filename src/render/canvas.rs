@@ -11,6 +11,7 @@ use theme::{ActiveTheme as _, StatusColors, ThemeColors};
 use unicode_width::UnicodeWidthChar as _;
 
 use super::popup;
+use crate::app::Root;
 
 pub type Cell = gpui::Point<usize>;
 
@@ -25,8 +26,10 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    pub fn new(bar_rows: u16, cx: &App) -> io::Result<Self> {
+    pub fn new(root: &Root, cx: &App) -> io::Result<Self> {
         let (columns, rows) = terminal::size()?;
+        let bar_rows = root.bar_rows();
+        let status_rows = root.status_rows(columns, rows);
         Ok(Self {
             out: Vec::with_capacity(16 * 1024),
             colors: cx.theme().colors().clone(),
@@ -34,7 +37,7 @@ impl Canvas {
             columns: columns.into(),
             rows: rows.into(),
             bar_rows: bar_rows.into(),
-            text_rows: rows.saturating_sub(1 + bar_rows).into(),
+            text_rows: rows.saturating_sub(status_rows + bar_rows).into(),
         })
     }
 

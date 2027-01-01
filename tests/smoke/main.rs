@@ -49,6 +49,7 @@ macro_rules! smoke_tests {
 smoke_tests! {
     close => "smoke-close.sh",
     commands => "smoke-commands.sh",
+    comment_discussion => "smoke-comment-discussion.sh",
     comments => "smoke-comments.sh",
     comments_layout => "smoke-comments-layout.sh",
     comments_selection => "smoke-comments-selection.sh",

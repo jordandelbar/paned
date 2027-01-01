@@ -23,16 +23,16 @@ use language::CursorShape;
 use unicode_width::UnicodeWidthStr as _;
 
 pub use boxes::{MAX_ROWS, PopupArea};
-pub use canvas::Cell;
+pub use canvas::{Cell, fit};
 
 use crate::{app::Root, picker::Kind, zed::mode::Mode};
-use canvas::{Canvas, fit};
+use canvas::Canvas;
 use rows::{Drawn, Marks};
 use view::{Problems, View};
 
 // Repaints every row on each change; diff against the last frame if it shows over ssh.
 pub fn frame(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> io::Result<Vec<u8>> {
-    let mut canvas = Canvas::new(root.bar_rows(), cx)?;
+    let mut canvas = Canvas::new(root, cx)?;
     queue!(canvas.out, BeginSynchronizedUpdate, Hide)?;
     let (mut cursor, mut shape) = draw_editor(&mut canvas, root, window, cx)?;
     let progress = match root.picker.as_ref().map(|picker| &picker.kind) {

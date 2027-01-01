@@ -13,7 +13,7 @@ use language::{BufferId, Point};
 use markdown::Markdown;
 use multi_buffer::{MultiBufferRow, PathKey};
 
-use super::{Agent, Comment, Comments, ShownComment, fork, send};
+use super::{Agent, Comment, Comments, Discussion, ShownComment, fork, send};
 use crate::{
     app::{
         Root,
@@ -58,8 +58,6 @@ pub(super) enum To {
 /// The line anchors survive edits. Only the current turn accepts a reply.
 pub(super) struct Thread {
     pub(super) question: Comment,
-    // A deleted line and its replacement share a live anchor but have distinct diff buffers.
-    deleted: Option<(BufferId, Range<u32>)>,
     /// Has the deleted lines.
     diff: Option<Entity<BufferDiff>>,
     id: String,
@@ -72,6 +70,8 @@ pub(super) struct Thread {
     history: Vec<Message>,
     /// If the last question was asked when this was resolved, whether it was archived.
     closed: Option<bool>,
+    /// The id of the last question that was answered, for when a follow-up is taken back.
+    answered: Option<String>,
 }
 
 impl Comments {
@@ -194,12 +194,7 @@ fn listed(names: impl Iterator<Item = String>) -> String {
 
 impl Thread {
     fn location(&self, cx: &App) -> (BufferId, Range<u32>) {
-        self.deleted.clone().unwrap_or_else(|| {
-            (
-                self.question.buffer.read(cx).remote_id(),
-                self.question.rows(cx),
-            )
-        })
+        self.question.location(cx)
     }
 
     fn is_archived(&self) -> bool {
@@ -248,6 +243,14 @@ impl Thread {
         }
     }
 
+    fn resolve(&mut self, archived: bool) {
+        if !matches!(self.state, State::Resolved { .. }) {
+            self.task = None;
+            self.history = self.messages();
+        }
+        self.state = State::Resolved { archived };
+    }
+
     /// Takes back a question that was never sent. Returns false if nothing is left.
     fn discard_draft(&mut self) -> bool {
         if self.history.is_empty() {
@@ -258,6 +261,10 @@ impl Thread {
         } else if let Some(answer) = self.history.pop() {
             if let Some(question) = self.history.pop() {
                 self.question.text = question.text;
+            }
+            // So that a comment that has this answer still resolves it.
+            if let Some(id) = self.answered.take() {
+                self.id = id;
             }
             self.state = State::Answered(answer);
         }
@@ -319,10 +326,47 @@ impl Comments {
         let agents = same.filter_map(|thread| thread.agent.clone());
         (question.with_chat, agents.collect())
     }
+
+    /// What was said in these threads, for a comment.
+    pub(super) fn discussion(&self, threads: &[usize]) -> Option<Discussion> {
+        let threads = threads.iter().map(|i| &self.threads[*i]);
+        let (ids, texts): (Vec<_>, Vec<_>) = threads
+            .map(|thread| {
+                let mut text = "Earlier discussion, for background only:".to_string();
+                for message in thread.messages() {
+                    text += &format!("\n{}: {}", message.speaker, message.text);
+                }
+                (thread.id.clone(), text)
+            })
+            .unzip();
+        let text = texts.join("\n");
+        (!ids.is_empty()).then_some(Discussion { ids, text })
+    }
+
+    /// A comment on all the lines of these threads, which are about the same ones.
+    pub(super) fn about_discussion(&self, threads: &[usize], text: String) -> Option<Comment> {
+        Some(Comment {
+            text,
+            discussion: self.discussion(threads),
+            ..self.threads[*threads.last()?].question.clone()
+        })
+    }
+
+    /// A discussion that went on since the comment was written stays open.
+    pub(super) fn resolve_sent(&mut self, comments: &[Comment]) {
+        for thread in &mut self.threads {
+            let mut sent = comments.iter().filter_map(|c| c.discussion.as_ref());
+            if matches!(thread.state, State::Answered(_))
+                && sent.any(|d| d.ids.contains(&thread.id))
+            {
+                thread.resolve(false);
+            }
+        }
+    }
 }
 
 impl Root {
-    fn selected_deletion(&self, cx: &App) -> Option<(BufferId, Range<u32>)> {
+    pub(super) fn selected_deletion(&self, cx: &App) -> Option<(BufferId, Range<u32>)> {
         let tab = self.tab();
         let selection = tab.all_selected_rows(cx);
         let count = selection.end.0 - selection.start.0;
@@ -347,6 +391,31 @@ impl Root {
             .selected_deletion(cx)
             .unwrap_or_else(|| (buffer.read(cx).remote_id(), rows));
         self.comments.around(file, &rows, cx)
+    }
+
+    /// The ones that a comment can take along: an existing one those about its own lines, as the
+    /// cursor can be on another discussion inside them, and a new one those about the selection.
+    pub(super) fn answered_for(&self, existing: Option<usize>, cx: &App) -> Vec<usize> {
+        // That page only shows the archived ones.
+        if self.in_archive() {
+            return Vec::new();
+        }
+        let mut here = match existing.map(|i| &self.comments.drafts[i]) {
+            Some(comment) => {
+                let page = self.tab().editor.read(cx).buffer().read(cx).snapshot(cx);
+                let place = match comment.removed {
+                    // Not the lines that replaced them, which have discussions of their own.
+                    Some(_) => comment.removed_on(&page, cx),
+                    None => Some(comment.location(cx)),
+                };
+                place.map_or_else(Vec::new, |(file, rows)| {
+                    self.comments.around(file, &rows, cx)
+                })
+            }
+            None => self.threads_here(cx),
+        };
+        here.retain(|i| matches!(self.comments.threads[*i].state, State::Answered(_)));
+        here
     }
 
     /// Goes to where the box of a discussion opens, in this file or on this page.
@@ -601,6 +670,7 @@ impl Root {
                 State::Answered(_) => {
                     thread.history = thread.messages();
                     thread.closed = None;
+                    thread.answered = Some(std::mem::take(&mut thread.id));
                 }
                 // Still the same turn.
                 State::Draft | State::Waiting => {}
@@ -620,25 +690,23 @@ impl Root {
                     text: text.into(),
                     ..other.question.clone()
                 };
-                Some((question, other.deleted.clone(), other.diff.clone()))
+                Some((question, other.diff.clone()))
             } else {
                 self.tab()
                     .selected_lines(cx)
                     .and_then(|(buffer, rows)| self.new_comment(buffer, rows, text.into(), cx))
                     .map(|question| {
-                        let deleted = self.selected_deletion(cx);
                         let page = self.tab().editor.read(cx).buffer().read(cx);
                         let file = question.buffer.read(cx).remote_id();
-                        let diff = deleted.as_ref().and_then(|_| page.diff_for(file));
-                        (question, deleted, diff)
+                        let diff = question.deleted.as_ref().and_then(|_| page.diff_for(file));
+                        (question, diff)
                     })
             };
-            let Some((question, deleted, diff)) = about else {
+            let Some((question, diff)) = about else {
                 self.notice = "no file to ask about".into();
                 return;
             };
             self.comments.threads.push(Thread {
-                deleted,
                 diff,
                 question,
                 id: id.clone(),
@@ -648,6 +716,7 @@ impl Root {
                 task: None,
                 history: Vec::new(),
                 closed: None,
+                answered: None,
             });
         }
         match (target, multiplexer::current()) {
@@ -880,12 +949,8 @@ impl Root {
             }
             kept += 1;
             let resolved = matches!(thread.state, State::Resolved { .. });
-            if !resolved {
-                thread.task = None;
-                thread.history = thread.messages();
-            }
             if !resolved || (archive && !thread.is_archived()) {
-                thread.state = State::Resolved { archived: archive };
+                thread.resolve(archive);
                 closed += 1;
             }
         }

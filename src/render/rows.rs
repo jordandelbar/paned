@@ -77,7 +77,7 @@ impl Marks {
             }),
             found,
             fresh: visible_news(&fresh, view),
-            comments: root.comments.shown(cx),
+            comments: root.comments.shown(view.snapshot.buffer_snapshot(), cx),
             symbol: symbol.map(|(_, rows)| rows),
         }
     }

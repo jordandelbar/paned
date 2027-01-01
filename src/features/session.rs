@@ -103,6 +103,11 @@ pub struct SavedComment {
     pub line: String,
     #[serde(default)]
     pub removed: Option<String>,
+    /// The first of those in the old text, as others can be the same.
+    #[serde(default)]
+    pub removed_row: Option<u32>,
+    #[serde(default)]
+    pub discussion: Option<String>,
     pub text: String,
 }
 

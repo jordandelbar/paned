@@ -55,7 +55,12 @@ fn cursor_popup(
     let width = width.min(canvas.columns.saturating_sub(view.gutter + 4));
     let (file, row) = drawn.cursor_line?;
     // Discussions come after the comments.
-    let threads = root.threads_shown(asking, cx);
+    let commenting = root.comments_on_discussion();
+    let threads = if commenting {
+        root.discussions_to_attach(cx)
+    } else {
+        root.threads_shown(asking, cx)
+    };
     let mut lines = Vec::new();
     let mut start = None;
     for (i, (comment, cut)) in marks.comments.iter().zip(&drawn.cut_comments).enumerate() {
@@ -75,7 +80,7 @@ fn cursor_popup(
         let Some(number) = threads.iter().position(|shown| Some(*shown) == thread) else {
             continue;
         };
-        if !asking && row < root.comments.box_line(threads[number], cx).1 {
+        if !asking && !commenting && row < root.comments.box_line(threads[number], cx).1 {
             continue;
         }
         if !lines.is_empty() {
@@ -170,18 +175,16 @@ pub fn draw_popups(
     cx: &mut Context<Root>,
 ) -> io::Result<()> {
     let before = std::mem::take(&mut root.popup);
+    let prompt = root.prompt.as_ref().map(|p| p.kind);
     if root.picker.is_some()
-        || !matches!(
-            root.prompt.as_ref().map(|p| p.kind),
-            None | Some(PromptKind::Question)
-        )
+        || !(matches!(prompt, None | Some(PromptKind::Question)) || root.comments_on_discussion())
     {
         return Ok(());
     }
     if let Some((at, popup, start)) = cursor_popup(canvas, root, view, marks, drawn, cx) {
         let opens = before.rows.is_empty() || before.scrolled == usize::MAX;
         let scrolled = start.filter(|_| opens).unwrap_or(before.scrolled);
-        root.popup = draw_popup(canvas, &popup, scrolled, at)?;
+        root.popup = draw_popup(canvas, &popup, scrolled, at, root.control_scrolls())?;
         if scrolled == usize::MAX {
             // Goes to the start of the answer once that is known.
             root.popup.scrolled = scrolled;
@@ -191,7 +194,7 @@ pub fn draw_popups(
     let rows = canvas.text_rows.saturating_sub(2).min(MAX_ROWS);
     if let Some(hints) = root.hint_box(window, width, rows, cx) {
         let corner = point(canvas.columns, canvas.text_rows);
-        draw_popup(canvas, &hints, 0, corner)?;
+        draw_popup(canvas, &hints, 0, corner, true)?;
     }
     Ok(())
 }
@@ -201,6 +204,7 @@ fn draw_popup(
     popup: &Popup,
     scrolled: usize,
     at: Cell,
+    control_scrolls: bool,
 ) -> io::Result<PopupArea> {
     let below = canvas.text_rows.saturating_sub(at.y + 1);
     // With no room for more than the border, the text comes first.
@@ -267,10 +271,15 @@ fn draw_popup(
         }
     }
     if edge == 1 {
+        let (down, up) = if control_scrolls {
+            (" ctrl-d ↓ ", " ctrl-u ↑ ")
+        } else {
+            (" pgdn ↓ ", " pgup ↑ ")
+        };
         let more = match popup.selected {
             Some(_) if popup.cut || hidden > 0 => " … ",
-            None if first < hidden && width > 12 => " ctrl-d ↓ ",
-            None if hidden > 0 && width > 12 => " ctrl-u ↑ ",
+            None if first < hidden && width > 12 => down,
+            None if hidden > 0 && width > 12 => up,
             _ => "",
         };
         border.line(canvas, top, "╭", "", "╮")?;

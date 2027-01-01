@@ -323,7 +323,7 @@ without 'From our chat.' 'only the discussion of the selection is shown'
 echo 'Something new | demo' > "$work/title"
 echo '{"id":"c0de-2","thread_name":"Something new"}' >> "$work/codex/session_index.jsonl"
 rm "$work/prompt" "$work/asked"
-keys Space q Tab; expect '💭 Codex with its chat:' 'a follow-up can have the chat too'
+keys Space q Tab; expect '💭 Codex with its chat' 'a follow-up can have the chat too'
 type_ 'Still you?'; keys Enter
 eventually '[[ $(cat "$work/prompt") == *"And these?"*"Question: Still you?"* ]]' 'a follow-up has the history'
 [[ $(cat "$work/asked") == *'fork --ephemeral c0de-1'* ]] || fail 'the history went to another chat'
@@ -334,7 +334,7 @@ type_ 'In short?'; keys Enter
 eventually '[[ $(cat "$work/prompt") == *"Codex (Fix the cache): First answer."*"Question: In short?"* ]]' 'which gets the earlier answers'
 [[ $(cat "$work/asked") != *fork* ]] || fail 'the follow-up sent the chat along'
 expect 'Codex replied' 'and answers'
-keys Space q Tab Tab Tab; expect '💭 another agent with its chat:' 'another agent can have its chat too'
+keys Space q Tab Tab Tab; expect '💭 another agent with its chat' 'another agent can have its chat too'
 type_ 'And you?'; keys Enter
 expect 'Codex t3, Something new (copy of its chat, read-only)' 'the new chat is offered as another agent'
 keys Escape; keys Space q; expect 'And you?' 'not sent yet'; keys C-u Enter

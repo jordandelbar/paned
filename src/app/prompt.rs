@@ -5,7 +5,13 @@ use gpui::{Context, Window};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::{Root, command::Edit};
-use crate::features::{files::expand_tilde, search::Pattern};
+use crate::{
+    features::{files::expand_tilde, search::Pattern},
+    render::{
+        fit,
+        popup::{self, Line, Look},
+    },
+};
 use editor::Direction;
 
 #[derive(Clone, Copy)]
@@ -62,9 +68,8 @@ impl Prompt {
         self.completion = None;
     }
 
-    pub fn shown(&self, columns: usize) -> String {
-        let label = self
-            .label
+    fn label(&self, columns: usize) -> &str {
+        self.label
             .as_ref()
             .map_or(self.kind.label(), |[whole, short]| {
                 if whole.width() <= columns / 2 {
@@ -72,7 +77,44 @@ impl Prompt {
                 } else {
                     short
                 }
-            });
+            })
+    }
+
+    /// The lines of a text that can be long, and the column of the cursor on the last one. None for
+    /// the other prompts. Without room for all of it, this is the label and the end.
+    pub fn wrapped(&self, columns: usize, rows: usize) -> Option<(Vec<String>, usize)> {
+        if !matches!(self.kind, PromptKind::Comment | PromptKind::Question) {
+            return None;
+        }
+        let line = format!("{}{}", self.label(columns), self.text).replace(char::is_control, " ");
+        // The cursor needs a cell too.
+        let room = columns.saturating_sub(1).max(1);
+        let lines = popup::wrap(&popup::text(&line, Look::default()), room).into_iter();
+        let mut lines = lines
+            .map(|line| match line {
+                Line::Text(text) => text.into_iter().map(|(character, _)| character).collect(),
+                Line::Rule => String::new(),
+            })
+            .collect::<Vec<String>>();
+        let most = (rows / 2).max(1);
+        if lines.len() > most {
+            if most == 1 {
+                let line = self.shown(columns);
+                let end = line.width().min(room);
+                return Some((vec![line], end));
+            }
+            // The label says what tab has chosen.
+            lines.drain(..lines.len() - (most - 1));
+            lines.insert(0, fit(&format!("{}…", self.label(columns)), room));
+        }
+        // Wrapping drops the spaces at the end.
+        let spaces = line.len() - line.trim_end_matches(' ').len();
+        let end = lines.last().map_or(0, |last| last.width());
+        Some((lines, (end + spaces).min(room)))
+    }
+
+    pub fn shown(&self, columns: usize) -> String {
+        let label = self.label(columns);
         let room = columns.saturating_sub(label.width() + 1);
         let mut shown = self.text.as_str();
         while shown.width() > room {
@@ -113,6 +155,9 @@ impl Root {
             KeyCode::Tab if matches!(prompt.kind, PromptKind::Question) => {
                 self.next_destination(cx);
             }
+            KeyCode::Tab if matches!(prompt.kind, PromptKind::Comment) => {
+                self.toggle_discussion(cx);
+            }
             KeyCode::Tab | KeyCode::BackTab => {
                 if matches!(prompt.kind, PromptKind::Command) {
                     let forward =
@@ -144,6 +189,13 @@ impl Root {
             }
             _ => {}
         }
+    }
+
+    /// How many rows the bottom of the screen needs.
+    pub fn status_rows(&self, columns: u16, rows: u16) -> u16 {
+        let prompt = self.prompt.as_ref();
+        let wrapped = prompt.and_then(|prompt| prompt.wrapped(columns.into(), rows.into()));
+        wrapped.map_or(1, |(lines, _)| lines.len() as u16)
     }
 
     pub fn open_command(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -252,6 +304,27 @@ fn common_prefix(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_comments_wrap() {
+        let wrapped = |text: &str, rows| {
+            Prompt::new(PromptKind::Comment, text.into())
+                .wrapped(12, rows)
+                .unwrap()
+        };
+        assert_eq!(wrapped("", 20), (vec!["💬".into()], 3));
+        assert_eq!(wrapped("one ", 20), (vec!["💬 one".into()], 7));
+        let lines = vec!["💬 one two".into(), "three".into()];
+        assert_eq!(wrapped("one two three", 20), (lines, 5));
+        let lines = vec!["💬 …".into(), "five".into()];
+        assert_eq!(wrapped("one two three four five", 5), (lines, 4));
+        assert_eq!(
+            wrapped("one two three", 3),
+            (vec!["💬 wo three".into()], 11)
+        );
+        let search = Prompt::new(PromptKind::Search(Direction::Next), "one two three".into());
+        assert!(search.wrapped(12, 20).is_none());
+    }
 
     #[test]
     fn completes_and_cycles_paths_in_edit_command() {
