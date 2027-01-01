@@ -59,5 +59,5 @@ again to bring it back. `:archived` shows the archived ones on one page.
 
 **When it fails.** `space q` opens the question again so you can retry. Empty it to remove it.
 
-**Outside herdr.** The question is copied to the clipboard, with the command that the agent has to run to
-reply.
+**Outside herdr and tmux.** The question is copied to the clipboard, with the command that the agent has to
+run to reply.

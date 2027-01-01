@@ -38,8 +38,8 @@ That's also how I'd read it before opening a pull request.
 ## A diff from somewhere else
 
 `paned --diff` opens any unified diff in a read-only view, from a file or a pipe. `paned --send-diff` does
-the same in a Paned that is already running in the same herdr tab, space or project. So an agent can
-show you one too:
+the same in a Paned that is already running in the same herdr tab or space, tmux window or session, or
+project. So an agent can show you one too:
 
 ```sh
 git diff main | paned --send-diff --title "the whole branch"

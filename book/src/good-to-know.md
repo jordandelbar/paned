@@ -10,6 +10,17 @@ a plain editor.
 
 It doesn't download language servers. Zed has to have them already, or they are on your `PATH`.
 
+## herdr or tmux
+
+Paned finds the agents next to it through herdr or tmux. I use herdr, and tmux works too, with a few
+differences:
+
+- You need tmux 3.7 or later to send comments. Questions to Claude Code and Codex also work with an older
+  one.
+- It only finds Claude Code, Codex and pi, because tmux doesn't know what an agent is and Paned goes by the
+  name of the program.
+- If you run tmux inside herdr, Paned only looks in tmux.
+
 ## Trust
 
 Projects open in restricted mode until you trust them: no `.zed/settings.json`, language servers or git.

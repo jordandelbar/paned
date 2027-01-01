@@ -11,8 +11,9 @@ instead of `space`, so `alt-q` to ask, and `paned --help` has the rest.</span>
 
 ## One round, as an example
 
-Open the agent in one herdr pane and `paned` in another one of the same tab, both in your project. The
-first time, run `:trust` in Paned. Until then the project is restricted, without language servers or git.
+Open the agent in one pane and `paned` in another one of the same herdr tab or tmux window, both in your
+project. The first time, run `:trust` in Paned. Until then the project is restricted, without language
+servers or git.
 
 1. You ask the agent to retry failed requests. You press `space F` in Paned, and it jumps to each
    change as it lands on disk. Any key stops it.

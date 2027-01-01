@@ -7,10 +7,10 @@
 </div>
 
 If you like Zed like I do but you think the IDE is not the main vehicle for software
-engineering anymore, and you use herdr then it might make sense for you to try this.
+engineering anymore, and you use herdr or tmux then it might make sense for you to try this.
 
-Paned is Zed's editor in a terminal, and only the editor. You run it in a herdr pane next to a coding
-agent, to read what it writes, ask about it and send comments back.
+Paned is Zed's editor in a terminal, and only the editor. You run it in a herdr or tmux pane next to
+a coding agent, to read what it writes, ask about it and send comments back.
 
 ![Paned next to pi in herdr: following its changes, reviewing them on one page, sending a comment back and seeing the fix arrive](docs/demo.gif)
 
