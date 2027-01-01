@@ -1,5 +1,13 @@
 pre-push:
   commands:
+    # Not in commit-msg, which jj never runs. jj does not say what it pushes either, so this
+    # takes the closest bookmark. In CI it is HEAD.
+    commitlint:
+      # Without files lefthook skips it when the pushed commit is @, as HEAD is its parent.
+      files: echo lefthook.yml
+      run: >-
+        commitlint --extends @commitlint/config-conventional --from origin/main
+        --to "$(jj log --ignore-working-copy --no-graph -n 1 -r 'heads(::@ & bookmarks())' -T commit_id 2>/dev/null || echo HEAD)"
     fmt:
       run: cargo fmt --all --check
     clippy:

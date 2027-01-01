@@ -59,6 +59,7 @@
             mdbook
             tmux
             lefthook
+            commitlint
             actionlint
             gitleaks
             shellcheck
