@@ -60,6 +60,9 @@ up on, and `space Q` resolves them all. The box says which chat each answer is f
 last line. `space A` archives it: no box opens there any more, and only a small marker is left. Press it
 again to bring it back. `:archived` shows the archived ones on one page.
 
+**Deleting.** `:forget` deletes the discussions under the cursor for good. If one is still open, it takes
+`:forget!`.
+
 **Antigravity and Vibe.** They can open files but not search in them, because they only search with commands.
 Antigravity saves every chat, so Paned removes the one that answered from its list again.
 
