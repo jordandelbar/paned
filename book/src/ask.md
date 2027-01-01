@@ -41,8 +41,8 @@ Press `space q` on the same lines to follow up. Then there are two ways out:
 the next and the previous one.</span> The
 💭 in the bottom bar counts the open ones. When it's gone, you have dealt with all your questions.
 
-Discussions are gone when you quit Paned. It warns you if some are still open. If an answer is
-worth keeping, put it in a code comment or in the commit message.
+Discussions are still there when you open Paned again, except the ones on a page from `paned --diff`. If an
+answer is worth keeping for others, put it in a code comment or in the commit message.
 
 ## The details
 
@@ -65,6 +65,9 @@ Antigravity saves every chat, so Paned removes the one that answered from its li
 
 **The chat of pi.** Pi doesn't say which chat it has open. So `tab` needs the end of the chat on its screen, or
 a chat that you named with `/name`.
+
+**Quitting too early.** If an answer is still on its way, `:q` says so and doesn't quit. `:q!` quits anyway and
+keeps the question, so you can ask it again next time.
 
 **When it fails.** `space q` opens the question again so you can retry. Empty it to remove it.
 

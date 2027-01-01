@@ -52,5 +52,5 @@ This is the only setting that Paned has of its own.
 
 ## When you close it
 
-Your open files and unsent comments come back the next time. So do unsaved edits if the terminal was
-closed. Discussions don't.
+Your open files, unsent comments and discussions come back the next time. So do unsaved edits if the
+terminal was closed.
