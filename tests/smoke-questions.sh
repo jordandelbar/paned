@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Exercise the real CLI and sockets, with two fake agents and no real terminal sends.
 set -euo pipefail
-# One that only answers in its terminal.
-agent=pi
+# One that only answers in its terminal. With its address, as the picker also searches folders, and the
+# random name of the one here can have "pi" in it.
+agent='pi t2'
 source "$(dirname "$0")/smoke-lib.sh"
 export XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 export COLORFGBG="0;15" CLAUDE_CONFIG_DIR="$work/claude" CODEX_HOME="$work/codex"

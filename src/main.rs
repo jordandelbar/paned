@@ -1,4 +1,5 @@
 mod app;
+mod multiplexer;
 mod picker;
 mod render;
 
@@ -84,7 +85,8 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
 
   --diff opens a unified diff from stdin or a file in a read-only multi-file view (with syntax
   highlighting and word-level diffs; enter or g space opens the live file on disk).
-  --send-diff sends a unified diff to an already-running paned in the same herdr tab, space or project.
+  --send-diff sends a unified diff to an already-running paned in the same herdr tab or space, tmux
+  window or session, or project.
 
   Without a file, the files, cursors and unsent comments from last time in this project come back.
   Unsaved edits do too if the terminal was closed, and undo takes them out again.
@@ -121,7 +123,9 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   space t                     all discussions on one page (:archived for the archived ones)
   ] q, [ q                    next and previous discussion in this file or on this page
   space m                     comment on the selected lines for the agent (empty removes it)
-  space M                     send the comments to the agent in this herdr tab or space
+  space M                     send the comments to the agent in this herdr tab or space, or in
+                              this tmux window or session (tmux 3.7 or later), where a draft in
+                              the agent's prompt gets sent along
   mouse                       click, drag, double-click, wheel; also in pickers and the buffer line
 
   Changes since the last commit             helix        vim

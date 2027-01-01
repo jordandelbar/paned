@@ -54,7 +54,7 @@ git add .; git commit -qm 'fourth step'; sleep 1.5
 expect '50 agent again' 'and stays when it is committed'; expect '[since main]' 'on the same page'
 keys Space G; expect 'no changes since the last commit' 'space G still is about the last commit only'
 
-keys Space L; type_ 'second'; expect '1 commits' 'finds a commit'; keys Enter
+keys Space L; expect '5 commits' 'lists the commits again'; type_ 'second'; expect '1 commits' 'finds a commit'; keys Enter
 expect '[since ' 'opens it'; expect 'brand new' 'with what came after'; without 'agent in two' 'and not what it did itself'
 expect '[since main]' 'in a tab of its own'
 

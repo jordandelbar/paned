@@ -85,6 +85,7 @@ smoke_tests! {
     session_storage => "smoke-session-storage.sh",
     shared_file => "smoke-shared-file.sh",
     since => "smoke-since.sh",
+    tmux => "smoke-tmux.sh",
     trust => "smoke-trust.sh",
     trust_boundaries => "smoke-trust-boundaries.sh",
     unsaved => "smoke-unsaved.sh",

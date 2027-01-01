@@ -11,7 +11,8 @@ use futures::AsyncWriteExt as _;
 use serde_json::Value;
 use util::command::{Stdio, new_command};
 
-use super::{Agent, hc};
+use super::Agent;
+use crate::multiplexer::{self, Foreground, Multiplexer};
 
 /// An answer is shown in a box and sent back with every follow-up, so it needs some limit.
 const MAX_ANSWER: usize = 32 * 1024;
@@ -37,7 +38,7 @@ impl Agent {
         self.name.trim().to_lowercase().starts_with("claude")
     }
 
-    /// Its name for people, as herdr reports the name of the program.
+    /// Its name for people, as a multiplexer reports the name of the program.
     pub(super) fn title(&self) -> String {
         if self.is_claude() {
             return "Claude".into();
@@ -72,38 +73,27 @@ impl Agent {
         self.address == other.address && self.session == other.session
     }
 
-    fn terminal(&self) -> Result<Value> {
-        Ok(serde_json::from_slice(&hc(&[
-            "get",
-            &self.address,
-            "--json",
-        ])?)?)
-    }
-
     /// Finds out which chat is open in its terminal. Only for a new discussion: a follow-up is for
     /// the chat that was open then, even if the terminal has another one by now.
-    pub(super) fn look_up(&mut self) {
-        if let Ok(terminal) = self.terminal() {
+    pub(super) fn look_up(&mut self, multiplexer: &dyn Multiplexer) {
+        if let Ok(terminal) = multiplexer.foreground(&self.address) {
             self.session = self.session_in(&terminal);
-            self.chat = self.chat_in(&terminal);
+            let title = terminal.title.as_deref();
+            self.chat = title.and_then(|title| chat_name(title, &self.folder));
         }
     }
 
-    fn chat_in(&self, terminal: &Value) -> Option<String> {
-        chat_name(terminal["title"].as_str()?, &self.folder)
-    }
-
     /// None when it is not certain which chat it is.
-    fn session_in(&self, terminal: &Value) -> Option<Session> {
+    fn session_in(&self, terminal: &Foreground) -> Option<Session> {
         if self.is_codex() {
             let index = config_folder("CODEX_HOME", ".codex")?.join("session_index.jsonl");
             let index = fs::read_to_string(index).ok()?;
-            return codex_session(&index, terminal["title"].as_str()?).map(Session::Codex);
+            return codex_session(&index, terminal.title.as_deref()?).map(Session::Codex);
         }
         if !self.is_claude() {
             return None;
         }
-        let pid = terminal["foreground"]["pid"].as_u64()?;
+        let pid = terminal.pid?;
         let file = config_folder("CLAUDE_CONFIG_DIR", ".claude")?.join("sessions");
         let session = fs::read(file.join(format!("{pid}.json"))).ok()?;
         let session: Value = serde_json::from_slice(&session).ok()?;
@@ -206,11 +196,11 @@ pub(super) async fn ask(
         command.args(["--tools", "Read,Grep,Glob", "--add-dir"]);
         command.arg(root);
     }
+    for variable in multiplexer::VARIABLES {
+        command.env_remove(variable);
+    }
     let mut child = command
         .current_dir(folder)
-        // Or its hooks would report to herdr that paned's own terminal runs an agent.
-        .env_remove("HC_TERMINAL_ID")
-        .env_remove("HERDR_ENV")
         .env_remove("CODEX_THREAD_ID")
         .env_remove("CLAUDECODE")
         .stdin(Stdio::piped())

@@ -41,7 +41,7 @@ sed -i '1d' "$work/src/b.txt"; sleep 2; expect '💬 rewritten' 'and even when i
 
 start a.txt; rm -f "$work/sent"
 expect 'a.txt' 'starts outside herdr'; tmux_ set -s set-clipboard on; comment 'copied'; keys Space M
-expect 'not in herdr, so 1 comment copied' 'comments are copied outside herdr'
+expect 'not in herdr or tmux, so 1 comment copied' 'comments are copied outside a multiplexer'
 eventually '[[ $(tmux_ show-buffer 2>/dev/null || true) == *"Comment: copied"* && ! -e "$work/sent" ]]' 'to the clipboard'
 
 { printf 'x%.0s' {1..90}; echo; seq -f 'line %g' 30; } | tee "$work/src/c.txt" > "$work/src/c.rs"
