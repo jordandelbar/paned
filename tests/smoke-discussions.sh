@@ -44,4 +44,22 @@ for box in middle outer inner there; do
 done
 [[ $seen != *'far?'* ]] || fail 'the page stops at an archived one'
 echo 'ok: ] q goes through all files on the page'
+# A line that is gone since an older commit, and not since the last one.
+stop
+project=$work/project; mkdir "$project"
+git init -q -b main "$project"; seq -f 'one %g' 60 > "$project/one.txt"; commit_all "$project"
+git -C "$project" checkout -qb work
+sed -i '5s/.*/agent in one/' "$project/one.txt"; commit_all "$project"
+tmux_ -f /dev/null new-session -d -x 90 -y 30 -c "$project" \
+  "env -u HC_TERMINAL_ID $binary one.txt 2>'$work/err'; cat '$work/err'; sleep 60"
+expect 'NORMAL | one.txt' 'opens in a repository'
+keys 2 0 G; ask 'kept?'
+keys Space L; expect '> main  ' 'lists the commits'; keys Enter
+expect '[since main] | ' 'shows what changed since main'
+keys g g ']' c k; ask 'why gone?'
+expect '│ why gone?' 'a question about a removed line'
+keys Space t; expect '[discussions]' 'is on the page with all of them'
+sleep 1; expect '    one 5  ' 'with the removed line'
+keys g g ']' q; expect '│ why gone?' 'and its box'
+keys ']' q; expect '│ kept?' 'next to one about a line that is still there'
 echo 'all good'

@@ -328,6 +328,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let has_own_diffs = kind != Page::Changes && files.iter().any(|file| file.diff.is_some());
         match open {
             Some(tab) => {
                 self.tabs.activate(tab);
@@ -354,7 +355,6 @@ impl Root {
                     }
                 });
                 let is_results = matches!(kind, Page::Results { .. });
-                let is_since = matches!(kind, Page::Since(_));
                 let mut overview = Overview {
                     kind,
                     page,
@@ -364,13 +364,6 @@ impl Root {
                 };
                 overview.fill(files, BTreeSet::new(), cx);
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
-                if is_since {
-                    // Without one, the editor puts the changes since the last commit there.
-                    let renderer = Some(Arc::new(HiddenDiffHunkRenderer) as _);
-                    tab.editor.update(cx, |editor, cx| {
-                        editor.set_diff_hunk_renderer(renderer, cx);
-                    });
-                }
                 // A search can still be cancelled, which goes back to a blank tab too.
                 if is_results {
                     self.tabs.open_beside(tab);
@@ -378,6 +371,13 @@ impl Root {
                     self.tabs.open(tab, cx);
                 }
             }
+        }
+        if has_own_diffs {
+            // Without one, the editor puts the changes since the last commit there.
+            let renderer = Some(Arc::new(HiddenDiffHunkRenderer) as _);
+            self.tab().editor.update(cx, |editor, cx| {
+                editor.set_diff_hunk_renderer(renderer, cx);
+            });
         }
         self.focus_active(window, cx);
     }
