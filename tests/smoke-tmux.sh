@@ -42,7 +42,8 @@ agent() { # agent <name> <tmux command...>
   local name=$1; shift
   tmux_ "$@" -d -P -F '#{pane_id}' -c "$work" "'$work/bin/pi' $name"
 }
-tmux_ -f /dev/null new-session -d -x 90 -y 40 -c "$work" \
+# Tall, as each split halves paned, and its list only says how many there are with room for a frame.
+tmux_ -f /dev/null new-session -d -x 90 -y 80 -c "$work" \
   "PATH='$work/bin':\$PATH $paned --trust a.txt 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
 expect 'NORMAL | a.txt' 'opens'
 
