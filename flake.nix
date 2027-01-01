@@ -54,7 +54,6 @@
         # binary linked in a nix shell only runs where that nix store exists.
         default = pkgs.mkShellNoCC {
           packages = with pkgs; [
-            jujutsu
             just
             tmux
             lefthook
