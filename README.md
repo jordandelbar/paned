@@ -29,6 +29,8 @@ agent, to follow what it does, review it and send comments back.
   `space M` sends all your comments to the agent in herdr.
 - **Search while you type**: `space /` searches the whole project and puts the results on a page like
   that one. `:%s//new/g` then replaces them in all the files.
+- **Read markdown**: `space v` shows the markdown file in [mddog](https://mddog.dev), and `q` there brings
+  you back.
 - **Your Zed setup**: it uses Zed's real editor with its vim and helix modes, and reads your settings,
   theme, keymap and language servers.
 - **Picks up where you left**: your open files and unsent comments come back, and so do unsaved edits
@@ -122,6 +124,14 @@ You need Rust and git:
 Cargo downloads Zed's source by itself, so the first build is long. If a system library is missing,
 [Zed's script](https://github.com/zed-industries/zed/blob/653d9b9fb1201edc55902db5996e190e260f720c/script/linux)
 installs what it needs.
+
+## Settings
+
+Paned has one setting of its own, in Zed's `settings.json` or in the `.zed/settings.json` of a project
+that you trust: the program for `space v`. It gets the path of the file as its last argument, and is
+`mdd` (mddog) if you leave it out:
+
+    "paned": { "markdown_viewer": ["glow", "-p"] }
 
 ## Good to know
 

@@ -1,4 +1,5 @@
 mod light;
+mod preview;
 mod pty;
 mod wide;
 mod word_diff;

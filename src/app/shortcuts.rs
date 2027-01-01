@@ -4,8 +4,8 @@ use workspace::{DeploySearch, ToggleFileFinder};
 
 use super::keys::{
     ArchiveDiscussion, Ask, Comment, Follow, PLAIN, PickBuffer, PickChange, PickCommit,
-    PickProblem, PickProjectSymbol, PickSymbol, ResolveDiscussion, SendComments, ShowDiscussions,
-    ShowOverview, ShowProblem,
+    PickProblem, PickProjectSymbol, PickSymbol, Preview, ResolveDiscussion, SendComments,
+    ShowDiscussions, ShowOverview, ShowProblem,
 };
 
 const NORMAL: &str = "Editor && (vim_mode == normal || vim_mode == helix_normal)";
@@ -57,6 +57,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("s", NORMAL, "symbols in the file", PickSymbol),
     shortcut!("shift-s", NORMAL, "symbols in the project", PickProjectSymbol),
     shortcut!("e", NORMAL, "errors and warnings", PickProblem),
+    shortcut!("v", NORMAL, "preview markdown", Preview),
     shortcut!("shift-f", NORMAL, "follow changes on disk", Follow),
     shortcut!("shift-d", NORMAL, "show or hide changes", ToggleAllDiffHunks),
 ];

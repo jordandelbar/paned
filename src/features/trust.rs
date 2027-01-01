@@ -104,6 +104,18 @@ impl Root {
         TrustedWorktrees::has_restricted_worktrees(&self.project.read(cx).worktree_store(), cx)
     }
 
+    /// Unlike `is_restricted`, this also knows about a project that nothing has asked about yet.
+    pub fn trusts_project(&self, cx: &mut Context<Self>) -> bool {
+        let project = self.project.read(cx);
+        let worktree_store = project.worktree_store();
+        let root = project.find_worktree(&self.search_root, cx);
+        let id = root.map(|(worktree, _)| worktree.read(cx).id());
+        let Some((id, trusted)) = id.zip(TrustedWorktrees::try_get_global(cx)) else {
+            return false;
+        };
+        trusted.update(cx, |store, cx| store.can_trust(&worktree_store, id, cx))
+    }
+
     pub fn trust_project(&mut self, cx: &mut Context<Self>) {
         let Some(trusted_worktrees) = TrustedWorktrees::try_get_global(cx) else {
             return;

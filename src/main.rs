@@ -13,6 +13,7 @@ mod features {
     pub mod ipc;
     pub mod navigation;
     pub mod overview;
+    pub mod preview;
     pub mod problems;
     pub mod project_search;
     pub mod search;
@@ -35,9 +36,14 @@ mod zed {
 
 use std::{
     ffi::OsString,
-    io::{self, Read as _, Write as _},
+    fs::File,
+    io::{self, IsTerminal as _, Read as _, Write as _},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    process::{Command, Output, Stdio},
+    sync::{
+        Arc, Mutex,
+        mpsc::{Sender, SyncSender, channel, sync_channel},
+    },
     time::Duration,
 };
 
@@ -49,8 +55,16 @@ use crossterm::{
     style::Print,
     terminal,
 };
-use futures::{StreamExt as _, channel::mpsc};
+use futures::{
+    StreamExt as _,
+    channel::{mpsc, oneshot},
+};
 use gpui::AsyncApp;
+use signal_hook::{
+    consts::{SIGINT, SIGQUIT},
+    flag,
+    low_level::unregister,
+};
 
 use app::{Message, mouse, start};
 use features::{diff_view::DiffInput, files, ipc};
@@ -87,6 +101,8 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   ] d, [ d                    next and previous error or warning, in full
   space s, space S            list the functions, types and so on in the file, or in the project
   space e                     list the project's errors and warnings
+  space v                     read the markdown file in mddog, or in the program that
+                              paned.markdown_viewer in Zed's settings names
   space i                     show or hide inlay hints in this file (vim and helix mode only)
   / ? n N                     search with a regex, smart case (esc clears the highlights)
   *                           search for the word (vim) or the selection (helix)
@@ -134,21 +150,27 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   alt-y, alt-Y                stage or unstage it (saves the file)
   alt-enter                   open the file from the page with all changes or search results";
 
+const PAUSE_INTERVAL: Duration = Duration::from_millis(100);
+
 struct TerminalGuard;
 
 impl TerminalGuard {
     fn enter() -> io::Result<Self> {
         terminal::enable_raw_mode()?;
         let guard = Self;
-        execute!(
-            io::stdout(),
-            terminal::EnterAlternateScreen,
-            terminal::SetTitle("Paned"),
-            EnableBracketedPaste,
-            Print(mouse::ENABLE)
-        )?;
+        set_up_screen()?;
         Ok(guard)
     }
+}
+
+fn set_up_screen() -> io::Result<()> {
+    execute!(
+        io::stdout(),
+        terminal::EnterAlternateScreen,
+        terminal::SetTitle("Paned"),
+        EnableBracketedPaste,
+        Print(mouse::ENABLE)
+    )
 }
 
 fn restore_terminal() {
@@ -172,6 +194,38 @@ impl Drop for TerminalGuard {
     }
 }
 
+/// Asks the thread that reads the terminal to stop. It says so on the channel that it gets, and goes
+/// on once the other end is gone.
+type Pauses = Sender<SyncSender<()>>;
+
+/// Lends the terminal to another program until that quits, while the rest of paned goes on.
+async fn lend_terminal(mut command: Command, pauses: &Pauses) -> Result<io::Result<Output>> {
+    let (reader, paused) = sync_channel(0);
+    pauses.send(reader).ok();
+    paused.recv().ok();
+    // What it says when it fails would be gone with the next frame.
+    command.stdout(Stdio::inherit()).stderr(Stdio::piped());
+    command.stdin(if io::stdin().is_terminal() {
+        Stdio::inherit()
+    } else {
+        // It was a patch.
+        File::open("/dev/tty")?.into()
+    });
+    // Outside raw mode ctrl-c is for every program in the terminal, and would end paned too. The
+    // other program does not inherit this.
+    let ignored = [SIGINT, SIGQUIT].map(|signal| flag::register(signal, Default::default()));
+    restore_terminal();
+    let (sender, quit) = oneshot::channel();
+    std::thread::spawn(move || sender.send(command.output()));
+    let output = quit.await;
+    terminal::enable_raw_mode()?;
+    set_up_screen()?;
+    for signal in ignored.into_iter().flatten() {
+        unregister(signal);
+    }
+    Ok(output?)
+}
+
 struct Launch {
     path: PathBuf,
     trust: bool,
@@ -184,6 +238,7 @@ async fn run(
     appearance: Arc<Mutex<gpui::WindowAppearance>>,
     redraw: mpsc::UnboundedSender<Message>,
     mut messages: mpsc::UnboundedReceiver<Message>,
+    pauses: Pauses,
     cx: &mut AsyncApp,
 ) -> Result<()> {
     let window = start::open(
@@ -198,6 +253,25 @@ async fn run(
     let search_root = window.read_with(cx, |root, _| root.search_root.clone())?;
     let _ipc = ipc::listen(search_root, redraw);
     loop {
+        if let Some(command) = window.update(cx, |root, _, _| root.viewer.take())? {
+            let program = command.get_program().display().to_string();
+            let problem = match lend_terminal(command, &pauses).await? {
+                Ok(output) if output.status.success() => None,
+                Ok(output) => {
+                    let said = String::from_utf8_lossy(&output.stderr);
+                    let said = said.lines().find(|line| !line.trim().is_empty());
+                    let said = said.map(String::from);
+                    Some(said.unwrap_or_else(|| format!("{program}: {}", output.status)))
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Some(format!(
+                    "{program} is not installed (paned.markdown_viewer in Zed's settings can name another)"
+                )),
+                Err(error) => Some(format!("{program}: {error}")),
+            };
+            if let Some(problem) = problem {
+                window.update(cx, |root, _, _| root.notice = problem)?;
+            }
+        }
         let (columns, rows) = terminal::size()?;
         window.update(cx, |root, window, cx| {
             // Zed's editor does not know about the line numbers, and would wrap text too late.
@@ -340,12 +414,18 @@ fn main() -> Result<()> {
     let detected = zed::appearance::detect();
     let appearance = Arc::new(Mutex::new(detected.appearance));
     let (sender, receiver) = mpsc::unbounded();
+    let (pauses, pause_requests) = channel::<SyncSender<()>>();
     std::thread::spawn({
         let sender = sender.clone();
         let pending_reply = detected.pending_reply;
         move || {
             let mut filter = zed::appearance::LateReplyFilter::new(pending_reply);
             loop {
+                if let Ok(paused) = pause_requests.try_recv() {
+                    paused.send(()).ok();
+                    // Nobody takes this one, so it waits until the terminal is back.
+                    paused.send(()).ok();
+                }
                 if filter.is_buffering() {
                     match event::poll(Duration::from_millis(50)) {
                         Ok(false) => {
@@ -359,6 +439,12 @@ fn main() -> Result<()> {
                         Err(_) => break,
                         Ok(true) => {}
                     }
+                }
+                // Without a limit, a pause would have to wait for a key.
+                match event::poll(PAUSE_INTERVAL) {
+                    Ok(false) => continue,
+                    Err(_) => break,
+                    Ok(true) => {}
                 }
                 let Ok(event) = event::read() else {
                     break;
@@ -401,6 +487,7 @@ fn main() -> Result<()> {
                                 appearance,
                                 sender,
                                 receiver,
+                                pauses,
                                 cx,
                             )
                             .await

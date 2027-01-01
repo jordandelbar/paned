@@ -350,6 +350,7 @@ pub async fn open(
                 search: Default::default(),
                 extensions,
                 notice,
+                viewer: None,
                 explain: false,
                 popup: Default::default(),
                 hints: Default::default(),

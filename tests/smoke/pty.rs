@@ -189,6 +189,11 @@ impl<'a> SpawnBuilder<'a> {
         self
     }
 
+    pub fn restricted(mut self) -> Self {
+        self.trust = false;
+        self
+    }
+
     pub fn spawn(self) -> PtySession {
         let pty_system = native_pty_system();
         let pair = pty_system
