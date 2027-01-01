@@ -23,8 +23,8 @@ for order in 'a/b a%b' 'a%b a/b'; do
   for project in $order; do
     start "$work/$project" note.txt; expect 'draft' "an old session comes back in $project"
     [[ $project == 'a/b' ]] && own=slash || own=percent
-    expect "1 $own draft" 'with its own edit'
-    command_ 'q!'; expect QUIT 'quits'
+    # Not quit: both edits have to survive when the terminal is closed.
+    expect "1 $own draft" 'with its own edit'; sleep 1
   done
 done
 stop; rm -rf "$work/state"; mkdir -p "$work/state/paned"

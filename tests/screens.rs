@@ -36,6 +36,8 @@ fn run_screen_group(group: &str) {
 
 macro_rules! screen_tests {
     ($( $name:ident => $group:literal ),* $(,)?) => {
+        const REGISTERED: &[&str] = &[$( $group ),*];
+
         $(
             #[test]
             fn $name() {
@@ -78,11 +80,15 @@ fn all_reference_screens_covered() {
             let after = &rest[idx + 5..];
             let name = after.split_whitespace().next().unwrap_or("");
             if !name.is_empty() && !name.starts_with('$') && !name.starts_with('<') {
-                if current_group.ends_with("-*") {
-                    expected.insert(format!("{name}-wide.ansi"));
-                    expected.insert(format!("{name}-narrow.ansi"));
-                } else {
-                    expected.insert(format!("{name}.ansi"));
+                // Only groups that run count, so a screen of any other is reported.
+                for group in REGISTERED {
+                    if *group == current_group {
+                        expected.insert(format!("{name}.ansi"));
+                    } else if let Some(prefix) = current_group.strip_suffix('*')
+                        && let Some(size) = group.strip_prefix(prefix)
+                    {
+                        expected.insert(format!("{name}-{size}.ansi"));
+                    }
                 }
             }
             rest = after;
@@ -98,6 +104,6 @@ fn all_reference_screens_covered() {
         .collect();
     assert_eq!(
         on_disk, expected,
-        "tests/screens/*.ansi files and tests/screens.sh shot calls are out of sync"
+        "tests/screens/*.ansi files, tests/screens.sh shot calls and the groups in tests/screens.rs are out of sync"
     );
 }

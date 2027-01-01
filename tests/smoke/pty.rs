@@ -13,6 +13,9 @@ use vt100::Color;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const KEY_DELAY: Duration = Duration::from_millis(20);
+// Paned puts these around every frame.
+const FRAME_START: &[u8] = b"\x1b[?2026h";
+const FRAME_END: &[u8] = b"\x1b[?2026l";
 
 pub fn paned_binary() -> PathBuf {
     std::env::var_os("BINARY")
@@ -39,6 +42,12 @@ impl TestEnv {
         // Resolve symlinks (macOS /var -> /private/var) so paths match real paths from paned.
         let work = fs::canonicalize(temp.path()).expect("canonicalize temp dir");
         let project = work.join("project");
+        // Zed ignores the XDG folders on macOS. No symlinks, as file events come with the real path.
+        #[cfg(target_os = "macos")]
+        let home_dir = work.join("home");
+        #[cfg(target_os = "macos")]
+        let config_dir = home_dir.join(".config");
+        #[cfg(not(target_os = "macos"))]
         let config_dir = work.join("config");
         let data_dir = work.join("data");
         let state_dir = work.join("state");
@@ -51,15 +60,20 @@ impl TestEnv {
         fs::create_dir_all(&project).expect("create project dir");
 
         #[cfg(target_os = "macos")]
-        let home_dir = {
-            use std::os::unix::fs::symlink;
-            let home = work.join("home");
-            let app_support = home.join("Library/Application Support");
-            fs::create_dir_all(&app_support).expect("create macOS Application Support dir");
-            symlink(&config_dir, home.join(".config")).expect("symlink ~/.config");
-            symlink(data_dir.join("zed"), app_support.join("Zed")).expect("symlink Zed data");
-            home
-        };
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::create_dir_all(home_dir.join("Library/Application Support/Zed"))
+                .expect("create Zed data dir");
+            // Found before the real clipboard.
+            let bin = home_dir.join("bin");
+            fs::create_dir_all(&bin).expect("create bin dir");
+            for name in ["pbcopy", "pbpaste"] {
+                let stub = bin.join(name);
+                fs::write(&stub, "#!/bin/sh\nexit 1\n").expect("write clipboard stub");
+                fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))
+                    .expect("make clipboard stub executable");
+            }
+        }
 
         Self {
             _temp: temp,
@@ -223,6 +237,10 @@ impl<'a> SpawnBuilder<'a> {
                 cmd.env("CARGO_HOME", cargo);
             }
             cmd.env("HOME", &self.env.home_dir);
+            let mut path = self.env.home_dir.join("bin").into_os_string();
+            path.push(":");
+            path.push(std::env::var_os("PATH").unwrap_or_default());
+            cmd.env("PATH", path);
         }
 
         for (key, value) in self.extra_env {
@@ -244,6 +262,7 @@ impl<'a> SpawnBuilder<'a> {
                     0,
                 ),
                 raw_output: Vec::new(),
+                shown: 0,
                 eof: false,
             }),
             Condvar::new(),
@@ -258,6 +277,8 @@ impl<'a> SpawnBuilder<'a> {
                         let (lock, cvar) = &*reader_shared;
                         let mut state = lock.lock().expect("lock PTY state");
                         state.eof = true;
+                        let end = state.raw_output.len();
+                        state.show_until(end);
                         cvar.notify_all();
                         break;
                     }
@@ -265,7 +286,8 @@ impl<'a> SpawnBuilder<'a> {
                         let (lock, cvar) = &*reader_shared;
                         let mut state = lock.lock().expect("lock PTY state");
                         state.raw_output.extend_from_slice(&buf[..n]);
-                        state.parser.process(&buf[..n]);
+                        let end = state.shown + complete_len(&state.raw_output[state.shown..]);
+                        state.show_until(end);
                         cvar.notify_all();
                     }
                 }
@@ -287,7 +309,44 @@ impl<'a> SpawnBuilder<'a> {
 struct PtyState {
     parser: vt100::Parser,
     raw_output: Vec<u8>,
+    /// How much of `raw_output` the parser has seen.
+    shown: usize,
     eof: bool,
+}
+
+impl PtyState {
+    fn show_until(&mut self, end: usize) {
+        self.parser.process(&self.raw_output[self.shown..end]);
+        self.shown = end;
+    }
+}
+
+/// How much of `bytes` can be shown without a half-drawn frame.
+fn complete_len(bytes: &[u8]) -> usize {
+    let last = |needle: &[u8]| bytes.windows(needle.len()).rposition(|w| w == needle);
+    if let Some(start) = last(FRAME_START)
+        && last(FRAME_END).is_none_or(|end| end < start)
+    {
+        return start;
+    }
+    // The start of a frame can itself be cut in two.
+    let cut = (1..FRAME_START.len())
+        .rev()
+        .find(|&len| bytes.ends_with(&FRAME_START[..len]))
+        .unwrap_or(0);
+    bytes.len() - cut
+}
+
+#[test]
+fn half_drawn_frames_are_held_back() {
+    assert_eq!(complete_len(b"plain"), 5);
+    assert_eq!(complete_len(b"ab\x1b[?2026hhalf"), 2);
+    assert_eq!(complete_len(b"ab\x1b[?20"), 2);
+    assert_eq!(complete_len(b"\x1b[?2026hwhole\x1b[?2026l"), 21);
+    assert_eq!(
+        complete_len(b"\x1b[?2026hwhole\x1b[?2026l\x1b[?2026hhalf"),
+        21
+    );
 }
 
 #[allow(dead_code)]

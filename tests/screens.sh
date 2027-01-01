@@ -27,9 +27,11 @@ mode=$1 group=$2
 source "$(dirname "$0")/smoke-lib.sh"
 own_new=0
 if [[ -z ${new:-} ]]; then
-  new=$work/screens
-  mkdir -p "$new"
+  new=$(mktemp -d)
   own_new=1
+  # Screens of a failed run are kept to look at, as a difference can be in color only.
+  trap 'code=$?; tmux_ kill-server 2>/dev/null || true; rm -rf "$work" "$work.home" "$work.runtime"
+    if (( code )); then echo "new screens are in $new"; else rm -rf "$new"; fi' EXIT
 fi
 differs=0
 unset ZED_FILE_WATCHER_MODE

@@ -26,7 +26,6 @@ priority = 50
 # Reference screens hold rustc/rust-analyzer wording that varies across toolchain updates.
 default-filter = 'not binary(screens)'
 test-threads = 8
-retries = { backoff = "fixed", count = 1, delay = "1s" }
 fail-fast = false
 status-level = "retry"
 final-status-level = "flaky"
