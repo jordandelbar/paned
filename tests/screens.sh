@@ -25,6 +25,13 @@ fi
 
 mode=$1 group=$2
 source "$(dirname "$0")/smoke-lib.sh"
+own_new=0
+if [[ -z ${new:-} ]]; then
+  new=$work/screens
+  mkdir -p "$new"
+  own_new=1
+fi
+differs=0
 unset ZED_FILE_WATCHER_MODE
 # Reference screens were recorded in One Light; pin a light terminal for deterministic compares.
 export COLORFGBG="0;15"
@@ -68,11 +75,12 @@ shot() {
     (( same == 10 )) || fail "$name never stops changing"
     echo "$now" >"$at"; return
   fi
-  for _ in $(seq 80); do
+  for _ in $(seq 270); do
     capture >"$at"
     cmp -s "$at" "screens/$name.ansi" && return
-    sleep 0.1
+    sleep 0.03
   done
+  differs=1
   echo "DIFFERS: $name"
   diff <(plain "screens/$name.ansi") <(plain "$at") && echo 'only in color or style'
   echo
@@ -281,4 +289,5 @@ R
   keys Escape ':' 6 Enter o; type_ 'helper::dou'; shot completion 'double_it('
   keys Escape;;
 esac
+if (( own_new && differs )); then exit 1; fi
 echo done

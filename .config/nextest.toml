@@ -1,0 +1,33 @@
+[store]
+dir = "target/nextest"
+
+[test-groups.lsp]
+# Limit concurrent rust-analyzer + cargo check runs so they don't starve other tests.
+max-threads = 2
+
+[profile.default]
+# Smoke tests are mostly I/O- and timer-bound; cap below the old unbounded ~43 procs while staying fast.
+test-threads = 24
+retries = 0
+fail-fast = false
+slow-timeout = { period = "30s", terminate-after = 4 }
+leak-timeout = { period = "5s", result = "pass" }
+
+[[profile.default.overrides]]
+filter = 'test(/^lsp$/)'
+test-group = 'lsp'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'binary(smoke) and test(/^(follow|hints|comments_layout|mouse|config|plain|overview|trust|identity|project_replace)/)'
+priority = 50
+
+[profile.ci]
+# Reference screens hold rustc/rust-analyzer wording that varies across toolchain updates.
+default-filter = 'not binary(screens)'
+test-threads = 8
+retries = { backoff = "fixed", count = 1, delay = "1s" }
+fail-fast = false
+status-level = "retry"
+final-status-level = "flaky"
+slow-timeout = { period = "60s", terminate-after = 3 }

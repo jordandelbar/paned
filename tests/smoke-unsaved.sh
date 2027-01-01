@@ -8,7 +8,7 @@ start() { # start <argument...>
   tmux_ -f /dev/null new-session -d -x 80 -y 24 -c "$work/project" "$binary $* 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
 }
 mkdir -p "$work/config/zed" "$work/project"; git init -q "$work/project"
-echo '{ "helix_mode": true }' >"$work/config/zed/settings.json"
+echo '{ "helix_mode": true, "enable_language_server": false }' >"$work/config/zed/settings.json"
 saved() { cat "$work"/state/paned/*project.json; }
 file=$work/project/draft.txt; printf 'one\ntwo\n' >"$file"; printf 'other\n' >"$work/project/second.txt"
 kept() { for _ in $(seq 50); do [[ $(saved) == *"$1"* ]] && { echo "ok: $2"; return; }; sleep 0.1; done; fail "$2"; }
