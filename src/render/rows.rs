@@ -78,7 +78,7 @@ impl Marks {
             found,
             fresh: visible_news(&fresh, view),
             comments: root.comments.shown(cx),
-            symbol: symbol.map(|(_, symbol)| symbol.rows.clone()),
+            symbol: symbol.map(|(_, rows)| rows),
         }
     }
 

@@ -10,30 +10,13 @@ use theme::ActiveTheme as _;
 use super::{Kind, LIMIT, Match, Picker, Target};
 use crate::{
     app::{Root, mouse::window_rows},
-    render::{
-        self,
-        popup::{self, Look},
-    },
+    render::popup::{self, Look},
 };
 
-pub struct Symbol {
-    pub text: popup::Text,
-    pub rows: Range<u32>,
-}
-
 pub struct Outline {
-    pub symbols: BTreeMap<Point, Symbol>,
+    pub symbols: BTreeMap<Point, Range<u32>>,
     previewed: Option<Point>,
     pub origin: gpui::Point<f64>,
-    pub area: render::PopupArea,
-}
-
-impl Outline {
-    /// The code below has to stay in view.
-    pub fn rows(&self, text_rows: usize) -> usize {
-        let room = (text_rows / 2).saturating_sub(render::SYMBOL_LIST_TOP);
-        self.symbols.len().min(12).min(room.max(1))
-    }
 }
 
 impl Root {
@@ -47,7 +30,7 @@ impl Root {
         };
         let buffer = file.buffer.read(cx).snapshot();
         let path = file.path.clone().map(PathBuf::from).unwrap_or_default();
-        let mut texts = BTreeMap::new();
+        let mut rows = BTreeMap::new();
         let symbols = buffer
             .outline(Some(cx.theme().syntax()))
             .items
@@ -63,17 +46,13 @@ impl Root {
                     let look = style.map_or_else(Look::default, |(_, style)| (*style).into());
                     (character, look)
                 }));
-                let symbol = Symbol {
-                    text,
-                    rows: start..end + 1,
-                };
-                texts.insert(point, symbol);
+                rows.insert(point, start..end + 1);
                 let target = Target::Buffer {
                     buffer: file.buffer.clone(),
                     path: path.clone(),
                     point: Some(point),
                 };
-                Match::new(item.text.to_string(), target)
+                Match::new(String::new(), target).with_details(text)
             })
             .collect::<Vec<_>>();
         if symbols.is_empty() {
@@ -84,10 +63,9 @@ impl Root {
         let selected = symbols.iter().rposition(before).unwrap_or(0);
         let editor = tab.editor.clone();
         let outline = Outline {
-            symbols: texts,
+            symbols: rows,
             previewed: None,
             origin: editor.update(cx, |editor, cx| editor.scroll_position(cx)),
-            area: render::PopupArea::default(),
         };
         let mut picker = Picker::new(Kind::Outline(outline), symbols);
         picker.selected = selected;
@@ -102,14 +80,14 @@ impl Root {
         let Some((point, symbol)) = picker.symbol() else {
             return;
         };
-        let row = symbol.rows.start;
+        let row = symbol.start;
+        let covered = picker.height(text_rows);
         let Kind::Outline(outline) = &mut picker.kind else {
             return;
         };
         if outline.previewed.replace(point) == Some(point) {
             return;
         }
-        let covered = outline.rows(text_rows) + render::SYMBOL_LIST_TOP + 1;
         self.tab().editor.clone().update(cx, |editor, cx| {
             let snapshot = editor.display_snapshot(cx);
             let multibuffer = snapshot.buffer_snapshot();

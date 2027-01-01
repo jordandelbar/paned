@@ -84,7 +84,7 @@ impl Root {
                 self.interrupt(cx);
                 let clicks = self.mouse.clicks(at);
                 if self.picker.is_some() {
-                    self.picker_click(at, bar_rows + rows + 1, window, cx);
+                    self.picker_click(at, window, cx);
                 } else if event.row < bar_rows {
                     let columns = terminal::size().map_or(0, |(columns, _)| columns.into());
                     let labels = self.tabs.labels(&self.search_root, cx);

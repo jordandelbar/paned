@@ -57,11 +57,21 @@ click 6 0; expect '| 10:1' 'clicks follow the scrolled text'
 for _ in 1 2 3 4 5; do mouse 64 20 10 M; done; expect '  1 line 1 has' 'the wheel stops at the top'
 
 keys Space f; expect '2 files' 'the picker opens'
-click 5 2; expect 'other 1' 'a click opens the file it is on'
+click 5 4; expect 'other 1' 'a click opens the file it is on'
+keys Space f; expect '2 files' 'the picker opens again'; click 5 23; without '2 files' 'a click outside of it closes it'
 expect '| b.txt | 1:1' 'the second file is active'
 click 3 0; expect '| a.txt |' 'a click on the buffer line switches'
 click 10 0; expect '| b.txt |' 'and back'
 click 8 3; expect '| 3:3' 'clicks allow for the buffer line'
+keys Space f; expect '2 files' 'the picker opens over two tabs'
+click 1 5; click 78 5; sleep 0.3; expect '2 files' 'a click on its border does nothing'
+tmux_ resize-window -x 80 -y 4; expect '> a.txt' 'a short pane still shows the selection'
+keys Down; expect '> b.txt' 'and the next one'; keys Up; expect '> a.txt' 'and back'
+click 5 2; expect '| a.txt |' 'and a click there opens it'
+tmux_ resize-window -x 80 -y 24; keys Space f; expect '2 files' 'the picker opens again'
+for columns in 7 6 5 4 3 2; do tmux_ resize-window -x $columns -y 24; sleep 0.2; done
+for rows in 3 2; do tmux_ resize-window -x 6 -y $rows; sleep 0.2; done
+tmux_ resize-window -x 80 -y 24; expect '2 files' 'a tiny pane does not stop it'; keys Escape; sleep 0.7
 keys Space f; mouse 65 5 5 M; sleep 0.3; [[ $(screen) == *'> b.txt'* ]] || fail 'the wheel moves through a picker'; echo 'ok: the wheel moves through a picker'
 keys Escape; sleep 0.7
 
