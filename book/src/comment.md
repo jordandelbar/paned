@@ -4,6 +4,8 @@
 the 💬 in the bottom bar counts them. Press `space m` there again to change it, or empty it to remove it.
 A larger selection starts a new comment.
 
+[![Commenting on a discussion and on another line, sending both to Claude Code and watching the fixes](comment.gif)](comment.gif)
+
 `space M` sends them all to the agent in the same herdr tab or tmux window. If there is none, it looks in
 the rest of the herdr space or tmux session. If there are several, or they are all somewhere else, you pick
 one.
@@ -34,8 +36,18 @@ fn test_2() {
 Comment: name this after what it checks
 ````
 
-So you don't have to say where it is, and "this" is clear. You do have to say what you want. It did
-not see your discussions, so a good comment has the decision in it, and the reason if it's not obvious.
+So you don't have to say where it is, and "this" is clear. You do have to say what you want.
+
+## Comment on a discussion
+
+If you press `space m` on a discussion that has an answer, the agent gets the whole discussion too, as
+background. So "do that, but up to 5 s" is enough. `space M` also resolves it, so you don't need `space Q`.
+
+If the discussion went in circles, press `tab` after `space m` to leave it out. Then the comment has to stand
+on its own, with the decision in it, and the reason if it's not obvious.
+
+A follow-up that you ask after writing the comment doesn't go along. Press `space m` and `enter` there again to
+include it.
 
 ## After sending
 

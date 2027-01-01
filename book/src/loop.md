@@ -21,11 +21,11 @@ servers or git.
    100 ms between attempts, always the same.
 3. You select those lines, press `space q` and type "what happens if the server is down for a minute?"
    The answer appears under the code: all the clients come back at the same time, every 100 ms.
-4. That settles it. With the same lines selected, you press `space m` and type "double the wait after each
-   attempt, up to 5 s, and add some jitter".
+4. That settles it. On the same lines, you press `space m` and type "double the wait after each attempt, up
+   to 5 s, and add some jitter". The discussion goes along with the comment.
 5. You keep reading. Further down a test has a bad name, so you comment on that too.
 6. `space M` sends both comments to the agent in one message. You press `space F` again and watch the
    fixes arrive.
 
-Step 4 is the one to remember. **The agent doesn't see your questions or their answers, only your
-comments.** So write down what you concluded. "See above" means nothing to it.
+Step 4 is the one to remember. **The agent doesn't see your questions or their answers, unless you comment
+on them.** So you can ask as much as you want, and it only hears about what has to change.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Records book/src/<name>.gif in a herdr of its own, on a virtual screen:
-#   nix shell nixpkgs#{xvfb,openbox,xdotool,gifsicle} -c book/record.sh search|see|ask
-# Needs herdr-app, hc, ffmpeg and a software Vulkan driver. `see` and `ask` talk to a real agent.
+# Records book/src/<name>.gif, or docs/demo.gif, in a herdr of its own, on a virtual screen:
+#   nix shell nixpkgs#{xvfb,openbox,xdotool,gifsicle} -c book/record.sh search|see|ask|comment|demo
+# Needs herdr-app, hc, ffmpeg and a software Vulkan driver. All but `search` talk to a real agent.
 set -euo pipefail
 scene=$1
 here=$(cd "$(dirname "$0")" && pwd)
@@ -200,17 +200,52 @@ scene_see() {
   say '] g   the next change' 0.4; type_ ']g' 200; sleep 1.2; type_ ']g' 200; sleep 2
 }
 
-scene_ask() {
+claude_beside() {
   real claude "case \$1 in --print) exec $(command -v claude) --model sonnet --effort low \"\$@\";; esac
-exec $(command -v claude) --safe-mode --permission-mode acceptEdits --model sonnet --effort low --tools Read,Edit"
+exec $(command -v claude) --safe-mode --permission-mode acceptEdits --model sonnet --effort low --tools Read,Edit --settings '{\"spinnerTipsEnabled\":false}'"
   beside claude src/retry.rs
+}
+# Long enough to scroll its start screen away, which shows the plan of the account.
+introduce() {
+  isolated hc send "$agent" 'Read src/main.rs, src/client.rs and src/retry.rs. Then list every function in them with one line on what it does, with an empty line between them, and end with: ready. In later edits, keep lines under 50 characters, and answer in one short line.' >/dev/null
+}
+ask() { keys space q; type_ 'what if the server is down a minute? one sentence'; sleep 0.8; keys Return; }
+
+scene_ask() {
+  claude_beside
   isolated hc send "$agent" 'Print each retry in src/client.rs. Only edit, and answer in one short line.' >/dev/null
   sleep 2; hc_wait; type_ 16j 50; film
   say 'x   select a line' 0.8; keys x; sleep 1
-  say 'space q   ask about it' 0.5; keys space q; type_ 'what if the server is down a minute? one sentence'; sleep 0.8; keys Return; sleep 1.5
+  say 'space q   ask about it' 0.5; ask; sleep 1.5
   skip; gone 'is thinking'
   say 'the answer comes from a new chat, and nothing gets edited' 6
   say 'space Q   resolve it' 0.6; keys space Q; sleep 2.5
+}
+scene_comment() {
+  claude_beside
+  introduce
+  type_ 16j 50; keys x; ask; sleep 2; gone 'is thinking'; hc_wait; sleep 1; film
+  say 'space m   comment on a discussion, which goes along' 1; keys space m; sleep 0.6
+  type_ 'double the wait each time, up to 10 s'; sleep 0.8; keys Return; sleep 1.5
+  say 'space m   or on any other line' 0.4; type_ '12kx' 80; sleep 0.4; keys space m
+  type_ 'document what 0 means here'; sleep 0.8; keys Return; sleep 1.5
+  say 'space M   send them all to the agent' 1; keys space M; sleep 0.5
+  say 'space F   and watch the fixes' 0; keys space F; hc_wait; sleep 3
+}
+
+scene_demo() {
+  claude_beside
+  introduce
+  sleep 2; hc_wait; film
+  say 'space F   follow what the agent changes' 0.4; keys space F
+  isolated hc send "$agent" 'Wait only 100 ms between retries, in src/retry.rs. Change one line.' >/dev/null
+  sleep 2; hc_wait; sleep 1.2
+  say 'space q   ask about it, without disturbing the agent' 0.3; keys Escape x; ask; sleep 1.2
+  skip; gone 'is thinking'
+  say 'the answer appears below the code' 4
+  say 'space m   say what should change' 0.3; keys space m; type_ 'double the wait each time, up to 10 s'; sleep 0.8; keys Return; sleep 1
+  say 'space M   send it to the agent, with the discussion' 0.3; keys space M; sleep 1.8
+  say 'space G   all the changes on one page, as the fix arrives' 0.3; keys space G; hc_wait; sleep 3.5
 }
 hc_wait() { isolated timeout 60 hc wait "$agent" >/dev/null; }
 
@@ -242,5 +277,7 @@ for skip in skips:
 filters += ",setpts=N/15/TB,fps=10,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle"
 subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-i", f"{work}/take.mkv", "-filter_complex", "[0]" + filters, f"{work}/raw.gif"])
 F
-gifsicle -O3 --lossy=30 "$work/raw.gif" -o "$here/src/$scene.gif"
-ls -l "$here/src/$scene.gif"
+target=$here/src/$scene.gif
+[[ $scene == demo ]] && target=$here/../docs/demo.gif
+gifsicle -O3 --lossy=30 "$work/raw.gif" -o "$target"
+ls -l "$target"

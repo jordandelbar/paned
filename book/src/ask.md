@@ -34,7 +34,8 @@ anything, but Paned can't enforce it, and the question does end up in their chat
 Press `space q` on the same lines to follow up. Then there are two ways out:
 
 - The answer is fine. `space Q` resolves the discussion, and there is nothing to send.
-- Something has to change. [Write a comment](comment.md) with what you decided, then resolve it.
+- Something has to change. `space m` there [writes a comment](comment.md) with what you decided. `space M`
+  sends the discussion along with it and resolves it.
 
 `space t` puts all the discussions on one page. <span class="not-plain">In a file, `] q` and `[ q` go to
 the next and the previous one.</span> The
