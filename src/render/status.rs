@@ -47,11 +47,30 @@ pub fn draw_status_line(
         counts_width = 0;
     }
     let mut room = columns.saturating_sub(counts_width);
-    let line = match &root.prompt {
-        Some(prompt) => prompt.shown(room),
-        None => message(root, view, problems, showed_problem, cx),
+    let wrapped = root.prompt.as_ref();
+    let wrapped = wrapped.and_then(|prompt| prompt.wrapped(columns, canvas.rows));
+    let (line, cursor) = match (wrapped, &root.prompt) {
+        (Some((mut lines, cursor)), _) => {
+            let last = lines.pop().unwrap_or_default();
+            let first = canvas.rows.saturating_sub(lines.len() + 1);
+            for (row, line) in lines.iter().enumerate() {
+                canvas.start(0, first + row, canvas.colors.status_bar_background)?;
+                canvas.print(view.style.text.color, line)?;
+                canvas.blank(columns.saturating_sub(line.width()))?;
+            }
+            if !lines.is_empty() || cursor >= room {
+                counts.clear();
+                room = columns;
+            }
+            (last, Some(cursor))
+        }
+        (None, Some(prompt)) => {
+            let line = prompt.shown(room);
+            let cursor = line.width();
+            (line, Some(cursor))
+        }
+        (None, None) => (message(root, view, problems, showed_problem, cx), None),
     };
-    let cursor = root.prompt.is_some().then(|| line.width());
     let line = line.replace(char::is_control, " ");
     // A message is only there until the next key, so it may cover the counts.
     if root.prompt.is_none() && !root.notice.is_empty() && line.width() > room {

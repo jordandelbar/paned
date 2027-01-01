@@ -23,15 +23,11 @@ impl Root {
     }
 
     fn key_event(&mut self, key: KeyEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let question = self
-            .prompt
-            .as_ref()
-            .filter(|p| matches!(p.kind, PromptKind::Question));
-        let asking = question.is_some();
+        let kind = self.prompt.as_ref().map(|prompt| prompt.kind);
+        let asking = matches!(kind, Some(PromptKind::Question));
+        let page = matches!(key.code, KeyCode::PageUp | KeyCode::PageDown);
         let can_scroll = self.prompt.is_none()
-            || question.is_some_and(|p| {
-                p.text.is_empty() || matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
-            });
+            || (asking || self.comments_on_discussion()) && (page || self.control_scrolls());
         if can_scroll && self.picker.is_none() && self.scroll_key(key, cx) {
             return;
         }
@@ -62,6 +58,12 @@ impl Root {
                 window.dispatch_keystroke(keystroke, cx);
             });
         }
+    }
+
+    /// Otherwise ctrl-u is for the text that is being typed.
+    pub fn control_scrolls(&self) -> bool {
+        let prompt = self.prompt.as_ref();
+        prompt.is_none_or(|prompt| prompt.text.is_empty())
     }
 
     fn scroll_key(&mut self, key: KeyEvent, cx: &mut Context<Self>) -> bool {

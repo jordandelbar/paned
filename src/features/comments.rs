@@ -12,7 +12,7 @@ use editor::ToPoint as _;
 use futures::future::{Either, select};
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
 use language::{Buffer, BufferId, Point, ToPoint as _};
-use multi_buffer::{Anchor, MultiBufferRow};
+use multi_buffer::{Anchor, MultiBufferRow, MultiBufferSnapshot};
 
 use super::{
     files::{FileIdentity, FilePath},
@@ -44,8 +44,29 @@ pub struct Comment {
     range: Range<language::Anchor>,
     /// The old text, for a comment on lines that are gone. `range` is then where they were.
     removed: Option<String>,
+    /// Where those are in the old text, which has no id yet if the comment is from an earlier session.
+    /// A deleted line and its replacement share a live anchor but have distinct diff buffers.
+    deleted: Option<(Option<BufferId>, Range<u32>)>,
     /// Diff title when commenting on a read-only historic diff view.
     context: Option<String>,
+    /// What was said about these lines before, for the agent that gets the comment.
+    discussion: Option<Discussion>,
+    text: String,
+}
+
+/// What a comment would be about.
+struct Selected {
+    buffer: Entity<Buffer>,
+    rows: Range<u32>,
+    removed: Option<String>,
+    deleted: Option<(BufferId, Range<u32>)>,
+}
+
+/// A copy, as discussions are not saved and can go on after the comment is written.
+#[derive(Clone)]
+struct Discussion {
+    /// Of the last questions in it, so that one with a later question is not resolved.
+    ids: Vec<String>,
     text: String,
 }
 
@@ -56,6 +77,54 @@ impl Comment {
         let end = self.range.end.to_point(buffer).row;
         // Rewriting all of the text can leave the ends in the wrong order.
         start.min(end)..start.max(end) + 1
+    }
+
+    fn location(&self, cx: &App) -> (BufferId, Range<u32>) {
+        match &self.deleted {
+            Some((Some(file), rows)) => (*file, rows.clone()),
+            _ => (self.buffer.read(cx).remote_id(), self.rows(cx)),
+        }
+    }
+
+    /// Where the removed lines are in the old text of this page. None if that has something else
+    /// there, as after a commit or in a diff with another one.
+    fn removed_on(&self, page: &MultiBufferSnapshot, cx: &App) -> Option<(BufferId, Range<u32>)> {
+        let (removed, (_, rows)) = (self.removed.as_ref()?, self.deleted.as_ref()?);
+        let file = self.buffer.read(cx).remote_id();
+        let old = page.diff_for_buffer_id(file)?.base_text();
+        let last = rows.end.checked_sub(1)?;
+        if last > old.max_point().row {
+            return None;
+        }
+        let lines = Point::new(rows.start, 0)..Point::new(last, old.line_len(last));
+        let same = old.text_for_range(lines).collect::<String>() == *removed;
+        same.then(|| (old.remote_id(), rows.clone()))
+    }
+
+    /// How many lines it is about, if those are around all of the selected ones. A removed line and its
+    /// replacement are at the same place in the file, but have comments of their own.
+    fn around(&self, selected: &Selected, page: &MultiBufferSnapshot, cx: &App) -> Option<usize> {
+        if self.buffer != selected.buffer {
+            return None;
+        }
+        let encloses =
+            |at: &Range<u32>, rows: &Range<u32>| at.start <= rows.start && rows.end <= at.end;
+        let live = self.rows(cx);
+        match (&self.removed, &selected.removed) {
+            (None, None) => encloses(&live, &selected.rows).then_some(live.len()),
+            (Some(removed), Some(lines)) => match (self.removed_on(page, cx), &selected.deleted) {
+                (Some((file, at)), Some((other, rows))) if file == *other => {
+                    encloses(&at, rows).then_some(at.len())
+                }
+                // The old text has changed, so only the lines themselves can tell.
+                _ => {
+                    let has_lines = format!("\n{removed}\n").contains(&format!("\n{lines}\n"));
+                    (encloses(&live, &selected.rows) && has_lines)
+                        .then(|| removed.split('\n').count())
+                }
+            },
+            _ => None,
+        }
     }
 
     fn describe(&self, folder: &Path, label: &str, cx: &App) -> String {
@@ -69,9 +138,11 @@ impl Comment {
         if let Some(context) = &self.context {
             text += &format!(" (in diff: {context})");
         }
+        let said = self.discussion.as_ref();
+        let said = said.map_or_else(String::new, |said| format!("{}\n", said.text));
         if let Some(removed) = &self.removed {
             let comment = &self.text;
-            return format!("{text}, removed here:\n```\n{removed}\n```\n{label}: {comment}");
+            return format!("{text}, removed here:\n```\n{removed}\n```\n{said}{label}: {comment}");
         }
         let last = rows.end - 1;
         let whole = Point::new(rows.start, 0)..Point::new(last, buffer.line_len(last));
@@ -87,7 +158,7 @@ impl Comment {
                 text += &format!("\n{kind}: {}", entry.diagnostic.message);
             }
         }
-        format!("{text}\n{label}: {}", self.text)
+        format!("{text}\n{said}{label}: {}", self.text)
     }
 }
 
@@ -180,21 +251,11 @@ pub struct Comments {
     threads: Vec<questions::Thread>,
     to: questions::To,
     with_chat: bool,
+    /// Whether the comment that is being typed takes the discussion along.
+    with_discussion: bool,
 }
 
 impl Comments {
-    /// The comment on the fewest lines around all of these. One that only overlaps them is about
-    /// other lines, as for discussions.
-    fn on(&self, buffer: &Entity<Buffer>, rows: &Range<u32>, cx: &App) -> Option<usize> {
-        let drafts = self.drafts.iter().enumerate();
-        let around = drafts.filter_map(|(i, comment)| {
-            let at = comment.rows(cx);
-            (comment.buffer == *buffer && at.start <= rows.start && rows.end <= at.end)
-                .then_some((at.len(), i))
-        });
-        around.min().map(|(_, i)| i)
-    }
-
     pub fn buffer_of(&self, file: &FileIdentity) -> Option<&Entity<Buffer>> {
         let mut comments = self
             .drafts
@@ -205,15 +266,28 @@ impl Comments {
         Some(&comment.buffer)
     }
 
-    pub fn shown(&self, cx: &App) -> Vec<ShownComment> {
-        let shown = self.drafts.iter().map(|comment| ShownComment {
-            file: comment.buffer.read(cx).remote_id(),
-            rows: comment.rows(cx),
-            text: format!("💬 {}", comment.text),
-            discussion: Vec::new(),
-            waiting: None,
-            resolved: false,
-            archived: false,
+    pub fn shown(&self, page: &MultiBufferSnapshot, cx: &App) -> Vec<ShownComment> {
+        // ponytail: goes through the whole page on each frame while there is a comment on a removed
+        // line. Look only around its hunk if that gets slow in large files.
+        let on_page = |file: BufferId, row: u32| {
+            let mut rows = page.row_infos(MultiBufferRow(0));
+            rows.any(|info| info.buffer_id == Some(file) && info.buffer_row == Some(row))
+        };
+        let shown = self.drafts.iter().map(|comment| {
+            // Beside what replaced them where the removed lines are not shown.
+            let removed = comment.removed_on(page, cx);
+            let removed = removed.filter(|(file, rows)| on_page(*file, rows.end - 1));
+            let live = || (comment.buffer.read(cx).remote_id(), comment.rows(cx));
+            let (file, rows) = removed.unwrap_or_else(live);
+            ShownComment {
+                file,
+                rows,
+                text: format!("💬 {}", comment.text),
+                discussion: Vec::new(),
+                waiting: None,
+                resolved: false,
+                archived: false,
+            }
         });
         shown.chain(self.shown_threads(cx)).collect()
     }
@@ -231,6 +305,8 @@ impl Comments {
                     last_row: rows.end - 1,
                     line: line_text(comment.buffer.read(cx), rows.start),
                     removed: comment.removed.clone(),
+                    removed_row: comment.deleted.as_ref().map(|(_, rows)| rows.start),
+                    discussion: comment.discussion.as_ref().map(|said| said.text.clone()),
                     text: comment.text.clone(),
                 }
             });
@@ -253,7 +329,18 @@ impl Comments {
             path: saved.path.clone().into(),
             range,
             removed: saved.removed.clone(),
+            deleted: saved
+                .removed_row
+                .zip(saved.removed.as_ref())
+                .map(|(row, removed)| {
+                    let count = removed.split('\n').count() as u32;
+                    (None, row..row.saturating_add(count))
+                }),
             context: None,
+            discussion: saved.discussion.clone().map(|text| Discussion {
+                ids: Vec::new(),
+                text,
+            }),
             text: saved.text.clone(),
         });
     }
@@ -373,15 +460,75 @@ impl Root {
             self.notice = "no file to comment on".into();
             return;
         }
-        let Some((buffer, rows)) = self.tab().selected_lines(cx) else {
+        if self.tab().selected_lines(cx).is_none() {
             self.notice = "select lines of one file to comment on".into();
             return;
-        };
-        let existing = self.comments.on(&buffer, &rows, cx);
+        }
+        let existing = self.comment_here(cx);
         let text = existing.map_or_else(String::new, |index| {
             self.comments.drafts[index].text.clone()
         });
         self.prompt = Some(Prompt::new(PromptKind::Comment, text));
+        self.comments.with_discussion = false;
+        if self.has_discussion(existing, cx) {
+            // One that was written without it stays that way.
+            let with = existing.is_none_or(|i| self.comments.drafts[i].discussion.is_some());
+            self.attach_discussion(with);
+        }
+    }
+
+    /// The comment on the fewest lines around all of the selected ones. One that only overlaps them is
+    /// about other lines, as for discussions.
+    fn comment_here(&self, cx: &App) -> Option<usize> {
+        let (buffer, rows) = self.tab().selected_lines(cx)?;
+        let selected = Selected {
+            buffer,
+            rows,
+            removed: self.tab().removed_lines(cx),
+            deleted: self.selected_deletion(cx),
+        };
+        let page = self.tab().editor.read(cx).buffer().read(cx).snapshot(cx);
+        let drafts = self.comments.drafts.iter().enumerate();
+        let around =
+            drafts.filter_map(|(i, comment)| Some((comment.around(&selected, &page, cx)?, i)));
+        around.min().map(|(_, i)| i)
+    }
+
+    fn has_discussion(&self, existing: Option<usize>, cx: &App) -> bool {
+        existing.is_some_and(|i| self.comments.drafts[i].discussion.is_some())
+            || !self.answered_for(existing, cx).is_empty()
+    }
+
+    fn attach_discussion(&mut self, with: bool) {
+        self.comments.with_discussion = with;
+        if let Some(prompt) = &mut self.prompt {
+            let (now, other) = if with {
+                ("with", "without")
+            } else {
+                ("without", "with")
+            };
+            prompt.label = Some([
+                format!("💬 {now} discussion (tab: {other}): "),
+                format!("💬 {now} discussion: "),
+            ]);
+        }
+    }
+
+    pub fn toggle_discussion(&mut self, cx: &App) {
+        if self.has_discussion(self.comment_here(cx), cx) {
+            self.attach_discussion(!self.comments.with_discussion);
+        }
+    }
+
+    /// Whether the discussion has to stay in view for the comment that is being typed.
+    pub fn comments_on_discussion(&self) -> bool {
+        let kind = self.prompt.as_ref().map(|prompt| prompt.kind);
+        matches!(kind, Some(PromptKind::Comment)) && self.comments.with_discussion
+    }
+
+    /// The discussions that the comment that is being typed takes along.
+    pub fn discussions_to_attach(&self, cx: &App) -> Vec<usize> {
+        self.answered_for(self.comment_here(cx), cx)
     }
 
     fn new_comment(
@@ -406,7 +553,11 @@ impl Root {
         Some(Comment {
             range: comment_range(buffer.read(cx), rows),
             removed: self.tab().removed_lines(cx),
+            deleted: self
+                .selected_deletion(cx)
+                .map(|(file, rows)| (Some(file), rows)),
             context,
+            discussion: None,
             buffer,
             path: path.into(),
             text,
@@ -415,15 +566,35 @@ impl Root {
 
     pub fn finish_comment(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim().to_string();
+        let with_discussion = std::mem::take(&mut self.comments.with_discussion);
         let Some((buffer, rows)) = self.tab().selected_lines(cx) else {
             return;
         };
-        match self.comments.on(&buffer, &rows, cx) {
+        let existing = self.comment_here(cx);
+        let answered = if with_discussion {
+            self.answered_for(existing, cx)
+        } else {
+            Vec::new()
+        };
+        match existing {
             Some(index) if text.is_empty() => {
                 self.comments.drafts.remove(index);
             }
-            Some(index) => self.comments.drafts[index].text = text,
+            Some(index) => {
+                let discussion = self.comments.discussion(&answered);
+                let comment = &mut self.comments.drafts[index];
+                comment.text = text;
+                if !with_discussion {
+                    comment.discussion = None;
+                } else if discussion.is_some() {
+                    comment.discussion = discussion;
+                }
+            }
             None if text.is_empty() => return,
+            None if !answered.is_empty() => {
+                let comment = self.comments.about_discussion(&answered, text);
+                self.comments.drafts.extend(comment);
+            }
             None => {
                 if let Some(comment) = self.new_comment(buffer, rows, text, cx) {
                     self.comments.drafts.push(comment);
@@ -452,7 +623,8 @@ impl Root {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             let count = counted(self.comments.len());
             self.notice = format!("not in herdr or tmux, so {count} copied instead");
-            self.comments.drafts.clear();
+            let comments = std::mem::take(&mut self.comments.drafts);
+            self.comments.resolve_sent(&comments);
             return;
         };
         self.choose_agent(multiplexer, None, cx);
@@ -598,7 +770,10 @@ impl Root {
             };
             this.update(cx, |this, cx| {
                 this.notice = match sent {
-                    Ok(_) => format!("sent {count} to {}", agent.name),
+                    Ok(_) => {
+                        this.comments.resolve_sent(&comments);
+                        format!("sent {count} to {}", agent.name)
+                    }
                     Err(error) => {
                         this.comments.drafts.splice(0..0, comments);
                         format!("comments not sent: {error:#}")

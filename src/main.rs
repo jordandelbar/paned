@@ -56,6 +56,7 @@ use crossterm::{
     style::Print,
     terminal,
 };
+use editor::scroll::Autoscroll;
 use futures::{
     StreamExt as _,
     channel::{mpsc, oneshot},
@@ -123,6 +124,7 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   space t                     all discussions on one page (:archived for the archived ones)
   ] q, [ q                    next and previous discussion in this file or on this page
   space m                     comment on the selected lines for the agent (empty removes it)
+  tab                         while commenting on a discussion: leave it out, or take it along
   space M                     send the comments to the agent in this herdr tab or space, or in
                               this tmux window or session (tmux 3.7 or later), where a draft in
                               the agent's prompt gets sent along
@@ -283,9 +285,16 @@ async fn run(
             let gutter = editor.update(cx, |editor, cx| {
                 render::gutter(&editor.display_snapshot(cx))
             });
+            let reserved = root.status_rows(columns, rows) + root.bar_rows();
             let columns = columns.saturating_sub(gutter as u16);
-            let size = start::window_size(columns, rows, 1 + root.bar_rows());
+            let size = start::window_size(columns, rows, reserved);
             if window.viewport_size() != size {
+                if root.prompt.is_some() {
+                    // A prompt that grows must not cover the lines that it is about.
+                    editor.update(cx, |editor, cx| {
+                        editor.request_autoscroll(Autoscroll::newest(), cx);
+                    });
+                }
                 window.resize(size);
                 window.bounds_changed(cx);
             }
