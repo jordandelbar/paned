@@ -156,7 +156,9 @@ impl Render for Root {
             }))
             .on_action(cx.listener(|this, _: &ArchiveDiscussion, _, cx| this.archive_question(cx)))
             .on_action(cx.listener(|this, _: &Comment, _, cx| this.start_comment(cx)))
-            .on_action(cx.listener(|this, _: &SendComments, _, cx| this.send_comments(cx)))
+            .on_action(
+                cx.listener(|this, _: &SendComments, window, cx| this.send_comments(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &PickChange, _, cx| this.pick_change(cx)))
             .on_action(cx.listener(|this, _: &ShowOverview, _, cx| this.show_overview(cx)))
             .on_action(cx.listener(|this, _: &PickCommit, _, cx| this.pick_commit(cx)))

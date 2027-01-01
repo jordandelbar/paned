@@ -11,9 +11,12 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use editor::ToPoint as _;
 use futures::future::{Either, select};
-use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
+use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Window};
 use language::{Buffer, BufferId, Point, ToPoint as _};
 use multi_buffer::{Anchor, MultiBufferRow, MultiBufferSnapshot};
+use serde::{Deserialize, Serialize};
+
+pub use questions::SavedThread;
 
 use super::{
     files::{FileIdentity, FilePath},
@@ -53,6 +56,9 @@ pub struct Comment {
     /// What was said about these lines before, for the agent that gets the comment.
     discussion: Option<Discussion>,
     text: String,
+    /// Where it was in unsaved edits that are not back yet, as the file is not open. `range` is only
+    /// a guess until then.
+    place: Option<SavedComment>,
 }
 
 /// What a comment would be about.
@@ -63,7 +69,7 @@ struct Selected {
     deleted: Option<(BufferId, Range<u32>)>,
 }
 
-/// A copy, as discussions are not saved and can go on after the comment is written.
+/// A copy, as discussions can go on after the comment is written.
 #[derive(Clone)]
 struct Discussion {
     /// Of the last questions in it, so that one with a later question is not resolved.
@@ -72,6 +78,55 @@ struct Discussion {
 }
 
 impl Comment {
+    fn saved(&self, cx: &App) -> SavedComment {
+        let rows = self.rows(cx);
+        let said = self.discussion.as_ref();
+        let said_ids = said.map_or_else(Vec::new, |said| said.ids.clone());
+        if let Some(place) = &self.place {
+            return SavedComment {
+                discussion: said.map(|said| said.text.clone()),
+                discussion_ids: said_ids,
+                text: self.text.clone(),
+                ..place.clone()
+            };
+        }
+        SavedComment {
+            path: self.path.to_path_buf(),
+            first_row: rows.start,
+            last_row: rows.end - 1,
+            line: line_text(self.buffer.read(cx), rows.start),
+            removed: self.removed.clone(),
+            removed_row: self.deleted.as_ref().map(|(_, rows)| rows.start),
+            discussion: said.map(|said| said.text.clone()),
+            discussion_ids: said_ids,
+            text: self.text.clone(),
+        }
+    }
+
+    /// `waits` is whether the file has unsaved edits that are not back yet.
+    fn restored(saved: &SavedComment, buffer: Entity<Buffer>, waits: bool, cx: &App) -> Self {
+        Self {
+            range: saved_range(saved, buffer.read(cx)),
+            buffer,
+            place: waits.then(|| saved.clone()),
+            path: saved.path.clone().into(),
+            removed: saved.removed.clone(),
+            deleted: saved
+                .removed_row
+                .zip(saved.removed.as_ref())
+                .map(|(row, removed)| {
+                    let count = removed.split('\n').count() as u32;
+                    (None, row..row.saturating_add(count))
+                }),
+            context: None,
+            discussion: saved.discussion.clone().map(|text| Discussion {
+                ids: saved.discussion_ids.clone(),
+                text,
+            }),
+            text: saved.text.clone(),
+        }
+    }
+
     fn rows(&self, cx: &App) -> Range<u32> {
         let buffer = self.buffer.read(cx);
         let start = self.range.start.to_point(buffer).row;
@@ -181,13 +236,25 @@ fn line_text(buffer: &Buffer, row: u32) -> String {
     buffer.text_for_range(line).collect()
 }
 
+/// The file may have changed since, so this follows the line if it has moved.
+fn saved_range(saved: &SavedComment, text: &Buffer) -> Range<language::Anchor> {
+    let last_row = text.max_point().row;
+    let row = (0..=last_row)
+        .filter(|row| line_text(text, *row) == saved.line)
+        .min_by_key(|row| row.abs_diff(saved.first_row))
+        .unwrap_or(saved.first_row)
+        .min(last_row);
+    let end = (row + saved.last_row.saturating_sub(saved.first_row)).min(last_row);
+    comment_range(text, row..end + 1)
+}
+
 fn comment_range(buffer: &Buffer, rows: Range<u32>) -> Range<language::Anchor> {
     let last = rows.end - 1;
     let end = Point::new(last, buffer.line_len(last));
     buffer.anchor_after(Point::new(rows.start, 0))..buffer.anchor_before(end)
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
     address: String,
     name: String,
@@ -250,6 +317,9 @@ fn send(agent: &Agent, text: &str) -> Result<()> {
 pub struct Comments {
     drafts: Vec<Comment>,
     threads: Vec<questions::Thread>,
+    /// Discussions from last time about files that are gone, such as on another branch. Only kept to
+    /// be saved again.
+    gone: Vec<SavedThread>,
     to: questions::To,
     with_chat: bool,
     /// Whether the comment that is being typed takes the discussion along.
@@ -298,52 +368,25 @@ impl Comments {
             .drafts
             .iter()
             .filter(|comment| comment.context.is_none())
-            .map(|comment| {
-                let rows = comment.rows(cx);
-                SavedComment {
-                    path: comment.path.to_path_buf(),
-                    first_row: rows.start,
-                    last_row: rows.end - 1,
-                    line: line_text(comment.buffer.read(cx), rows.start),
-                    removed: comment.removed.clone(),
-                    removed_row: comment.deleted.as_ref().map(|(_, rows)| rows.start),
-                    discussion: comment.discussion.as_ref().map(|said| said.text.clone()),
-                    text: comment.text.clone(),
-                }
-            });
+            .map(|comment| comment.saved(cx));
         saved.collect()
     }
 
-    pub fn restore(&mut self, saved: &SavedComment, buffer: Entity<Buffer>, cx: &App) {
-        let text = buffer.read(cx);
-        let last_row = text.max_point().row;
-        // The file may have changed since, so follow the line if it has moved.
-        let row = (0..=last_row)
-            .filter(|row| line_text(text, *row) == saved.line)
-            .min_by_key(|row| row.abs_diff(saved.first_row))
-            .unwrap_or(saved.first_row)
-            .min(last_row);
-        let end = (row + saved.last_row.saturating_sub(saved.first_row)).min(last_row);
-        let range = comment_range(text, row..end + 1);
-        self.drafts.push(Comment {
-            buffer,
-            path: saved.path.clone().into(),
-            range,
-            removed: saved.removed.clone(),
-            deleted: saved
-                .removed_row
-                .zip(saved.removed.as_ref())
-                .map(|(row, removed)| {
-                    let count = removed.split('\n').count() as u32;
-                    (None, row..row.saturating_add(count))
-                }),
-            context: None,
-            discussion: saved.discussion.clone().map(|text| Discussion {
-                ids: Vec::new(),
-                text,
-            }),
-            text: saved.text.clone(),
-        });
+    pub fn restore(&mut self, saved: &SavedComment, buffer: Entity<Buffer>, waits: bool, cx: &App) {
+        let comment = Comment::restored(saved, buffer, waits, cx);
+        self.drafts.push(comment);
+    }
+
+    /// Once the unsaved edits are back in this file.
+    pub fn place_again(&mut self, buffer: &Entity<Buffer>, cx: &App) {
+        let asked = self.threads.iter_mut().map(|thread| &mut thread.question);
+        for comment in self.drafts.iter_mut().chain(asked) {
+            if comment.buffer == *buffer
+                && let Some(place) = comment.place.take()
+            {
+                comment.range = saved_range(&place, buffer.read(cx));
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -559,6 +602,7 @@ impl Root {
                 .map(|(file, rows)| (Some(file), rows)),
             context,
             discussion: None,
+            place: None,
             buffer,
             path: path.into(),
             text,
@@ -610,7 +654,24 @@ impl Root {
         };
     }
 
-    pub fn send_comments(&mut self, cx: &mut Context<Self>) {
+    /// Opens the files whose unsaved edits are not back yet, as comments there are about those.
+    fn open_commented(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let drafts = self.comments.drafts.iter();
+        let waiting = drafts.filter(|comment| comment.place.is_some());
+        let waiting = waiting.map(|comment| (comment.buffer.clone(), comment.path.to_path_buf()));
+        for (buffer, path) in waiting.collect::<Vec<_>>() {
+            self.restore_unsaved(&buffer, &path, cx);
+            // Only edits in a tab are saved again.
+            if self.tabs.with_buffer(&buffer).is_none() {
+                let tab = Tab::new(self.project.clone(), buffer, Some(path), window, cx);
+                self.tabs.add_hidden(tab);
+            }
+        }
+        // Shows the new tabs, as there is no page with their edits.
+        self.tabs.settle_hidden(cx);
+    }
+
+    pub fn send_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if self.comments.drafts.is_empty() {
             self.notice = format!(
@@ -619,6 +680,7 @@ impl Root {
             );
             return;
         }
+        self.open_commented(window, cx);
         let Some(multiplexer) = multiplexer::current() else {
             let text = self.comments.text_for(Path::new(""), cx);
             cx.write_to_clipboard(ClipboardItem::new_string(text));

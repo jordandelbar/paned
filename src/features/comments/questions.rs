@@ -9,9 +9,11 @@ use std::{
 use buffer_diff::BufferDiff;
 use editor::{Direction, SelectionEffects, scroll::Autoscroll};
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Task, Window};
-use language::{BufferId, Point};
+use language::{Buffer, BufferId, Point};
 use markdown::Markdown;
 use multi_buffer::{MultiBufferRow, PathKey};
+use project::Project;
+use serde::{Deserialize, Serialize};
 
 use super::{Agent, Comment, Comments, Discussion, ShownComment, fork, send};
 use crate::{
@@ -19,21 +21,26 @@ use crate::{
         Root,
         prompt::{Prompt, PromptKind},
     },
-    features::overview::{Listed, Page},
+    features::{
+        overview::{Listed, Page},
+        session::SavedComment,
+    },
     multiplexer,
     zed::mode::Keys,
 };
 
 const RULES: &str = "Do not edit files. You may ask a clarifying question.";
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub speaker: String,
     pub text: String,
     /// Only for an answer.
+    #[serde(skip)]
     pub parsed: Option<Entity<Markdown>>,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 enum State {
     Draft,
     Waiting,
@@ -62,6 +69,8 @@ pub(super) struct Thread {
     diff: Option<Entity<BufferDiff>>,
     id: String,
     agent: Option<Agent>,
+    /// Whether that is still the agent from before a restart.
+    restored: bool,
     /// Whether the last question is for a copy of the agent's chat, instead of a new one.
     with_chat: bool,
     state: State,
@@ -74,7 +83,64 @@ pub(super) struct Thread {
     answered: Option<String>,
 }
 
+/// A discussion in the session file.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedThread {
+    pub question: SavedComment,
+    id: String,
+    agent: Option<Agent>,
+    with_chat: bool,
+    /// Never `Waiting`, as no answer can arrive after a restart.
+    state: State,
+    history: Vec<Message>,
+    closed: Option<bool>,
+    answered: Option<String>,
+}
+
+impl SavedThread {
+    /// Whether nothing was asked, sent, answered or resolved in between. The lines can have moved.
+    pub fn is_same_turn(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.state == other.state
+            && self.agent == other.agent
+            && self.with_chat == other.with_chat
+    }
+}
+
+fn parse(text: &str, project: &Entity<Project>, cx: &mut Context<Root>) -> Entity<Markdown> {
+    let languages = project.read(cx).languages().clone();
+    let text = text.to_string().into();
+    let parsed = cx.new(|cx| Markdown::new(text, Some(languages), None, cx));
+    // It is parsed in the background.
+    cx.observe(&parsed, |_, _, cx| cx.notify()).detach();
+    parsed
+}
+
 impl Comments {
+    /// Those on a diff with something older are not saved, like comments there.
+    pub fn saved_discussions(&self, cx: &App) -> Vec<SavedThread> {
+        let threads = self.threads.iter();
+        let threads = threads.filter(|thread| thread.question.context.is_none());
+        let saved = threads.map(|thread| thread.saved(cx));
+        self.gone.iter().cloned().chain(saved).collect()
+    }
+
+    /// The open ones that are not in the session file.
+    pub fn unsaved_discussions(&self) -> usize {
+        let threads = self.threads.iter().filter(|thread| {
+            let open = !matches!(thread.state, State::Resolved { .. });
+            open && thread.question.context.is_some()
+        });
+        threads.count()
+    }
+
+    pub fn awaited_answers(&self) -> usize {
+        let threads = self.threads.iter();
+        threads
+            .filter(|thread| matches!(thread.state, State::Waiting))
+            .count()
+    }
+
     pub fn open_discussions(&self) -> usize {
         self.threads
             .iter()
@@ -193,12 +259,49 @@ fn listed(names: impl Iterator<Item = String>) -> String {
 }
 
 impl Thread {
+    fn saved(&self, cx: &App) -> SavedThread {
+        let without_parsed = |message: &Message| Message {
+            parsed: None,
+            ..message.clone()
+        };
+        let (mut agent, mut state) = (self.agent.clone(), self.state.clone());
+        match &mut state {
+            // Like a question that could not be sent, but a follow-up can still be taken back.
+            State::Waiting => {
+                agent = agent.filter(|a| a.in_background() || !self.history.is_empty());
+                state = State::Draft;
+            }
+            State::Answered(answer) => answer.parsed = None,
+            State::Draft | State::Resolved { .. } => {}
+        }
+        SavedThread {
+            question: self.question.saved(cx),
+            id: self.id.clone(),
+            agent,
+            with_chat: self.with_chat,
+            state,
+            history: self.history.iter().map(without_parsed).collect(),
+            closed: self.closed,
+            answered: self.answered.clone(),
+        }
+    }
+
     fn location(&self, cx: &App) -> (BufferId, Range<u32>) {
         self.question.location(cx)
     }
 
     fn is_archived(&self) -> bool {
         matches!(self.state, State::Resolved { archived: true })
+    }
+
+    /// Whether another agent can have its address by now, without anyone noticing.
+    fn may_be_other_agent(&self) -> bool {
+        let agent = self.agent.as_ref().filter(|_| self.restored);
+        agent.is_some_and(|agent| {
+            let checked = agent.process.is_some()
+                && multiplexer::current().is_some_and(|multiplexer| multiplexer.checks_process());
+            !agent.in_background() && !checked
+        })
     }
 
     fn agent_name(&self) -> String {
@@ -321,7 +424,7 @@ impl Comments {
         let same = self.threads.iter().filter(|thread| {
             let alike = thread.with_chat == question.with_chat
                 || thread.agent.as_ref().is_some_and(|a| !a.in_background());
-            alike && thread.location(cx) == lines
+            alike && !thread.may_be_other_agent() && thread.location(cx) == lines
         });
         let agents = same.filter_map(|thread| thread.agent.clone());
         (question.with_chat, agents.collect())
@@ -366,6 +469,71 @@ impl Comments {
 }
 
 impl Root {
+    pub fn restore_discussions(
+        &mut self,
+        saved: impl Iterator<Item = (SavedThread, Option<Entity<Buffer>>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut threads = Vec::new();
+        let mut hidden = 0;
+        for (mut saved, buffer) in saved {
+            let Some(buffer) = buffer else {
+                hidden += usize::from(!matches!(saved.state, State::Resolved { .. }));
+                self.comments.gone.push(saved);
+                continue;
+            };
+            let answers = saved.history.iter_mut().filter(|m| m.speaker != "You");
+            let last = match &mut saved.state {
+                State::Answered(answer) => Some(answer),
+                _ => None,
+            };
+            for answer in answers.chain(last) {
+                answer.parsed = Some(parse(&answer.text, &self.project, cx));
+            }
+            let waits = self.session.has_unsaved(&saved.question.path);
+            threads.push(Thread {
+                question: Comment::restored(&saved.question, buffer, waits, cx),
+                // See `find_deleted_lines`.
+                diff: None,
+                id: saved.id,
+                agent: saved.agent,
+                restored: true,
+                with_chat: saved.with_chat,
+                state: saved.state,
+                task: None,
+                history: saved.history,
+                closed: saved.closed,
+                answered: saved.answered,
+            });
+        }
+        // Someone may have asked something already, and the latest one comes last.
+        self.comments.threads.splice(0..0, threads);
+        if hidden > 0 {
+            self.notice = format!(
+                "{hidden} open discussion{} not shown, as the file is gone",
+                if hidden == 1 { "" } else { "s" }
+            );
+        }
+    }
+
+    /// A restored discussion about deleted lines is beside what replaced them, until a page shows the
+    /// old text.
+    pub fn find_deleted_lines(&mut self, cx: &App) {
+        let is_lost = |t: &&mut Thread| matches!(t.question.deleted, Some((None, _)));
+        let mut lost = self.comments.threads.iter_mut().filter(is_lost).peekable();
+        if lost.peek().is_none() {
+            return;
+        }
+        let page = self.tabs.current().editor.read(cx).buffer().read(cx);
+        let snapshot = page.snapshot(cx);
+        for thread in lost {
+            if let Some((old, rows)) = thread.question.removed_on(&snapshot, cx) {
+                thread.question.deleted = Some((Some(old), rows));
+                thread.diff = page.diff_for(thread.question.buffer.read(cx).remote_id());
+            }
+        }
+    }
+
     pub(super) fn selected_deletion(&self, cx: &App) -> Option<(BufferId, Range<u32>)> {
         let tab = self.tab();
         let selection = tab.all_selected_rows(cx);
@@ -500,7 +668,8 @@ impl Root {
                 .threads
                 .iter()
                 .find(|t| to == To::Thread(t.id.clone()));
-            let agent = thread.and_then(|thread| thread.agent.as_ref());
+            let known = thread.filter(|thread| !thread.may_be_other_agent());
+            let agent = known.and_then(|thread| thread.agent.as_ref());
             // The others answer in their own chat anyway.
             let choice = agent.map_or(in_multiplexer, Agent::in_background);
             let unsent = thread.filter(|thread| matches!(thread.state, State::Draft));
@@ -679,7 +848,9 @@ impl Root {
             thread.with_chat = with_chat;
             thread.id = id.clone();
             thread.state = State::Draft;
-            target = thread.agent.clone();
+            // It keeps the old one until it is sent, for when it is taken back.
+            let known = !thread.may_be_other_agent();
+            target = thread.agent.clone().filter(|_| known);
             // The latest one comes last.
             threads.push(thread);
         } else {
@@ -711,6 +882,7 @@ impl Root {
                 question,
                 id: id.clone(),
                 agent: None,
+                restored: false,
                 with_chat,
                 state: State::Draft,
                 task: None,
@@ -749,6 +921,7 @@ impl Root {
         let message = thread.message(folder, background, cx);
         thread.state = State::Waiting;
         thread.agent = agent.clone();
+        thread.restored = false;
         let Some(agent) = agent else {
             cx.write_to_clipboard(ClipboardItem::new_string(message));
             self.notice = format!("question copied, paste into agent ({id})");
@@ -812,10 +985,7 @@ impl Root {
         let Some(thread) = threads.last_mut() else {
             return false;
         };
-        let languages = self.project.read(cx).languages().clone();
-        let parsed = cx.new(|cx| Markdown::new(text.clone().into(), Some(languages), None, cx));
-        // It is parsed in the background.
-        cx.observe(&parsed, |_, _, cx| cx.notify()).detach();
+        let parsed = parse(&text, &self.project, cx);
         thread.state = State::Answered(Message {
             speaker: thread.full_name(),
             text,
@@ -863,6 +1033,16 @@ impl Root {
             return;
         }
         archived |= in_archive == threads.len();
+        // Unsaved edits move the lines, so they have to be back before those are looked up.
+        // Only in files that the page shows, as those get a tab. Without one, the edits are lost.
+        let waiting = threads
+            .iter()
+            .filter(|t| t.is_archived() == archived && t.question.place.is_some());
+        let waiting = waiting.map(|t| (t.question.buffer.clone(), t.question.path.to_path_buf()));
+        for (buffer, path) in waiting.collect::<Vec<_>>() {
+            self.restore_unsaved(&buffer, &path, cx);
+        }
+        let threads = &self.comments.threads;
         let mut files = Vec::<Listed>::new();
         let mut first = None;
         for thread in threads.iter().filter(|t| t.is_archived() == archived) {

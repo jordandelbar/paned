@@ -11,6 +11,7 @@ use language::{Bias, Buffer, Point};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    comments::{Comments, SavedThread},
     files::{FileIdentity, FilePath, StoredPath},
     state, trust,
 };
@@ -29,6 +30,7 @@ pub struct Saved {
     files: Vec<File>,
     active: Option<PathBuf>,
     pub comments: Vec<SavedComment>,
+    discussions: Vec<SavedThread>,
     others: Option<Others>,
 }
 
@@ -108,6 +110,9 @@ pub struct SavedComment {
     pub removed_row: Option<u32>,
     #[serde(default)]
     pub discussion: Option<String>,
+    /// To resolve it once the comment is sent.
+    #[serde(default)]
+    pub discussion_ids: Vec<String>,
     pub text: String,
 }
 
@@ -291,7 +296,19 @@ impl Session {
         self.phase == Phase::Restoring
     }
 
-    fn snapshot(&self, tabs: &Tabs, root: &Path, comments: Vec<SavedComment>, cx: &App) -> Saved {
+    /// Whether edits to this file wait until it is opened.
+    pub fn has_unsaved(&self, path: &Path) -> bool {
+        let replaced = FilePath::from(path.to_path_buf()).without_target();
+        self.unsaved.contains_key(&FileIdentity::of(path))
+            || self.unsaved.contains_key(replaced.identity())
+    }
+
+    /// Whether anything here is still there next time.
+    pub fn is_saved(&self) -> bool {
+        self.scope != Scope::Nothing
+    }
+
+    fn snapshot(&self, tabs: &Tabs, root: &Path, comments: &Comments, cx: &App) -> Saved {
         let mut files = self.saved.files.clone();
         for file in &mut files {
             file.unsaved = self.unsaved.get(file.path.identity()).cloned();
@@ -327,7 +344,8 @@ impl Session {
                 .map(PathBuf::from)
                 .or_else(|| self.saved.active.clone()),
             files,
-            comments,
+            comments: comments.saved(cx),
+            discussions: comments.saved_discussions(cx),
             others: self.saved.others.clone(),
         }
     }
@@ -343,29 +361,38 @@ impl Session {
         Ok(())
     }
 
-    /// Cursors can wait, files and comments cannot.
+    /// Cursors can wait, files, comments and discussions cannot.
     fn is_urgent(&self, session: &Saved) -> bool {
         let paths = |session: &Saved| {
             let files = session.files.iter();
             files.map(|file| file.path.clone()).collect::<Vec<_>>()
         };
-        session.comments != self.attempted.comments || paths(session) != paths(&self.attempted)
+        let (now, before) = (&session.discussions, &self.attempted.discussions);
+        let mut turns = now.iter().zip(before);
+        session.comments != self.attempted.comments
+            || now.len() != before.len()
+            || !turns.all(|(now, before)| now.is_same_turn(before))
+            || paths(session) != paths(&self.attempted)
     }
 }
 
 impl Root {
     fn current_session(&self, cx: &App) -> Saved {
-        let comments = self.comments.saved(cx);
         self.session
-            .snapshot(&self.tabs, &self.search_root, comments, cx)
+            .snapshot(&self.tabs, &self.search_root, &self.comments, cx)
     }
 
     // Two paneds in one project share a session, and the last one to save wins.
-    pub fn save_session(&mut self, cx: &App) {
+    /// Returns false if that failed and comments or discussions are now only in memory.
+    pub fn save_session(&mut self, cx: &App) -> bool {
         let session = self.current_session(cx);
-        if let Err(error) = self.session.store(session, &self.search_root) {
+        let saved = &self.session.saved;
+        let same = session.comments == saved.comments && session.discussions == saved.discussions;
+        let stored = self.session.store(session, &self.search_root);
+        if let Err(error) = &stored {
             self.notice = format!("session not saved: {error:#}");
         }
+        stored.is_ok() || same
     }
 
     pub fn quit_and_discard(&mut self, cx: &mut Context<Self>) {
@@ -404,6 +431,7 @@ impl Root {
             return;
         };
         if buffer.read(cx).text() == unsaved.text {
+            self.comments.place_again(buffer, cx);
             return;
         }
         buffer.update(cx, |buffer, cx| {
@@ -413,6 +441,7 @@ impl Root {
             buffer.did_reload(buffer.version(), buffer.line_ending(), written, cx);
             buffer.set_text(unsaved.text, cx);
         });
+        self.comments.place_again(buffer, cx);
         let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
         let conflict = if buffer.read(cx).has_conflict() {
             ", which changed on disk since"
@@ -425,7 +454,7 @@ impl Root {
         );
     }
 
-    /// Closing the terminal gives no chance to save, so files and comments are saved right away.
+    /// Closing the terminal gives no chance to save, so what cannot wait is saved right away.
     pub fn autosave_session(&mut self, cx: &App) {
         if self.session.is_urgent(&self.current_session(cx)) {
             self.save_session(cx);
@@ -451,8 +480,10 @@ impl Root {
             files.push(open(path, file.unsaved.is_some(), cx));
         }
         let mut commented = Vec::new();
-        for comment in &session.comments {
-            commented.push(open(Some(&comment.path), comment.removed.is_some(), cx));
+        let asked = session.discussions.iter().map(|thread| &thread.question);
+        for comment in session.comments.iter().chain(asked) {
+            let may_be_gone = comment.removed.is_some() || self.session.has_unsaved(&comment.path);
+            commented.push(open(Some(&comment.path), may_be_gone, cx));
         }
         let buffers = async move {
             let files = futures::future::join_all(files).await;
@@ -460,12 +491,19 @@ impl Root {
         };
         self.after(buffers, cx, move |this, (files, commented), window, cx| {
             this.restore_files(&session, files, window, cx);
-            for (comment, buffer) in session.comments.iter().zip(commented) {
+            let asked = session.discussions.iter().map(|thread| &thread.question);
+            let paths = session.comments.iter().chain(asked);
+            let buffers = paths.zip(commented).map(|(comment, buffer)| {
+                let open = this.tabs.with_file(&FileIdentity::of(&comment.path));
+                let open = open.and_then(Tab::buffer).cloned();
+                open.or(buffer)
+            });
+            let mut buffers = buffers.collect::<Vec<_>>().into_iter();
+            for (comment, buffer) in session.comments.iter().zip(buffers.by_ref()) {
                 match buffer {
                     Some(buffer) => {
-                        let open = this.tabs.with_file(&FileIdentity::of(&comment.path));
-                        let open = open.and_then(Tab::buffer).cloned();
-                        this.comments.restore(comment, open.unwrap_or(buffer), cx);
+                        let waits = this.session.has_unsaved(&comment.path);
+                        this.comments.restore(comment, buffer, waits, cx);
                     }
                     None => {
                         let path = comment.path.display();
@@ -473,6 +511,7 @@ impl Root {
                     }
                 }
             }
+            this.restore_discussions(session.discussions.into_iter().zip(buffers), cx);
             this.session.phase = Phase::Open;
         })
         .detach();

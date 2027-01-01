@@ -61,6 +61,9 @@ pub trait Multiplexer: Send + Sync {
     /// The text that is on its screen now.
     fn screen(&self, address: &str) -> Result<String>;
 
+    /// Whether `send` can tell when another agent is there now.
+    fn checks_process(&self) -> bool;
+
     /// Types the text in an agent's prompt and submits it. Fails if the agent is asking something, as
     /// this would answer it, or if `process` is not the agent there any more. Waits while somebody else is typing there, if it can tell.
     fn send(&self, address: &str, process: Option<u64>, text: &str) -> Result<()>;

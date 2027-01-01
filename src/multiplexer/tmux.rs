@@ -232,6 +232,10 @@ impl Multiplexer for Tmux {
         tmux(&["capture-pane", "-p", "-t", address])
     }
 
+    fn checks_process(&self) -> bool {
+        true
+    }
+
     fn send(&self, address: &str, process: Option<u64>, text: &str) -> Result<()> {
         // Two at once would share the buffer, or submit each other's text.
         static SENDING: Mutex<()> = Mutex::new(());

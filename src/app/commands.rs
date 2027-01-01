@@ -40,7 +40,11 @@ impl Root {
             cx.notify();
             return;
         }
-        let discussions = self.comments.open_discussions();
+        let discussions = if self.session.is_saved() {
+            self.comments.unsaved_discussions()
+        } else {
+            self.comments.open_discussions()
+        };
         if discussions > 0 {
             self.notice = format!(
                 "{discussions} open discussion{} would be lost ({} discards, {} shows them)",
@@ -51,7 +55,22 @@ impl Root {
             cx.notify();
             return;
         }
-        self.save_session(cx);
+        // First, as the next one promises that questions are kept.
+        if !self.save_session(cx) {
+            self.notice += &format!(" ({} quits anyway)", Keys::name(":q!", cx));
+            cx.notify();
+            return;
+        }
+        let awaited = self.comments.awaited_answers();
+        if awaited > 0 {
+            self.notice = format!(
+                "waiting for {awaited} answer{} ({} quits and keeps the question{0})",
+                if awaited == 1 { "" } else { "s" },
+                Keys::name(":q!", cx)
+            );
+            cx.notify();
+            return;
+        }
         cx.quit();
     }
 

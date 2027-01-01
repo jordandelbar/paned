@@ -120,7 +120,7 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   space q                     ask about the selection or follow up (empty removes an unsent one)
   tab                         while asking: with a copy of the agent's chat, which knows why but
                               costs more, then another discussion here, or another agent
-  space Q, :resolve           resolve the discussions here (still readable until you quit)
+  space Q, :resolve           resolve the discussions here (still readable)
   space A                     archive them, so that no box opens here, or show them again
   space t                     all discussions on one page (:archived for the archived ones)
   ] q, [ q                    next and previous discussion in this file or on this page
@@ -340,7 +340,10 @@ async fn run(
             }
             next = messages.try_recv().ok();
         }
-        window.update(cx, |root, _, cx| root.autosave_session(cx))?;
+        window.update(cx, |root, _, cx| {
+            root.find_deleted_lines(cx);
+            root.autosave_session(cx);
+        })?;
     }
 }
 
