@@ -80,6 +80,7 @@ smoke_tests! {
     session_migration => "smoke-session-migration.sh",
     session_storage => "smoke-session-storage.sh",
     shared_file => "smoke-shared-file.sh",
+    since => "smoke-since.sh",
     trust => "smoke-trust.sh",
     trust_boundaries => "smoke-trust-boundaries.sh",
     unsaved => "smoke-unsaved.sh",

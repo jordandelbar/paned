@@ -1,4 +1,5 @@
 mod changes;
+mod commits;
 mod files;
 mod problems;
 mod symbols;
@@ -17,7 +18,7 @@ use language::{Buffer, Point};
 
 use crate::{
     app::{Root, tabs::TabId},
-    features::comments::Agent,
+    features::{comments::Agent, overview::Since},
     render::{self, Cell, popup},
 };
 pub use symbols::{Outline, Symbol};
@@ -38,6 +39,7 @@ pub enum Target {
         path: PathBuf,
     },
     Agent(Agent),
+    Since(Since),
 }
 
 #[derive(Clone)]
@@ -86,6 +88,7 @@ pub enum Kind {
     Problems,
     Results,
     Agents,
+    Commits,
     Outline(Outline),
     ProjectSymbols,
 }
@@ -165,6 +168,7 @@ impl Picker {
             Kind::Problems => "errors and warnings",
             Kind::Results => "results",
             Kind::Agents => "agents, choose who gets the comments",
+            Kind::Commits => "commits, show what changed since",
             Kind::Outline(_) | Kind::ProjectSymbols => "symbols",
         };
         let asking = matches!(self.kind, Kind::ProjectSymbols) && self.search.is_some();
@@ -197,7 +201,7 @@ impl Root {
                 let files = self.changed_files(cx);
                 self.filter_entries(Some(files), cx);
             }
-            Kind::Problems | Kind::Results | Kind::Agents | Kind::Outline(_) => {
+            Kind::Problems | Kind::Results | Kind::Agents | Kind::Commits | Kind::Outline(_) => {
                 self.filter_entries(None, cx);
             }
         }
@@ -248,6 +252,7 @@ impl Root {
             Target::File(path) => self.open_file(path, cx),
             Target::Symbol { symbol, path } => self.open_symbol(*symbol, path, cx),
             Target::Agent(agent) => self.send_comments_to(agent, cx),
+            Target::Since(since) => self.show_since(since, cx),
             // The window is already being updated while a key is handled.
             Target::Tab(tab) => {
                 self.after(async {}, cx, move |this, (), window, cx| {
