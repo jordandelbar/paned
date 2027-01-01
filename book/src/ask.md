@@ -1,0 +1,63 @@
+# Ask about it
+
+Select some lines, press `space q`, type your question and press `enter`. The answer appears below the
+code, and you can keep reading other things while you wait.
+
+With Claude Code and Codex, the one who answers can read the project but not change it. So it's safe to ask
+anything, even while the implementer is still working.
+
+## Who answers
+
+By default it's a new chat. It only has your question, the lines and the project. To me that's
+the right default: it's cheap, and it reads the code like a colleague would, without knowing the
+story. If it can't tell what the code does, that's useful to know too.
+
+But it can't know why the agent chose something. For that, press `tab` after `space q`. The question then goes
+to a copy of the agent's own chat, and the original stays untouched. It sends the whole chat
+along, so it costs more when the chat is long.
+
+| Your question | Ask |
+| --- | --- |
+| What does this do? Can this be null? What breaks if I remove it? | a new chat |
+| Why this and not that? Did you try the other way? | the agent's chat (`tab`) |
+| Is the first answer right? | another agent (`tab` until it says so) |
+
+Another agent doesn't see the first answer, so you get a real second opinion.
+
+Other agents than Claude Code and Codex get the question in their own terminal. They are asked not to edit
+anything, but Paned can't enforce it, and the question does end up in their chat.
+
+## Until you are done
+
+Press `space q` on the same lines to follow up. Then there are two ways out:
+
+- The answer is fine. `space Q` resolves the discussion, and there is nothing to send.
+- Something has to change. [Write a comment](comment.md) with what you decided, then resolve it.
+
+`space t` puts all the discussions on one page. <span class="not-plain">In a file, `] q` and `[ q` go to
+the next and the previous one.</span> The
+💭 in the bottom bar counts the open ones. When it's gone, you have dealt with all your questions.
+
+Discussions are gone when you quit Paned. It warns you if some are still open. If an answer is
+worth keeping, put it in a code comment or in the commit message.
+
+## The details
+
+**Which lines.** A selection inside a discussion follows up on it, and a larger one starts a new one.
+
+**Several answers.** After a second opinion the box shows both discussions. `tab` chooses which one to follow
+up on, and `space Q` resolves them all. The box says which chat each answer is from.
+
+**Follow-ups.** A follow-up gets the earlier answers, but it goes to a new chat again unless you press
+`tab`. It also reopens a resolved discussion.
+
+**Long answers.** `ctrl-d` and `ctrl-u` scroll the box.
+
+**Resolved or archived.** A resolved discussion gets a checkmark, and you can still read it when the cursor is on its
+last line. `space A` archives it: no box opens there any more, and only a small marker is left. Press it
+again to bring it back. `:archived` shows the archived ones on one page.
+
+**When it fails.** `space q` opens the question again so you can retry. Empty it to remove it.
+
+**Outside herdr.** The question is copied to the clipboard, with the command that the agent has to run to
+reply.

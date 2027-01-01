@@ -15,3 +15,6 @@ smoke *args:
 
 screens *args:
     cargo nextest run --test screens "$@"
+
+book:
+    mdbook serve book --open

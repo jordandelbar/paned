@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Records docs/search.gif: nix shell nixpkgs#{asciinema_3,asciinema-agg,gifsicle} -c docs/search.sh
+# Records book/src/search.gif: nix shell nixpkgs#{asciinema_3,asciinema-agg,gifsicle} -c book/search.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 binary=${BINARY:-$PWD/../target/release/paned}
@@ -129,5 +129,5 @@ sed -i '/\[?1049l/,$d' "$work/demo.cast"
 # Graphite's background and text, then the 16 terminal colors, which paned does not use.
 colors=17191d,d2d4d9,17191d,d2d4d9,d2d4d9,d2d4d9,d2d4d9,d2d4d9,d2d4d9,d2d4d9
 agg --quiet --theme "$colors" --font-family 'JetBrains Mono' --font-size 15 --fps-cap 15 --idle-time-limit 3 "$work/demo.cast" "$work/demo.gif"
-gifsicle -O3 --lossy=40 --colors 128 "$work/demo.gif" -o search.gif
-ls -l search.gif
+gifsicle -O3 --lossy=40 --colors 128 "$work/demo.gif" -o src/search.gif
+ls -l src/search.gif

@@ -1,4 +1,5 @@
 target/
+book/book/
 .direnv/
 result
 result-*
