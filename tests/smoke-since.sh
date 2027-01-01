@@ -52,6 +52,57 @@ sed -i '50s/.*/agent again/' "$project/three.txt"; expect '50 agent again' 'what
 echo 'not added' >"$project/untracked.txt"; expect 'not added' 'also in a new file'
 git add .; git commit -qm 'fourth step'; sleep 1.5
 expect '50 agent again' 'and stays when it is committed'; expect '[since main]' 'on the same page'
+
+# Too many files for one page.
+only() { keys ':'; type_ "only $1"; keys Enter; }
+only three.txt; expect '[since main: three.txt, 1 of 6 files]' 'shows only some files'
+expect '50 agent again' 'with their changes'; without 'agent in two' 'and not the others'
+sed -i '55s/.*/and again/' "$project/three.txt"; expect '55 and again' 'keeps up with those'
+echo 'one more' >"$project/more.txt"; expect 'three.txt, 1 of 7 files]' 'and only counts a new one'
+git checkout -q three.txt; rm "$project/more.txt"; expect 'three.txt, 1 of 6 files]' 'also when it is gone'
+keys Space L; expect '> main  ' 'lists the commits with a filter'; keys Enter
+expect '[since main: three.txt, 1 of 6 files]' 'the page keeps its filter'
+only '!t*.txt !fresh.txt'; expect '!fresh.txt, 3 of 6 files]' 'leaves files out'
+expect '5 mine' 'and shows the rest'; without '50 agent again' 'without those'
+keys ':'; type_ '%s/mine/unsaved/'; keys Enter; expect '5 unsaved' 'edits one'
+only two.txt; expect 'two.txt, 2 of 6 files]' 'an unsaved file stays'; expect '5 unsaved' 'with its edits'
+keys ':'; type_ '%s/unsaved/mine/'; keys Enter ':' w Enter; expect 'two.txt, 1 of 6 files]' 'until it is saved'
+tmux_ send-keys ':' 'only' Enter; expect '[since main] | ' 'all files again'; expect '5 mine' 'with their changes'
+tmux_ send-keys ':' 'only one.txt' Enter ':' '%s/ 7$/ seven/' Enter
+expect 'in 1 file' 'a command right after it only changes what is shown'; expect 'one.txt, 1 of 6 files]' 'and not the others'
+# With as many changed lines as before, git has nothing new to say when that is saved.
+sed -i '7s/.*/changed before/' "$project/two.txt"
+keys u; only 'one.txt two.txt'; expect 'two.txt, 2 of 6 files]' 'shows two files'; expect 'changed before' 'one with changes that are not committed'; sleep 1
+keys ':'; type_ '%s/changed before/edited/'; keys Enter; expect '7 edited' 'edits one of them'
+only one.txt; expect 'one.txt, 2 of 6 files]' 'it stays'; sleep 1; keys ':' w Enter; expect 'one.txt, 1 of 6 files]' 'until the edit is saved'
+git checkout -q two.txt; git show main:one.txt >"$project/one.txt"
+only '*.txt'; expect '*.txt, 5 of 6 files]' 'a file without changes is not shown'
+only two.txt; expect 'two.txt, 1 of 6 files]' 'and the total is the same with another filter'
+sed -i '5s/.*/changed/' "$project/same.txt"; only same.txt; expect 'same.txt, 1 of 7 files]' 'one more file'
+expect '5 changed' 'with its change'; keys ':'; type_ '%s/changed/unsaved/'; keys Enter; expect '5 unsaved' 'edited here'
+git checkout -q same.txt; sleep 1; expect 'same.txt, 1 of 7 files]' 'counts although git does not list it any more'
+only two.txt; expect 'two.txt, 2 of 7 files]' 'and with another filter'
+only same.txt; keys ':' w '!' Enter; expect 'saved' 'until it is saved'; git checkout -q same.txt
+only two.txt; expect 'two.txt, 1 of 6 files]' 'and back to what it was'
+# Opening a page again must not lose sight of edits, also without a change left.
+keys ':'; type_ '%s/agent in two/two 5/'; keys Enter; expect '1 replaced' 'puts an old line back'
+only three.txt; expect 'three.txt, 2 of 6 files]' 'the unsaved file stays'; sleep 1
+keys Space L; expect '> main  ' 'lists the commits once more'; keys Enter; expect '4 two 4' 'opens the page again'; sleep 1
+expect 'three.txt, 2 of 6 files]' 'with the unsaved file'; expect '4 two 4' 'and what is around the edit'
+keys ':' w Enter; expect 'three.txt, 1 of 6 files]' 'until it is saved'
+eventually '[[ $(sed -n 5p "$project/two.txt") == "two 5" ]]' 'which the page does'; git checkout -q two.txt
+sed -i '5s/.*/changed/' "$project/same.txt"; keys Space G; expect '[all changes] | ' 'opens the page since the last commit'
+expect '5 changed' 'with what is not committed'; keys ':'; type_ '%s/^changed$/same 5/'; keys Enter; expect '1 replaced' 'puts a line back there'
+only one.txt; expect '[all changes: one.txt, 2 of 2 files]' 'the unsaved file stays there too'; sleep 1; keys Space G; sleep 1
+expect '[all changes: one.txt, 2 of 2 files]' 'also when it is opened again'; expect '5 same 5' 'with the edit'
+keys ':' w Enter; expect '[all changes: one.txt, 1 of 1 files]' 'until it is saved'
+eventually '[[ $(sed -n 5p "$project/same.txt") == "same 5" ]]' 'which that page does'; keys ':' bc Enter
+only two.txt; expect 'two.txt, 1 of 6 files]' 'as before'
+sed -i '5s/.*/mine/' "$project/one.txt"
+only nothing; expect 'nothing, 0 of 6 files]' 'says when nothing matches'
+only '[a'; expect 'error parsing glob' 'says what is wrong with a filter'
+only ''; expect '[since main] | ' 'shows everything again'; expect '5 mine' 'with all changes'
+
 keys Space G; expect 'no changes since the last commit' 'space G still is about the last commit only'
 
 keys Space L; expect '5 commits' 'lists the commits again'; type_ 'second'; expect '1 commits' 'finds a commit'; keys Enter

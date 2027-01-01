@@ -174,6 +174,9 @@ impl Root {
         let all = MultiBufferRow(0)..MultiBufferRow(snapshot.max_point().row + 1);
         let rows = match substitute.lines {
             Lines::Selected => self.tab().selected_rows(cx),
+            Lines::All if self.tab().page().is_some_and(|page| page.is_loading()) => {
+                bail!("nothing replaced: the page is still loading files")
+            }
             Lines::Numbered(..) if several_files => bail!("line numbers need a single file"),
             Lines::All | Lines::Numbered(..) => all,
         };

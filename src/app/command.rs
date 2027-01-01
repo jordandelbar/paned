@@ -17,14 +17,22 @@ pub enum Save {
 pub enum Command<'a> {
     Nothing,
     Save(Save),
-    Close { discard: bool },
-    Quit { discard: bool },
+    Close {
+        discard: bool,
+    },
+    Quit {
+        discard: bool,
+    },
     Archived,
     Resolve,
     Trust,
     Untrust,
     Edit(&'a str),
-    Reload { discard: bool },
+    /// The changed files to show on the page, or nothing for all of them.
+    Only(&'a str),
+    Reload {
+        discard: bool,
+    },
     GoToLine(u32),
     Substitute(Substitute),
 }
@@ -65,6 +73,11 @@ impl<'a> Command<'a> {
                 Edit { path, .. } => Self::Edit(path),
             });
         }
+        if let Some(only) = text.strip_prefix("only")
+            && (only.is_empty() || only.starts_with(char::is_whitespace))
+        {
+            return Ok(Self::Only(only.trim_start()));
+        }
         Ok(match text {
             "" => Self::Nothing,
             "w" => Self::Save(Save::Current),
@@ -104,6 +117,8 @@ mod tests {
             ("open! ", Command::Reload { discard: true }),
             ("o  a file.txt ", Command::Edit("a file.txt")),
             ("e! a", Command::Edit("a")),
+            ("only", Command::Only("")),
+            ("only  src/ !*.lock ", Command::Only("src/ !*.lock")),
         ] {
             assert_eq!(Command::parse(text).unwrap(), command, "{text}");
         }
@@ -111,7 +126,7 @@ mod tests {
             Command::parse("%s/a/b/g"),
             Ok(Command::Substitute(_))
         ));
-        for text in ["edits a", "w a", "e!!", "s/a", "-1"] {
+        for text in ["edits a", "w a", "e!!", "s/a", "-1", "onlysrc"] {
             assert!(Command::parse(text).is_err(), "{text}");
         }
     }

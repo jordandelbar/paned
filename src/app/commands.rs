@@ -229,6 +229,7 @@ impl Root {
             Ok(Command::Trust) => self.trust_project(cx),
             Ok(Command::Untrust) => self.untrust_project(cx),
             Ok(Command::Edit(path)) => self.edit_path(path, cx),
+            Ok(Command::Only(only)) => self.show_only(only, window, cx),
             Ok(Command::Reload { discard }) => self.reload_buffer(discard, cx),
             Ok(Command::GoToLine(line)) => {
                 let point = language::Point::new(line.saturating_sub(1), 0);
