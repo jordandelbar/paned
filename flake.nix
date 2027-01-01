@@ -56,6 +56,7 @@
           packages = with pkgs; [
             cargo-nextest
             just
+            mdbook
             tmux
             lefthook
             actionlint

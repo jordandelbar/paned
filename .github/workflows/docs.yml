@@ -1,0 +1,56 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["docs/**", ".github/workflows/docs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: docs
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Build the book
+        run: nix shell --inputs-from . nixpkgs#mdbook -c mdbook build docs
+      - name: Publish
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=main
+          if [[ $REF_TYPE == tag ]]; then
+            version=$(echo "${REF_NAME#v}" | cut -d. -f1,2)
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git ls-remote --exit-code origin refs/heads/gh-pages; then
+            git fetch origin gh-pages
+            git worktree add -B gh-pages site FETCH_HEAD
+          else
+            git worktree add --orphan -b gh-pages site
+          fi
+          rm -rf "site/$version"
+          cp -r docs/book "site/$version"
+          cd site
+          for folder in */; do echo "${folder%/}"; done | jq -Rn '
+            [inputs] | (map(select(. == "main"))) +
+            (map(select(. != "main")) | sort_by(split(".") | map(tonumber)) | reverse)' >versions.json
+          latest=$(jq -r 'map(select(. != "main"))[0] // "main"' versions.json)
+          printf '<!DOCTYPE html>\n<meta http-equiv="refresh" content="0; url=%s/">\n' "$latest" >index.html
+          touch .nojekyll
+          git add -A
+          if git diff --cached --quiet; then exit; fi
+          git commit -m "docs: publish $version from ${GITHUB_SHA::7}"
+          git push origin gh-pages
