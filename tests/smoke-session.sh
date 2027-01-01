@@ -16,6 +16,8 @@ printf 'red car red\nred bus\nblue car\nRED van\n' >"$work/project/colors.txt"
 
 start src/shelf.rs
 expect 'NORMAL | src/shelf.rs' 'opens'
+# The symbols are only known once the code is parsed, which also colors it.
+expect $'struct\e[' 'colors the code' 100 -e
 keys 6 G Space s
 expect '6 symbols' 'space s lists the symbols'
 expect '│   fn grow ' 'over the code'
