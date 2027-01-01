@@ -4,7 +4,7 @@
         vim: { "] g": "] c", "[ g": "[ c", "g r": "g r r" },
         plain: {
             "] g": "alt-.", "[ g": "alt-,", "g r": "alt-shift-f12", "g d": "f12",
-            "g space": "alt-enter", "space /": "alt-p", ":w": "ctrl-s",
+            "g space": "alt-enter", "space /": "alt-p", ":w": "ctrl-s", ":q": "ctrl-q",
         },
     };
     const name = (key, mode) =>

@@ -16,8 +16,8 @@ agent does better with five comments at once than with five messages that each m
 
 ## What the agent gets
 
-For each comment it gets the file, the lines, the code if it's 12 lines or less, and the errors that the
-language server has there:
+For each comment it gets the file, the lines, the code if it's 12 lines or less, and the errors and
+warnings that the language server has there:
 
 ````text
 Comments on the code:
