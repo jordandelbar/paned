@@ -240,6 +240,7 @@ impl Root {
             Ok(Command::Nothing) => {}
             Ok(Command::Archived) => self.show_discussions(true, window, cx),
             Ok(Command::Resolve) => self.resolve_question(cx),
+            Ok(Command::Forget { open }) => self.forget_discussions(open, cx),
             Ok(Command::Save(how)) => self.save(how, window, cx),
             Ok(Command::Close { discard: false }) => self.close_buffer(window, cx),
             Ok(Command::Close { discard: true }) => self.discard_buffer(window, cx),

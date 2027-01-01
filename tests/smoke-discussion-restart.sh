@@ -56,6 +56,18 @@ expect '1 open discussion not shown, as the file is gone' 'says what is missing'
 keys 1 5 G; ask 'Here?' 'Here.'; keys ':' q Enter; expect QUIT 'and saves another one'
 mv "$work/away" "$work/b.txt"; start b.txt
 expect 'other 2  💭 Agent answered' 'it is back with the file'
+# Deleting one.
+keys 2 G; expect '│ It differs.' 'its box'
+keys ':'; type_ forget; keys Enter; expect 'still open (:forget! deletes it anyway)' 'an open one is not deleted by accident'
+expect '│ It differs.' 'and is still there'
+keys Space A; expect '✓ archived' 'once archived'; keys ':'; type_ forget; keys Enter
+expect 'discussion deleted' 'it can be deleted'; without 'archived' 'with its marker'
+eventually "! grep -q 'It differs' '$work'/state/paned/*.json" 'also from disk'
+grep -q 'It was' "$work"/state/paned/*.json || fail 'the other ones stay'
+keys ':'; type_ forget; keys Enter; expect 'no discussion here' 'nothing is left to delete'
+keys 7 G; ask 'Open?' 'Still.'; keys ':'; type_ 'forget!'; keys Enter
+expect 'discussion deleted' 'an open one too, with !'
+eventually "! grep -q 'Still\.' '$work'/state/paned/*.json" 'from disk as well'
 # What cannot be saved is not lost without a warning.
 keys 5 G; ask 'Unsaved?' 'Yes.'; chmod -w "$work/state/paned"; keys Space Q
 keys ':' q Enter; expect 'session not saved' 'quitting fails'; expect ':q! quits anyway' 'and says how to'

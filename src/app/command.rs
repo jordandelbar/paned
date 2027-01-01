@@ -25,6 +25,11 @@ pub enum Command<'a> {
     },
     Archived,
     Resolve,
+    /// Deletes the discussions here.
+    Forget {
+        /// Also when one is still open.
+        open: bool,
+    },
     Trust,
     Untrust,
     Edit(&'a str),
@@ -91,6 +96,8 @@ impl<'a> Command<'a> {
             "q!" | "qa!" => Self::Quit { discard: true },
             "archived" => Self::Archived,
             "resolve" => Self::Resolve,
+            "forget" => Self::Forget { open: false },
+            "forget!" => Self::Forget { open: true },
             "trust" => Self::Trust,
             "untrust" => Self::Untrust,
             _ => match text.parse() {

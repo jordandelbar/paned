@@ -1115,6 +1115,30 @@ impl Root {
         cx.notify();
     }
 
+    /// Deletes them, also from the session file. Nothing brings them back, so open ones need `open`.
+    pub fn forget_discussions(&mut self, open: bool, cx: &mut Context<Self>) {
+        cx.notify();
+        let here = self.threads_at_hand(cx);
+        let threads = &mut self.comments.threads;
+        let is_open = |i: &usize| !matches!(threads[*i].state, State::Resolved { .. });
+        if !open && here.iter().any(is_open) {
+            self.notice = format!(
+                "the discussion here is still open ({} deletes it anyway)",
+                Keys::name(":forget!", cx)
+            );
+            return;
+        }
+        // From the end, as removing one moves the ones after it.
+        for &i in here.iter().rev() {
+            threads.remove(i);
+        }
+        self.notice = match here.len() {
+            0 => "no discussion here".into(),
+            1 => "discussion deleted".into(),
+            count => format!("{count} discussions deleted"),
+        };
+    }
+
     fn close_discussions(&mut self, archive: bool, cx: &mut Context<Self>) {
         cx.notify();
         let here = self.threads_at_hand(cx);
