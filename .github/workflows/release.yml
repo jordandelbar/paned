@@ -69,6 +69,8 @@ jobs:
         env:
           LANG: ${{ matrix.locale }}
           MACOSX_DEPLOYMENT_TARGET: "12.0"
+          # The macOS runner is too slow for the 8 of the ci profile.
+          NEXTEST_TEST_THREADS: ${{ runner.os == 'macOS' && 2 || 8 }}
         shell: nix develop --no-update-lock-file -c bash -euo pipefail {0}
         run: |
           rustup component add rust-analyzer rust-src
