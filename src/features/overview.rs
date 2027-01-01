@@ -2,19 +2,22 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 
 use anyhow::Result;
 use buffer_diff::BufferDiff;
 use editor::{
-    Editor, SelectionEffects, ToPoint as _, multibuffer_context_lines, scroll::Autoscroll,
+    Editor, HiddenDiffHunkRenderer, SelectionEffects, ToPoint as _, multibuffer_context_lines,
+    scroll::Autoscroll,
 };
 use futures::future::join_all;
-use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
+use git::status::{DiffTreeType, TreeDiffStatus};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use language::{Buffer, Capability, Point, ToPoint as _};
 use multi_buffer::{Event, MultiBuffer, PathKey};
-use project::Location;
+use project::{Location, git_store::Repository};
 
 use crate::{
     app::{
@@ -22,6 +25,7 @@ use crate::{
         tabs::{Tab, TabId},
     },
     picker::Target,
+    zed::mode::Keys,
 };
 
 use super::navigation::path_of;
@@ -31,12 +35,27 @@ const PAUSE: Duration = Duration::from_millis(200);
 
 type Changed = Vec<Result<(Entity<Buffer>, Entity<BufferDiff>)>>;
 
+/// Where the changes on a page start, which can be many commits ago.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Since {
+    pub repository: Entity<Repository>,
+    /// Anything that git knows a commit by.
+    pub base: SharedString,
+    pub name: String,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum Page {
+    /// Since the last commit.
     Changes,
-    Results { limited: bool },
+    Since(Since),
+    Results {
+        limited: bool,
+    },
     References,
-    Diff { title: Option<String> },
+    Diff {
+        title: Option<String>,
+    },
 }
 
 pub struct Listed {
@@ -45,7 +64,7 @@ pub struct Listed {
     pub diff: Option<Entity<BufferDiff>>,
 }
 
-/// Parts of several files on one page: the changes since the last commit, what a search found, or
+/// Parts of several files on one page: the changes since a commit, what a search found, or
 /// the references to a symbol.
 pub struct Overview {
     pub kind: Page,
@@ -59,14 +78,81 @@ impl Root {
     pub fn show_overview(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let Some(files) = self.open_changed(cx) else {
-            self.notice = "no changes since the last commit".into();
+            let since = Keys::name("space L", cx);
+            self.notice = format!("no changes since the last commit ({since}: since another)");
             return;
         };
         self.after(files, cx, |this, files, window, cx| {
-            this.fill_overview(files, window, cx);
+            this.fill_overview(Page::Changes, files, window, cx);
             cx.notify();
         })
         .detach();
+    }
+
+    pub fn show_since(&mut self, since: Since, cx: &mut Context<Self>) {
+        let files = self.open_since(&since, cx);
+        self.after(files, cx, |this, files, window, cx| {
+            cx.notify();
+            match files {
+                Ok(files) if files.is_empty() => {
+                    this.notice = format!("no changes since {}", since.name);
+                }
+                Ok(files) => this.fill_overview(Page::Since(since), files, window, cx),
+                Err(error) => {
+                    this.notice = format!("no changes since {} to show: {error:#}", since.name);
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Also what is not committed yet.
+    fn open_since(&self, since: &Since, cx: &mut Context<Self>) -> Task<Result<Changed>> {
+        let repository = since.repository.clone();
+        let base = since.base.clone();
+        let changed = repository.update(cx, |repository, cx| {
+            repository.diff_tree(DiffTreeType::MergeBaseWithWorktree { base }, cx)
+        });
+        cx.spawn(async move |this, cx| {
+            let changed = changed.await??;
+            let files = this.update(cx, |this, cx| {
+                let old = changed.entries.into_iter().map(|(path, status)| {
+                    let old = match status {
+                        TreeDiffStatus::Added => None,
+                        TreeDiffStatus::Modified { old } | TreeDiffStatus::Deleted { old } => {
+                            Some(old)
+                        }
+                    };
+                    (path, Some(old))
+                });
+                let mut files = old.collect::<BTreeMap<_, _>>();
+                // Git leaves these out. They have no old version, or several.
+                for entry in repository.read(cx).cached_status() {
+                    if entry.status.is_untracked() || entry.status.is_conflicted() {
+                        files.entry(entry.repo_path).or_insert(None);
+                    }
+                }
+                let files = files.into_iter().filter_map(|(path, old)| {
+                    let path = repository.read(cx).repo_path_to_abs_path(&path);
+                    if path.is_dir() {
+                        return None;
+                    }
+                    let store = this.project.read(cx).git_store().clone();
+                    let repository = repository.clone();
+                    let open = this.open_buffer(path, cx);
+                    Some(cx.spawn(async move |_, cx| {
+                        let buffer = open.await?;
+                        let diff = store.update(cx, |store, cx| match old {
+                            Some(old) => store.open_diff_since(old, buffer.clone(), repository, cx),
+                            None => store.open_uncommitted_diff(buffer.clone(), cx),
+                        });
+                        anyhow::Ok((buffer, diff.await?))
+                    }))
+                });
+                files.collect::<Vec<_>>()
+            })?;
+            Ok(join_all(files).await)
+        })
     }
 
     fn open_changed(
@@ -96,19 +182,40 @@ impl Root {
         Some(join_all(files.collect::<Vec<_>>()))
     }
 
-    /// Keeps the page up to date, also while another tab is shown.
+    /// Keeps the pages with changes up to date, also while another tab is shown.
     pub fn refresh_overview(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.page_of(&Page::Changes) else {
-            return;
-        };
+        let pages = self.tabs.iter().filter_map(|tab| {
+            let kind = &tab.page()?.kind;
+            kind.has_changes().then(|| (tab.id(), kind.clone()))
+        });
+        for (tab, kind) in pages.collect::<Vec<_>>() {
+            self.refresh_page(tab, kind, cx);
+        }
+    }
+
+    fn refresh_page(&mut self, tab: TabId, kind: Page, cx: &mut Context<Self>) {
         let files = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
-            match this.update(cx, |this, cx| this.open_changed(cx)) {
-                Ok(Some(files)) => files.await,
-                _ => Vec::new(),
+            if let Page::Since(since) = &kind {
+                return this
+                    .update(cx, |this, cx| this.open_since(since, cx))?
+                    .await;
             }
+            Ok(match this.update(cx, |this, cx| this.open_changed(cx))? {
+                Some(files) => files.await,
+                None => Vec::new(),
+            })
         });
         let refresh = self.after(files, cx, move |this, files, window, cx| {
+            let files = match files {
+                Ok(files) => files,
+                // What it shows is better than nothing.
+                Err(error) => {
+                    this.notice = format!("changes not up to date: {error:#}");
+                    cx.notify();
+                    return;
+                }
+            };
             let Some(overview) = this.tabs.get_mut(tab).and_then(Tab::page_mut) else {
                 return;
             };
@@ -131,7 +238,13 @@ impl Root {
         }
     }
 
-    fn fill_overview(&mut self, files: Changed, window: &mut Window, cx: &mut Context<Self>) {
+    fn fill_overview(
+        &mut self,
+        kind: Page,
+        files: Changed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let all = files.len();
         let files = files.into_iter().flatten().collect::<Vec<_>>();
         if files.len() < all {
@@ -144,17 +257,15 @@ impl Root {
         let files = list_changed(files, cx);
         // A new symlink has none, as it opens the file that it leads to.
         if files.iter().all(|file| file.ranges.is_empty()) {
-            self.notice = "no changed lines since the last commit".into();
+            let since = match &kind {
+                Page::Since(since) => &since.name,
+                _ => "the last commit",
+            };
+            self.notice = format!("no changed lines since {since}");
             return;
         }
         self.remember_position(cx);
-        self.fill_page(
-            self.page_of(&Page::Changes),
-            Page::Changes,
-            files,
-            window,
-            cx,
-        );
+        self.fill_page(self.page_of(&kind), kind, files, window, cx);
         self.start_page(self.tab().id(), window, cx);
     }
 
@@ -219,7 +330,7 @@ impl Root {
             None => {
                 let page = cx.new(|cx| {
                     let mut page = MultiBuffer::new(Capability::ReadWrite);
-                    if kind == Page::Changes {
+                    if kind.has_changes() {
                         page.set_all_diff_hunks_expanded(cx);
                     }
                     page
@@ -233,6 +344,7 @@ impl Root {
                     }
                 });
                 let is_results = matches!(kind, Page::Results { .. });
+                let is_since = matches!(kind, Page::Since(_));
                 let mut overview = Overview {
                     kind,
                     page,
@@ -242,6 +354,13 @@ impl Root {
                 };
                 overview.fill(files, BTreeSet::new(), cx);
                 let tab = Tab::overview(self.project.clone(), overview, window, cx);
+                if is_since {
+                    // Without one, the editor puts the changes since the last commit there.
+                    let renderer = Some(Arc::new(HiddenDiffHunkRenderer) as _);
+                    tab.editor.update(cx, |editor, cx| {
+                        editor.set_diff_hunk_renderer(renderer, cx);
+                    });
+                }
                 // A search can still be cancelled, which goes back to a blank tab too.
                 if is_results {
                     self.tabs.open_beside(tab);
@@ -349,6 +468,12 @@ fn list_changed(
     files.collect()
 }
 
+impl Page {
+    fn has_changes(&self) -> bool {
+        matches!(self, Self::Changes | Self::Since(_))
+    }
+}
+
 impl Overview {
     pub fn read_only(kind: Page, page: Entity<MultiBuffer>, files: BTreeSet<PathKey>) -> Self {
         Self {
@@ -420,6 +545,10 @@ impl Overview {
         match &self.kind {
             Page::Changes if self.files.is_empty() => "[no changes]".into(),
             Page::Changes => "[all changes]".into(),
+            Page::Since(since) if self.files.is_empty() => {
+                format!("[no changes since {}]", since.name)
+            }
+            Page::Since(since) => format!("[since {}]", since.name),
             Page::Results { .. } => "[search results]".into(),
             Page::References => "[references]".into(),
             Page::Diff { title: Some(title) } => format!("[diff: {title}]"),

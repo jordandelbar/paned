@@ -33,6 +33,7 @@ gpui::actions!(
         PickBuffer,
         PickChange,
         ShowOverview,
+        PickCommit,
         PickProblem,
         PickSymbol,
         PickProjectSymbol,
@@ -138,6 +139,7 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &SendComments, _, cx| this.send_comments(cx)))
             .on_action(cx.listener(|this, _: &PickChange, _, cx| this.pick_change(cx)))
             .on_action(cx.listener(|this, _: &ShowOverview, _, cx| this.show_overview(cx)))
+            .on_action(cx.listener(|this, _: &PickCommit, _, cx| this.pick_commit(cx)))
             .capture_action(cx.listener(|this, _: &OpenExcerpts, window, cx| {
                 cx.stop_propagation();
                 this.open_from_overview(window, cx);

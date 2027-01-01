@@ -3,8 +3,8 @@ use gpui::KeyBinding;
 use workspace::{DeploySearch, ToggleFileFinder};
 
 use super::keys::{
-    Comment, Follow, PLAIN, PickBuffer, PickChange, PickProblem, PickProjectSymbol, PickSymbol,
-    SendComments, ShowOverview, ShowProblem,
+    Comment, Follow, PLAIN, PickBuffer, PickChange, PickCommit, PickProblem, PickProjectSymbol,
+    PickSymbol, SendComments, ShowOverview, ShowProblem,
 };
 
 const NORMAL: &str = "Editor && (vim_mode == normal || vim_mode == helix_normal)";
@@ -45,6 +45,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("b", NORMAL, "switch file", PickBuffer),
     shortcut!("g", NORMAL, "changed files", PickChange),
     shortcut!("shift-g", NORMAL, "all changes on one page", ShowOverview),
+    shortcut!("shift-l", NORMAL, "changes since a commit", PickCommit),
     shortcut!("d", NORMAL, "the full error", ShowProblem),
     shortcut!("f", NORMAL, "find a file", ToggleFileFinder::default()),
     shortcut!("/", NORMAL, "search the project", DeploySearch::default(), "alt-p"),

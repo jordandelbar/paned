@@ -103,6 +103,7 @@ const USAGE: &str = "usage: paned [--trust] [file | directory]
   Changes since the last commit             helix        vim
   list the changed files                    space g      space g
   all changes on one page, g space opens    space G      space G
+  the same since main or any commit         space L      space L
   follow changes on disk, any key stops     space F      space F
   clear the highlight on followed text,
   or hide the change shown by ] g           esc          esc
