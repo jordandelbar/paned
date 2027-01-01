@@ -309,7 +309,7 @@ impl Comments {
 impl Root {
     fn selected_deletion(&self, cx: &App) -> Option<(BufferId, Range<u32>)> {
         let tab = self.tab();
-        let selection = tab.selected_rows(cx);
+        let selection = tab.all_selected_rows(cx);
         let count = selection.end.0 - selection.start.0;
         let snapshot = tab.editor.read(cx).buffer().read(cx).snapshot(cx);
         let mut infos = snapshot.row_infos(selection.start).take(count as usize);

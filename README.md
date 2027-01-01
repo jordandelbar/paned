@@ -35,7 +35,7 @@ instead of `space` (`alt-m` to comment, `alt-M` to send), `ctrl-s` to save and `
 
 `paned --help` has all the keys.
 
-## Try a code discussion (prototype)
+## Discuss the code with an agent
 
 Run `cargo run --locked -- src/features/ipc.rs` next to a local agent. Select some code and press
 `space q` (`alt-q` in plain mode). Try "Why should a matching tab outrank a matching project?"
@@ -51,17 +51,19 @@ Other agents are labeled `visible in terminal` in the picker. Selecting one send
 and reply command to its pane. Outside herdr, Paned copies that prompt to the clipboard.
 Use `space M` to send queued review comments to the interactive agent as usual.
 
-A selection inside a discussion follows up on it. A larger one starts a new discussion.
+A selection inside a discussion follows up on it. A larger one starts a new discussion. Comments
+work the same way: a selection inside one edits it, and a larger one starts a new comment.
 
 For a second opinion on the same lines, press `tab` after `space q` to ask another agent, such as a
 reviewer next to the one that wrote the code. It does not see the first answer. The box then shows
 both discussions, `tab` chooses which one to follow up on, and `space Q` resolves them all.
 
 The answer appears below the last of the selected lines, so that the code stays in view. `] q` and
-`[ q` go to the next and the previous discussion in the file (vim and helix mode only). Use `ctrl-d` and `ctrl-u` to scroll. Press `space q`
-there to follow up. Press `space Q` (`alt-Q` in plain mode) or use `:resolve` to resolve the
-discussion. The light blue highlight changes to slate with a checkmark. The conversation remains
-visible while the cursor is on the last of those lines. Sending a follow-up reopens it.
+`[ q` go to the next and the previous discussion in the file (vim and helix mode only).
+Use `ctrl-d` and `ctrl-u` to scroll. Press `space q` there to follow up. Press `space Q` (`alt-Q` in
+plain mode) or use `:resolve` to resolve the discussion. The light blue highlight changes to slate
+with a checkmark. The conversation remains visible while the cursor is on the last of those lines.
+Sending a follow-up reopens it.
 
 Once you are done with a discussion, `space A` (`alt-A` in plain mode) archives it: no box opens on
 those lines any more, and only a small marker is left. Press it again to bring the discussion back.

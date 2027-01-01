@@ -50,6 +50,7 @@ smoke_tests! {
     commands => "smoke-commands.sh",
     comments => "smoke-comments.sh",
     comments_layout => "smoke-comments-layout.sh",
+    comments_selection => "smoke-comments-selection.sh",
     config => "smoke-config.sh",
     diff_viewer => "smoke-diff-viewer.sh",
     discussions => "smoke-discussions.sh",

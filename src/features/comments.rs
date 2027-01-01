@@ -13,7 +13,7 @@ use editor::ToPoint as _;
 use futures::future::{Either, select};
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
 use language::{Buffer, BufferId, Point, ToPoint as _};
-use multi_buffer::MultiBufferRow;
+use multi_buffer::{Anchor, MultiBufferRow};
 use serde_json::Value;
 
 use super::{
@@ -195,11 +195,16 @@ pub struct Comments {
 }
 
 impl Comments {
+    /// The comment on the fewest lines around all of these. One that only overlaps them is about
+    /// other lines, as for discussions.
     fn on(&self, buffer: &Entity<Buffer>, rows: &Range<u32>, cx: &App) -> Option<usize> {
-        self.drafts.iter().position(|comment| {
-            let commented = comment.rows(cx);
-            comment.buffer == *buffer && commented.start < rows.end && rows.start < commented.end
-        })
+        let drafts = self.drafts.iter().enumerate();
+        let around = drafts.filter_map(|(i, comment)| {
+            let at = comment.rows(cx);
+            (comment.buffer == *buffer && at.start <= rows.start && rows.end <= at.end)
+                .then_some((at.len(), i))
+        });
+        around.min().map(|(_, i)| i)
     }
 
     pub fn buffer_of(&self, file: &FileIdentity) -> Option<&Entity<Buffer>> {
@@ -291,6 +296,27 @@ impl Comments {
 }
 
 impl Tab {
+    /// From the first to the last selection, as a block has one on each line.
+    fn whole_selection(&self, cx: &App) -> Range<Anchor> {
+        let editor = self.editor.read(cx);
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let newest = editor.selections.newest_anchor().range();
+        let all = editor.selections.disjoint_anchor_ranges();
+        all.fold(newest, |whole, next| {
+            let start = if next.start.cmp(&whole.start, &snapshot).is_lt() {
+                next.start
+            } else {
+                whole.start
+            };
+            let end = if next.end.cmp(&whole.end, &snapshot).is_gt() {
+                next.end
+            } else {
+                whole.end
+            };
+            start..end
+        })
+    }
+
     /// The selected lines, unless they are from different files.
     ///
     /// Counted in the file, unlike `selected_rows`.
@@ -298,7 +324,7 @@ impl Tab {
         let editor = self.editor.read(cx);
         let page = editor.buffer().read(cx);
         let snapshot = page.snapshot(cx);
-        let Range { start, mut end } = editor.selections.newest_anchor().range();
+        let Range { start, mut end } = self.whole_selection(cx);
         let (first, last) = (start.to_point(&snapshot), end.to_point(&snapshot));
         // Selecting a whole line ends at the start of the next one, which can be from another file.
         if last.column == 0 && last.row > first.row {
@@ -315,11 +341,19 @@ impl Tab {
         Some((page.buffer(text.remote_id())?, start..end.max(start) + 1))
     }
 
-    /// Counted on the page, which can have removed lines and parts of several files.
+    /// Counted on the page, which can have removed lines and parts of several files. Of several
+    /// selections only the newest, so that `:s` leaves the lines between them alone.
     pub fn selected_rows(&self, cx: &App) -> Range<MultiBufferRow> {
-        let editor = self.editor.read(cx);
-        let snapshot = editor.buffer().read(cx).snapshot(cx);
-        let selected = editor.selections.newest_anchor().range();
+        self.rows_of(self.editor.read(cx).selections.newest_anchor().range(), cx)
+    }
+
+    /// Like `selected_rows`, but for the lines of `selected_lines`.
+    fn all_selected_rows(&self, cx: &App) -> Range<MultiBufferRow> {
+        self.rows_of(self.whole_selection(cx), cx)
+    }
+
+    fn rows_of(&self, selected: Range<Anchor>, cx: &App) -> Range<MultiBufferRow> {
+        let snapshot = self.editor.read(cx).buffer().read(cx).snapshot(cx);
         let (first, last) = (
             selected.start.to_point(&snapshot),
             selected.end.to_point(&snapshot),
@@ -332,7 +366,7 @@ impl Tab {
     fn removed_lines(&self, cx: &App) -> Option<String> {
         let editor = self.editor.read(cx);
         let snapshot = editor.buffer().read(cx).snapshot(cx);
-        let Range { start, end } = self.selected_rows(cx);
+        let Range { start, end } = self.all_selected_rows(cx);
         let mut infos = snapshot.row_infos(start).take((end.0 - start.0) as usize);
         if !infos.all(|info| info.diff_status.is_some_and(|status| status.is_deleted())) {
             return None;
