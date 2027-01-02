@@ -58,4 +58,30 @@ expect '1 last theirs' 'edits to a deleted file come back too'
 [[ ! -e $file ]] || fail 'without creating it'; echo 'ok: without creating it'
 command_ 'bc!'; gone 'last theirs' 'closing the buffer discards them'
 command_ 'q!'; expect QUIT 'quits'
+
+# A file that cannot be opened keeps its edits, and that has to be said.
+start second.txt; expect 'NORMAL | second.txt' 'opens a file'
+keys g h i; type_ 'locked '; keys Escape; kept 'locked more other' 'its edit is kept'; stop
+chmod 000 "$work/project/second.txt"
+start ''; expect 'second.txt could not be opened, its unsaved edits are kept' 'says which edits are not back'
+command_ q; expect QUIT 'quits'; kept 'locked more other' 'and they are still kept'
+chmod 644 "$work/project/second.txt"
+start ''; expect 'unsaved edits are back in second.txt' 'until it can be opened'
+command_ 'q!'; expect QUIT 'quits'
+
+# Files that open while a large project is still being scanned. How many get in each other's way depends
+# on the number of cores, so this does not find every mistake on a small machine.
+for i in $(seq 400); do mkdir -p "$work/project/$((i % 20))/$i"; : >"$work/project/$((i % 20))/$i/file"; done
+many=
+for i in $(seq 100); do
+  echo text >"$work/project/many-$i.txt"
+  many+="{\"path\":\"$work/project/many-$i.txt\",\"row\":0,\"column\":0,\"unsaved\":{\"text\":\"draft $i\\n\",\"written\":null}},"
+done
+store=$(echo "$work"/state/paned/*project.json)
+for _ in 1 2 3 4 5; do
+  stop
+  echo "{\"files\":[${many%,}],\"active\":null,\"comments\":[],\"discussions\":[],\"others\":{\"files\":[],\"comments\":[]}}" >"$store"
+  start ''; expect 'unsaved edits are back in' 'many files have unsaved edits'
+  keys Space b; expect '100 results' 'and all of them are open again' 30
+done
 echo 'all good'

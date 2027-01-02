@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, AsyncApp, Context, Entity, Task};
 use language::Buffer;
 use project::{
     Project,
@@ -91,11 +91,25 @@ pub fn open_local_buffer(
     });
     cx.spawn(async move |cx| {
         let (worktree, relative_path) = worktree.await?;
-        let open = project.update(cx, |project, cx| {
-            let id = worktree.read(cx).id();
-            project.open_buffer((id, relative_path), cx)
+        let open = |cx: &mut AsyncApp| {
+            project.update(cx, |project, cx| {
+                let id = worktree.read(cx).id();
+                project.open_buffer((id, relative_path.clone()), cx)
+            })
+        };
+        let opened = open(cx).await;
+        if opened.is_ok() {
+            return opened;
+        }
+        // Of files that open together during the first scan, Zed can say that one is missing just
+        // before it gets the list that has it.
+        let scanned = worktree.read_with(cx, |worktree, _| {
+            worktree.as_local().map(|worktree| worktree.scan_complete())
         });
-        open.await
+        if let Some(scanned) = scanned {
+            scanned.await;
+        }
+        open(cx).await
     })
 }
 
