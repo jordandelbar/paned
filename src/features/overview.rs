@@ -417,6 +417,7 @@ impl Root {
             return;
         }
         self.remember_position(cx);
+        let again = kind.clone();
         if let Some(open) = self.page_of(&kind) {
             self.tabs.activate(open);
             self.update_page(open, files, all, cx);
@@ -431,6 +432,8 @@ impl Root {
         // The filter can be another one by now.
         self.leave_out(tab, window, cx);
         self.start_page(tab, window, cx);
+        // Git can have found more while these files opened, when there was no page yet to refresh.
+        self.refresh_page(tab, again, cx);
     }
 
     pub fn page_of(&self, kind: &Page) -> Option<TabId> {
