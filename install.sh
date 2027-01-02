@@ -26,12 +26,12 @@ main() {
   trap 'rm -rf "$work"' EXIT
   cd "$work"
   echo "downloading paned $tag"
-  curl -fsSLO "$releases/download/$tag/$name.tar.xz" || fail "$tag has no build for $platform"
-  curl -fsSLO "$releases/download/$tag/$name.tar.xz.sha256"
+  curl -fsSLO "$releases/download/$tag/$name.tar.gz" || fail "$tag has no build for $platform"
+  curl -fsSLO "$releases/download/$tag/$name.tar.gz.sha256"
   # macOS has the second one.
   if command -v sha256sum >/dev/null; then check="sha256sum -c"; else check="shasum -a 256 -c"; fi
-  $check "$name.tar.xz.sha256" >/dev/null || fail "the download is damaged, try again"
-  tar -xf "$name.tar.xz"
+  $check "$name.tar.gz.sha256" >/dev/null || fail "the download is damaged, try again"
+  tar -xf "$name.tar.gz"
   "$name/paned" --help >/dev/null || fail "it does not run here, it needs glibc 2.35 or macOS 12 or later"
 
   mkdir -p "$HOME/.local/bin"

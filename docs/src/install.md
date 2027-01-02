@@ -16,6 +16,9 @@ Then run `paned` in your project.
 
 ## With Nix
 
+This needs [flakes](https://wiki.nixos.org/wiki/Flakes). If they are off, add
+`experimental-features = nix-command flakes` to `~/.config/nix/nix.conf`.
+
 To try it without installing anything:
 
 ```sh

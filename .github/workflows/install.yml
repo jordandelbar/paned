@@ -1,0 +1,21 @@
+name: install
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install
+        run: sh install.sh
+      - name: Run
+        run: ~/.local/bin/paned --help
