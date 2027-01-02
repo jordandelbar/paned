@@ -45,4 +45,29 @@ keys u; without 'mine ' 'undo still works'
 git reset -q --hard; expect 'NORMAL | [no changes]' 'without changes, it says so'
 seq 3 >"$project/fresh.txt"; expect ' fresh.txt ───' 'and a new file shows up by itself'
 keys ':' q '!' Enter; expect QUIT 'quits'
+
+# A change that git only reports while the page opens. This git waits before it does, and then the page
+# still has to wait for the old text of its files.
+mkdir "$work/bin"; real=$(type -P git)
+cat >"$work/bin/git" <<F
+#!/bin/sh
+case " \$* " in
+  *' status '*) : >'$work/asked'; while [ -e '$work/hold' ]; do sleep 0.02; done;;
+  *' cat-file '*) sleep 0.5;;
+esac
+exec '$real' "\$@"
+F
+chmod +x "$work/bin/git"
+# Zed asks a login shell for the PATH, where a profile can put other folders first. This is read last,
+# unless direnv goes back to the PATH from before this folder.
+unset DIRENV_DIR DIRENV_FILE DIRENV_DIFF DIRENV_WATCHES
+echo "PATH='$work/bin':\$PATH" >"$work/env"; export ENV="$work/env"
+rm "$project/fresh.txt"; sed -i '5s/.*/known before/' "$project/one.txt"; stop
+tmux_ -f /dev/null new-session -d -x 80 -y 40 -c "$project" "$binary same.txt 2>'$work/err'; cat '$work/err'; echo QUIT; sleep 60"
+expect 'same.txt | 1:1' 'opens again'; sleep 2
+touch "$work/hold"; rm "$work/asked"; sed -i '5s/.*/found meanwhile/' "$project/two.txt"
+eventually '[[ -e $work/asked ]]' 'looks for changes'
+keys Space G; sleep 0.5; rm "$work/hold"
+expect '5 known before' 'shows the change from before'; expect '5 found meanwhile' 'and the one that came in while it opened'
+keys ':' q '!' Enter; expect QUIT 'quits'
 echo 'all good'
