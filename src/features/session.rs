@@ -565,15 +565,19 @@ impl Root {
         self.focus_active(window, cx);
         let mut files = saved.files.iter();
         if self.session.scope == Scope::Project
-            && let Some(file) =
-                files.find(|file| file.unsaved.is_some() && file.path.leads_elsewhere())
+            && let Some(file) = files.find(|file| {
+                let is_open = self.tabs.with_file(file.path.identity()).is_some();
+                file.unsaved.is_some() && (file.path.leads_elsewhere() || !is_open)
+            })
         {
             let path = &file.path;
             let shown = path.strip_prefix(&self.search_root).unwrap_or(path);
-            self.notice = format!(
-                "{} may lead to another file now, open it for its unsaved edits",
-                shown.display()
-            );
+            let problem = if path.leads_elsewhere() {
+                "may lead to another file now, open it for its unsaved edits"
+            } else {
+                "could not be opened, its unsaved edits are kept"
+            };
+            self.notice = format!("{} {problem}", shown.display());
         }
     }
 }
