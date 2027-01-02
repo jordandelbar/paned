@@ -18,14 +18,14 @@
       packages = forAllSystems (pkgs: {
         default = pkgs.stdenv.mkDerivation (finalAttrs: {
           pname = "paned";
-          version = "0.2.0";
+          version = "0.3.0";
           src =
             let
               inherit (pkgs.stdenv.hostPlatform) system;
               hashes = {
-                x86_64-linux = "sha256-MAwBV/z035sNg+ApMExqlkAj4VchrK1VP8tNHgMp5ME=";
-                aarch64-linux = "sha256-GMuchV2mmFAbAoxGVWlnXHxiF9JtXy2qkaRpoVLSeVs=";
-                aarch64-darwin = "sha256-afYxDp022dk1U2A3uM6bKuFaRg76v9uszR0VJud2bsk=";
+                x86_64-linux = "sha256-pgleZvwvYM6NjFrNAuxv4hlqeUScCptheTcd7hve1e0=";
+                aarch64-linux = "sha256-JI64GJSe2N5c5hXu7rNexokC1ytbCuBhDQunM06kVj8=";
+                aarch64-darwin = "sha256-edZ54l3WeS1sSocfrgSRC8JIoJq3Slnluud+IPl+PCA=";
               };
             in
             pkgs.fetchurl {
