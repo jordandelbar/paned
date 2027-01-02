@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-86b10238.js";
+            window.path_to_searchindex_js = "searchindex-ceb3813e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-760804c8.js"></script>
@@ -222,6 +222,8 @@ which has to be on your <code>PATH</code>. Run it again to update.</p>
 need macOS 12. I only use it on Linux, and the macOS build is only tested in CI.</p>
 <p>Then run <code>paned</code> in your project.</p>
 <h2 id="with-nix"><a class="header" href="#with-nix">With Nix</a></h2>
+<p>This needs <a href="https://wiki.nixos.org/wiki/Flakes">flakes</a>. If they are off, add
+<code>experimental-features = nix-command flakes</code> to <code>~/.config/nix/nix.conf</code>.</p>
 <p>To try it without installing anything:</p>
 <pre><code class="language-sh">nix run github:jordandelbar/paned
 </code></pre>
